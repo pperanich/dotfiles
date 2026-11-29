@@ -139,7 +139,7 @@ _: {
           description = ''
             Create the repository if `restic cat config` fails. Leave off once the repository exists:
             a run that cannot see it (wrong OAuth client, a renamed folder) would otherwise start a
-            new empty repository and keep succeeding. Initialise by hand instead (docs/backups.md).
+            new empty repository and keep succeeding. Initialise by hand instead (docs/src/content/docs/guides/backups-and-recovery.md).
           '';
         };
 

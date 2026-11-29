@@ -1,0 +1,89 @@
+---
+title: Dotfiles
+description: Operator handbook and Nix reference for a dendritic flake-parts homelab and workstation fleet.
+template: splash
+hero:
+  tagline: Dendritic Nix configuration for Darwin workstations, NixOS servers, router, and Headscale tailnet.
+  actions:
+    - text: Operating the Fleet
+      link: /guides/operating-the-fleet/
+      icon: right-arrow
+    - text: Fleet & Service Inventory
+      link: /reference/generated/fleet-inventory/
+      icon: right-arrow
+      variant: minimal
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components";
+
+## Handbook Sections
+
+<CardGrid>
+  <Card title="Architecture" icon="puzzle">
+    Dendritic flake layout, network topology, split-horizon TLS, and Headscale remote access.
+
+    - [Flake & Modules](/architecture/flake-and-modules/)
+    - [Fleet Topology](/architecture/fleet-topology/)
+    - [Networking & Exposure](/architecture/networking-and-exposure/)
+    - [Tailnet & Remote Access](/architecture/tailnet-and-remote-access/)
+
+  </Card>
+  <Card title="Hosts" icon="laptop">
+    Per-machine hardware, storage, networking, and service dossiers across NixOS and Darwin.
+
+    - [`pp-router1`](/hosts/pp-router1/)
+    - [`pp-nas1`](/hosts/pp-nas1/)
+    - [`pp-wsl1`](/hosts/pp-wsl1/)
+    - [Workstations (`pp-ml1` & `pp-ms1`)](/hosts/workstations/)
+    - [`pp-rpi1`](/hosts/pp-rpi1/)
+
+  </Card>
+  <Card title="Guides" icon="open-book">
+    Runbooks for daily deploys, onboarding hosts and services, SOPS keys, backups, and recovery.
+
+    - [Operating the Fleet](/guides/operating-the-fleet/)
+    - [Adding a Machine](/guides/adding-a-machine/)
+    - [Adding a Service](/guides/adding-a-service/)
+    - [Secrets & Key Management](/guides/secrets/)
+    - [Backups & Recovery](/guides/backups-and-recovery/)
+    - [Private Machines & Templates](/guides/private-machines/)
+    - [Troubleshooting](/guides/troubleshooting/)
+
+  </Card>
+  <Card title="Services" icon="setting">
+    Router framework, Prometheus/Loki/Grafana observability, Gitea CI, AI agents, and homelab apps.
+
+    - [Router Module](/services/router/)
+    - [Observability & Alerting](/services/observability/)
+    - [Gitea, CI & Git Pages](/services/gitea-ci-and-pages/)
+    - [AI Agents (Hermes & OpenClaw)](/services/ai-agents/)
+    - [Homelab Apps](/services/homelab-apps/)
+
+  </Card>
+  <Card title="Tooling" icon="rocket">
+    Helper scripts in `bin/`, custom packages in `pkgs/`, `agent-kit` guards, and module conventions.
+
+    - [Scripts & Custom Packages](/tooling/scripts-and-packages/)
+    - [`agent-kit`](/tooling/agent-kit/)
+    - [Authoring Modules](/tooling/authoring-modules/)
+
+  </Card>
+  <Card title="Reference" icon="document">
+    Nix-generated option and fleet inventory tables alongside the tracked engineering backlog.
+
+    - [Fleet & Service Inventory](/reference/generated/fleet-inventory/)
+    - [Router Options](/reference/generated/options-router/)
+    - [Service & System Options](/reference/generated/options-services/)
+    - [Backlog](/reference/backlog/)
+
+  </Card>
+  <Card title="Decisions" icon="approve-check-circle">
+    Architecture Decision Records (0001–0009) capturing trade-offs, security boundaries, and pins.
+
+    - [ADR Index](/decisions/)
+    - [0001: Headscale Replaces WireGuard](/decisions/0001-headscale-replaces-wireguard-mesh/)
+    - [0005: `nixpkgs-unstable` for Every Host](/decisions/0005-nixpkgs-unstable-for-every-host/)
+    - [0008: Deploys Log In as Root](/decisions/0008-deploys-log-in-as-root/)
+
+  </Card>
+</CardGrid>

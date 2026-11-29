@@ -40,3 +40,9 @@ home/.config/opencode/*
 .lavish/
 
 hm-nix-direnv.sh
+
+# Zensical legacy output and Starlight/Bun artifacts
+/site/
+/docs/node_modules/
+/docs/dist/
+/docs/.astro/

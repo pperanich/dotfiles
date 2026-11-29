@@ -39,6 +39,12 @@
           "sops/cloudflared-tunnel.json"
           "sops/machines/*.yaml"
           "sops/users/*.yaml"
+          # Starlight / Bun artifacts and Nix-generated reference docs
+          "docs/bun.lock"
+          "docs/dist/**"
+          "docs/.astro/**"
+          "docs/node_modules/**"
+          "docs/src/content/docs/reference/generated/*.md"
         ];
       };
     };

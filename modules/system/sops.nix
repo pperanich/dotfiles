@@ -6,7 +6,7 @@ let
   # Note: age.plugins is added per-platform below since it needs pkgs
   #
   # Priority 900: a machine defined in another flake repoints these with a
-  # plain assignment. See docs/private-machines.md.
+  # plain assignment. See docs/src/content/docs/guides/private-machines.md.
   sopsCommon =
     lib: hostName:
     let

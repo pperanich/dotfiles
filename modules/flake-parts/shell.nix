@@ -17,7 +17,7 @@
           pkgs.gnupg
           pkgs.age
           pkgs.age-plugin-yubikey
-          pkgs.zensical
+          pkgs.bun
 
           # Deployment & activation ergonomics
           pkgs.deploy-rs

@@ -26,7 +26,7 @@ in
     # Development environment (minimal for WSL)
     rust
 
-    # Offsite Google Drive Restic backup (docs/backups.md)
+    # Offsite Google Drive Restic backup (docs/src/content/docs/guides/backups-and-recovery.md)
     backup
 
     # Gitea Actions runner (native dockerd inside WSL)
@@ -76,7 +76,7 @@ in
   services.rex.loginServer.accounts = lib.genAttrs workers (_: {
     principals = [ "tailscale:tag:nas" ];
   });
-  # Interop sockets and drive mounts reach the Windows user; deny every worker both (docs/hermes.md).
+  # Interop sockets and drive mounts reach the Windows user; deny every worker both (docs/src/content/docs/services/ai-agents.md).
   # Also provision the persistent host cache directory bind-mounted into CI containers.
   systemd.tmpfiles.rules =
     lib.concatMap (user: [

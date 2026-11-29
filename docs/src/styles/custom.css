@@ -1,0 +1,110 @@
+/* Nix-inspired slate and cyan-indigo theme for Dotfiles Starlight docs */
+
+:root {
+  --sl-font:
+    "DM Sans Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --sl-font-mono:
+    "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --sl-color-accent-low: #e4effb;
+  --sl-color-accent: #1d5fa7;
+  --sl-color-accent-high: #0f3868;
+  --sl-color-text-accent: #1d5fa7;
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: #f8fafc;
+  --sl-color-bg-sidebar: #f8fafc;
+  --sl-color-bg-inline-code: #f1f5f9;
+  --sl-color-hairline-light: #e2e8f0;
+  --sl-color-hairline: #e2e8f0;
+  --sl-color-hairline-shade: #cbd5e1;
+
+  --pp-mermaid-text: #0f172a;
+  --pp-mermaid-muted: #475569;
+  --pp-mermaid-label-bg: #f8fafc;
+  --pp-mermaid-node-bg: #ffffff;
+  --pp-mermaid-node-border: #94a3b8;
+  --pp-mermaid-cluster-bg: #f1f5f9;
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #e4effb;
+  --sl-color-accent: #1d5fa7;
+  --sl-color-accent-high: #0f3868;
+  --sl-color-text-accent: #1d5fa7;
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: #f8fafc;
+  --sl-color-bg-sidebar: #f8fafc;
+  --sl-color-bg-inline-code: #f1f5f9;
+  --sl-color-hairline-light: #e2e8f0;
+  --sl-color-hairline: #e2e8f0;
+  --sl-color-hairline-shade: #cbd5e1;
+}
+
+:root[data-theme="dark"] {
+  --sl-color-accent-low: #122844;
+  --sl-color-accent: #5da9e9;
+  --sl-color-accent-high: #cce4fb;
+  --sl-color-text-accent: #7cc0f7;
+  --sl-color-text-invert: #0b111a;
+  --sl-color-bg: #0b1017;
+  --sl-color-bg-nav: #111822;
+  --sl-color-bg-sidebar: #101620;
+  --sl-color-bg-inline-code: #1a2433;
+  --sl-color-hairline-light: #243041;
+  --sl-color-hairline: #1d2736;
+  --sl-color-hairline-shade: #0b1017;
+
+  --pp-mermaid-text: #e2e8f0;
+  --pp-mermaid-muted: #94a3b8;
+  --pp-mermaid-label-bg: #161f2c;
+  --pp-mermaid-node-bg: #161f2c;
+  --pp-mermaid-node-border: #475569;
+  --pp-mermaid-cluster-bg: rgba(255, 255, 255, 0.04);
+}
+
+.sl-markdown-content table {
+  font-variant-numeric: tabular-nums;
+}
+
+pre.mermaid {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid var(--sl-color-hairline-light);
+  border-radius: 0.75rem;
+  background: var(--pp-mermaid-label-bg);
+  overflow-x: auto;
+}
+
+:root[data-theme="dark"] pre.mermaid svg .node rect,
+:root[data-theme="dark"] pre.mermaid svg .node circle,
+:root[data-theme="dark"] pre.mermaid svg .node polygon,
+:root[data-theme="dark"] pre.mermaid svg .actor,
+:root[data-theme="dark"] pre.mermaid svg .note,
+:root[data-theme="dark"] pre.mermaid svg .labelBox {
+  fill: var(--pp-mermaid-node-bg) !important;
+  stroke: var(--pp-mermaid-node-border) !important;
+}
+
+:root[data-theme="dark"] pre.mermaid svg .nodeLabel,
+:root[data-theme="dark"] pre.mermaid svg .node .label,
+:root[data-theme="dark"] pre.mermaid svg .node text,
+:root[data-theme="dark"] pre.mermaid svg text.actor > tspan,
+:root[data-theme="dark"] pre.mermaid svg .messageText,
+:root[data-theme="dark"] pre.mermaid svg .labelText,
+:root[data-theme="dark"] pre.mermaid svg .labelText > tspan,
+:root[data-theme="dark"] pre.mermaid svg .noteText,
+:root[data-theme="dark"] pre.mermaid svg .noteText > tspan {
+  fill: var(--pp-mermaid-text) !important;
+  color: var(--pp-mermaid-text) !important;
+}
+
+:root[data-theme="dark"] pre.mermaid svg .cluster rect {
+  fill: var(--pp-mermaid-cluster-bg) !important;
+  stroke: var(--pp-mermaid-node-border) !important;
+}
+
+:root[data-theme="dark"] pre.mermaid svg .flowchart-link,
+:root[data-theme="dark"] pre.mermaid svg .messageLine0,
+:root[data-theme="dark"] pre.mermaid svg .messageLine1 {
+  stroke: var(--pp-mermaid-muted) !important;
+}

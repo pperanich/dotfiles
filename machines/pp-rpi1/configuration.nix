@@ -44,7 +44,7 @@ in
     # User setup (headless — no desktop apps/fonts)
     pperanich
 
-    # Offsite Google Drive Restic backup (docs/backups.md)
+    # Offsite Google Drive Restic backup (docs/src/content/docs/guides/backups-and-recovery.md)
     backup
   ]);
 

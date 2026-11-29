@@ -272,11 +272,8 @@ in
       port = 9640;
     };
 
-    # Caddy — local TLS termination for split-horizon routing. The router's
-    # Unbound answers these names with this host's IP for LAN clients (direct
-    # route, no hairpin); tailnet and public clients resolve to the router, whose Caddy
-    # re-proxies here over TLS. Certs via Cloudflare DNS-01, same pattern as
-    # pp-router1. See docs/split-horizon-tls.md.
+    # Local TLS termination via Cloudflare DNS-01 for LAN split-horizon and router tailnet
+    # re-proxy; see docs/src/content/docs/architecture/networking-and-exposure.md.
     caddyDns01.enable = true;
 
     # API token for the DNS-01 solver; the module owns the env var name

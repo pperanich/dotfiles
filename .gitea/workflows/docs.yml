@@ -4,7 +4,6 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - "zensical.toml"
       - ".gitea/workflows/docs.yml"
   workflow_dispatch:
 concurrency:
@@ -12,17 +11,32 @@ concurrency:
   cancel-in-progress: true
 jobs:
   publish:
-    runs-on: native
+    name: Build and publish Starlight docs
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build and publish docs to git-pages
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: docs/package.json
+      - name: Install docs dependencies
+        working-directory: docs
+        run: bun install --frozen-lockfile
+      - name: Check Starlight docs hygiene
+        working-directory: docs
+        run: bun run check
+      - name: Build Starlight docs
+        working-directory: docs
         env:
-          GIT_PAGES_TOKEN: ${{ secrets.GIT_PAGES_TOKEN || github.token }}
+          DOCS_SITE: https://pages.prestonperanich.com/${{ github.event.repository.name }}/
+          DOCS_BASE: /${{ github.event.repository.name }}
+        run: bun run build
+      - name: Publish to git-pages
+        env:
+          TOKEN: ${{ secrets.GIT_PAGES_TOKEN || github.token }}
         run: |
-          nix shell --inputs-from . nixpkgs#zensical nixpkgs#git-pages-cli -c bash -euo pipefail -c '
-            zensical build --clean
-            git-pages-cli \
-              "https://pages.prestonperanich.com/${{ github.event.repository.name }}/" \
-              --upload-dir site \
-              --comment "${{ github.sha }}"
-          '
+          tar -cf /tmp/site.tar -C docs/dist .
+          curl --fail-with-body -X PUT \
+            -H "Forge-Authorization: token ${TOKEN}" \
+            -H "Content-Type: application/x-tar" \
+            --data-binary @/tmp/site.tar \
+            "https://pages.prestonperanich.com/${{ github.event.repository.name }}/"

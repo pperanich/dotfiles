@@ -155,8 +155,9 @@ _: {
       # --- Namespace mode helpers ---
       svcNameOf = name: "protonvpn-proxy-${name}";
 
-      mkConfinedService = name: svcCfg: {
-        systemd.services = {
+      mkConfinedService =
+        name: svcCfg:
+        {
           # Override the original service to run inside the VPN namespace
           ${svcCfg.serviceUnit} = {
             bindsTo = [
@@ -204,7 +205,6 @@ _: {
             };
           }
         ) svcCfg.socketProxy;
-      };
 
       # --- Config blocks ---
       sharedConfig = {
@@ -254,12 +254,12 @@ _: {
         };
       };
 
-      namespaceModeConfig = lib.mkIf (cfg.mode == "namespace") (
-        lib.mkMerge (
+      namespaceModeConfig = lib.mkIf (cfg.mode == "namespace") {
+        systemd.services = lib.mkMerge (
           [
             {
               # Create the network namespace
-              systemd.services.protonvpn-netns = {
+              protonvpn-netns = {
                 description = "ProtonVPN network namespace (${nsName})";
                 wantedBy = [ "multi-user.target" ];
                 serviceConfig = {
@@ -276,7 +276,7 @@ _: {
               #  - it applies address/DNS/routes in the host namespace before postUp
               #  - its teardown can't find the interface after it's been moved
               #  - its DNS setting poisons the host resolver
-              systemd.services.protonvpn-tunnel = {
+              protonvpn-tunnel = {
                 description = "ProtonVPN WireGuard tunnel (namespace)";
                 after = [ "protonvpn-netns.service" ];
                 bindsTo = [ "protonvpn-netns.service" ];
@@ -319,16 +319,16 @@ _: {
                   '';
                 };
               };
-
-              # DNS for the namespace — static resolv.conf
-              environment.etc."netns/${nsName}/resolv.conf" = lib.mkIf cfg.dns.enable {
-                text = (lib.concatMapStringsSep "\n" (addr: "nameserver ${addr}") cfg.dns.addresses) + "\n";
-              };
             }
           ]
           ++ lib.mapAttrsToList mkConfinedService cfg.namespace.confinedServices
-        )
-      );
+        );
+
+        # DNS for the namespace — static resolv.conf
+        environment.etc."netns/${nsName}/resolv.conf" = lib.mkIf cfg.dns.enable {
+          text = (lib.concatMapStringsSep "\n" (addr: "nameserver ${addr}") cfg.dns.addresses) + "\n";
+        };
+      };
 
       # --- Verify services (on-demand, manual start only) ---
       verifyConfig = lib.mkIf cfg.verify.enable {

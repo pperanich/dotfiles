@@ -1,0 +1,25 @@
+{
+  "name": "dotfiles-docs",
+  "type": "module",
+  "version": "0.0.1",
+  "private": true,
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "check": "bun scripts/check-docs.mjs",
+    "dev": "bun --bun ./node_modules/.bin/astro dev",
+    "start": "bun --bun ./node_modules/.bin/astro dev",
+    "build": "bun --bun ./node_modules/.bin/astro build",
+    "preview": "bun --bun ./node_modules/.bin/astro preview",
+    "astro": "bun --bun ./node_modules/.bin/astro"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.5",
+    "@astrojs/starlight": "^0.43.1",
+    "@fontsource-variable/dm-sans": "^5.2.8",
+    "@fontsource/ibm-plex-mono": "^5.2.7",
+    "astro": "^7.4.12",
+    "astro-mermaid": "2.2.0",
+    "mermaid": "^11.12.3",
+    "sharp": "^0.35.5"
+  }
+}

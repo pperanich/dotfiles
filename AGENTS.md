@@ -7,7 +7,7 @@ Guidelines for AI agents working in this Nix-based dotfiles repository.
 ### Primary Commands
 
 ```bash
-# Enter development shell (treefmt, sops, ssh-to-age, age-plugin-yubikey, deploy-rs, nh, home-manager)
+# Enter development shell (treefmt, sops, ssh-to-age, age-plugin-yubikey, bun, deploy-rs, nh, home-manager)
 nix develop
 
 # Format all files (Nix, JSON, YAML, Shell, Lua)
@@ -27,12 +27,20 @@ bin/build-report.sh
 
 # After adding a private input: only the named hosts may fetch it (tests committed HEAD)
 bin/check-private-input.sh feed-me pp-nas1
+
+# Regenerate Nix-derived reference docs (docs/src/content/docs/reference/generated/)
+bin/gen-docs-reference.sh
+
+# Validate, preview, and build the Astro Starlight site (Bun workspace under docs/)
+(cd docs && bun run check)
+(cd docs && bun dev)
+(cd docs && bun run build)
 ```
 
 ### Flake inputs
 
-- Every host follows `nixpkgs` on `nixpkgs-unstable` ([decision 0005](docs/decisions/0005-nixpkgs-unstable-for-every-host.md)); home-manager, nix-darwin and nixos-wsl follow their main branches. Run `bin/build-report.sh` before deploying an update, and snapshot the NAS before one that upgrades a service with a database.
-- Inputs that provide modules or `lib` (home-manager, nix-darwin, sops-nix, disko, deploy-rs) follow `nixpkgs`. Package inputs with their own binary cache (llm-agents) do not, or their cache never matches. Other package inputs follow `nixpkgs`; they compile either way. `hermes-agent` keeps its own nixpkgs ([decision 0009](docs/decisions/0009-hermes-agent-keeps-its-own-nixpkgs.md)).
+- Every host follows `nixpkgs` on `nixpkgs-unstable` ([decision 0005](docs/src/content/docs/decisions/0005-nixpkgs-unstable-for-every-host.md)); home-manager, nix-darwin and nixos-wsl follow their main branches. Run `bin/build-report.sh` before deploying an update, and snapshot the NAS before one that upgrades a service with a database.
+- Inputs that provide modules or `lib` (home-manager, nix-darwin, sops-nix, disko, deploy-rs) follow `nixpkgs`. Package inputs with their own binary cache (llm-agents) do not, or their cache never matches. Other package inputs follow `nixpkgs`; they compile either way. `hermes-agent` keeps its own nixpkgs ([decision 0009](docs/src/content/docs/decisions/0009-hermes-agent-keeps-its-own-nixpkgs.md)).
 - Pinned in `bin/update-inputs.sh`: `nix-apple-fonts` (a bump rebuilds every font) and `nixpkgs-mongodb` (UniFi's MongoDB compiles for hours on the router). The personal site keeps its own nixpkgs, whose flake still evaluates `x86_64-darwin`.
 
 ### System Build Commands
@@ -55,10 +63,10 @@ nh darwin build . -H pp-ms1
 
 # Evaluation checks (Linux closures build on their targets, not on the Mac)
 nix flake check --no-build
-nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval,install-script-test}
+nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval,install-script-test,claude-skills-linked,antigravity-skills-linked,docs-reference-fresh,docs-hygiene}
 ```
 
-Deploy nodes are defined in `modules/flake-parts/deploy.nix`. `pp-rpi1` is powered off until it is re-imaged, so it has no node; its configuration still evaluates.
+Deploy nodes are defined in `modules/flake-parts/deploy.nix`. `pp-rpi1` is powered off until it is re-imaged, so it has no node; its configuration still evaluates. `docs-reference-fresh` verifies `docs/src/content/docs/reference/generated/` matches `bin/gen-docs-reference.sh` (without evaluating `pp-nas1` or `feed-me`); `docs-hygiene` validates `docs/scripts/check-docs.mjs` in sandboxed `bun`.
 
 ### Hostnames Reference
 
@@ -103,6 +111,7 @@ Enforced via treefmt-nix with:
 - `nixfmt` - Nix files
 - `deadnix` - Remove dead code
 - `statix` - Linting/suggestions
+- `shellcheck` - Shell script linting
 - `shfmt` - Shell scripts
 - `stylua` - Lua files
 - `prettier` - JS/TS/MD
@@ -155,17 +164,17 @@ imports = with modules.darwin; [ base rust ];
 
 ```
 /modules/           # Auto-imported modules (dendritic pattern)
-  flake-parts/      # Flake infrastructure (hosts, deploy, nixpkgs, fmt, shell)
+  flake-parts/      # Flake infrastructure (hosts, deploy, docs, nixpkgs, fmt, shell)
   desktop/          # Desktop apps (fonts, applications, sketchybar)
   router/           # NixOS router framework (firewall, DHCP, DNS, VLANs)
   services/         # Self-hosted services (immich, nextcloud, vaultwarden, etc.)
-  shell/            # Shell environment (nvim, opencode, rust, tools)
+  shell/            # Shell environment (nvim, rex, rust, tools, ai-tools, api-keys)
   system/           # Core system configs (base, sops, tailscale)
   users/            # User account modules (pperanich)
 /machines/          # Host-specific configurations
 /home-profiles/     # User environment compositions
 /home/              # Raw dotfiles (symlinked via stow activation)
-/docs/              # Guides (adding machines, secrets, services)
+/docs/              # Astro Starlight + Bun site (src/content/docs/, reference/generated/, scripts/check-docs.mjs)
 /lib/               # Custom library functions (lib.my.*)
 /overlays/          # Nixpkgs overlays
 /pkgs/              # Custom package definitions
@@ -275,7 +284,7 @@ sops --config sops/.sops.yaml sops/machines/<hostname>.yaml
 sops --config sops/.sops.yaml updatekeys sops/machines/<hostname>.yaml
 ```
 
-Encrypting to the YubiKey recipient needs `age-plugin-yubikey` on `PATH`. Encrypted files are excluded from treefmt in `modules/flake-parts/fmt.nix`; keep new ones under those globs. See [docs/secrets-and-key-management.md](docs/secrets-and-key-management.md).
+Encrypting to the YubiKey recipient needs `age-plugin-yubikey` on `PATH`. Encrypted files are excluded from treefmt in `modules/flake-parts/fmt.nix`; keep new ones under those globs. See [docs/src/content/docs/guides/secrets.md](docs/src/content/docs/guides/secrets.md).
 
 Never commit plaintext secrets.
 
@@ -287,7 +296,7 @@ Configured via git-hooks.nix:
 
 ## Common Pitfalls
 
-Fleet operations (sudo in a visible pane, secrets via the clipboard, snapshots before upgrades) and a table of known traps are in [docs/operations.md](docs/operations.md).
+Fleet operations (sudo in a visible pane, secrets via the clipboard, snapshots before upgrades) are in [docs/src/content/docs/guides/operating-the-fleet.md](docs/src/content/docs/guides/operating-the-fleet.md) and a table of known traps is in [docs/src/content/docs/guides/troubleshooting.md](docs/src/content/docs/guides/troubleshooting.md).
 
 1. **Module not found**: Check export path matches `flake.modules.<platform>.<name>`
 2. **Stow conflicts**: Check `/home` directory for file conflicts

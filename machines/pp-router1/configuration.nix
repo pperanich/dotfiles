@@ -337,11 +337,8 @@ in
           # Split-horizon for Headscale so LAN clients reach 10.0.0.1:9443 directly
           "${config.my.headscale.domain}. A ${routerIp}"
         ]
-        # Split-horizon: LAN clients resolve NAS-hosted services to the NAS
-        # itself (direct route, TLS terminates at its Caddy) instead of the
-        # public records pointing here. Unbound's transparent local-zone
-        # returns NODATA for AAAA on these names, so v6 won't pull clients
-        # back to the router. See docs/split-horizon-tls.md.
+        # Split-horizon: LAN clients resolve NAS services directly to 10.0.0.105 (Unbound returns
+        # NODATA for AAAA); see docs/src/content/docs/architecture/networking-and-exposure.md.
         ++ map (sub: "${mkSub sub}. A 10.0.0.105") [
           "jellyfin"
           "immich"

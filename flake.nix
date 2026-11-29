@@ -5,11 +5,11 @@
 
   inputs = {
     # Core
-    # One rolling channel for every host (docs/decisions/0005): nixpkgs-unstable advances only
-    # once Hydra has built it for Linux and darwin, so updates come from the binary cache.
+    # One rolling channel for every host (docs/src/content/docs/decisions/0005-nixpkgs-unstable-for-every-host.md):
+    # nixpkgs-unstable advances only once Hydra has built it for Linux and darwin, so updates come from the binary cache.
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
     # MongoDB for UniFi only: unfree, so never in the binary cache, and a bump compiles it for
-    # hours on the router. Pinned to the build already there; see docs/todo.md.
+    # hours on the router. Pinned to the build already there; see docs/src/content/docs/reference/backlog.md.
     nixpkgs-mongodb.url = "github:nixos/nixpkgs/8ce73368d1efd4d657e9064d29b144a52046b4e8";
     hardware = {
       url = "github:nixos/nixos-hardware";
@@ -108,7 +108,7 @@
       url = "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Own nixpkgs: its patchelf patch targets 0.19.2 and fails on ours (docs/decisions/0009).
+    # Own nixpkgs: its patchelf patch targets 0.19.2 and fails on ours (docs/src/content/docs/decisions/0009-hermes-agent-keeps-its-own-nixpkgs.md).
     hermes-agent.url = "github:NousResearch/hermes-agent/v0.23.3";
     nix-openclaw = {
       url = "github:openclaw/nix-openclaw";

@@ -1,0 +1,30 @@
+# Legacy Zensical URL redirects (root-relative for check-docs.mjs;
+# prefixBaseLinks prefixes both source and target with DOCS_BASE in dist/_redirects for git-pages).
+/adding-new-machines/*             /guides/adding-a-machine/            301
+/adding-new-machines.html          /guides/adding-a-machine/            301
+/atuin-daemon-troubleshooting/*    /guides/troubleshooting/             301
+/atuin-daemon-troubleshooting.html /guides/troubleshooting/             301
+/backups/*                         /guides/backups-and-recovery/        301
+/backups.html                      /guides/backups-and-recovery/        301
+/git-pages/*                       /services/gitea-ci-and-pages/        301
+/git-pages.html                    /services/gitea-ci-and-pages/        301
+/hermes/*                          /services/ai-agents/                 301
+/hermes.html                       /services/ai-agents/                 301
+/openclaw/*                        /services/ai-agents/                 301
+/openclaw.html                     /services/ai-agents/                 301
+/operations/*                      /guides/operating-the-fleet/         301
+/operations.html                   /guides/operating-the-fleet/         301
+/private-machines/*                /guides/private-machines/            301
+/private-machines.html             /guides/private-machines/            301
+/router-module/*                   /services/router/                    301
+/router-module.html                /services/router/                    301
+/secrets-and-key-management/*      /guides/secrets/                     301
+/secrets-and-key-management.html   /guides/secrets/                     301
+/service-exposure/*                /architecture/networking-and-exposure/ 301
+/service-exposure.html             /architecture/networking-and-exposure/ 301
+/split-horizon-tls/*               /architecture/networking-and-exposure/ 301
+/split-horizon-tls.html            /architecture/networking-and-exposure/ 301
+/todo/*                            /reference/backlog/                  301
+/todo.html                         /reference/backlog/                  301
+/web-hosting-setup/*               /architecture/networking-and-exposure/ 301
+/web-hosting-setup.html            /architecture/networking-and-exposure/ 301

@@ -126,7 +126,6 @@ in
             keyFile = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
             sshKeyPaths = [
               "${config.home.homeDirectory}/.ssh/id_ed25519"
-              "/etc/ssh/ssh_host_ed25519_key"
             ];
             # YubiKey support - if plugged in, can be used for decryption
             # Secrets have both YubiKey AND machine/SSH keys as recipients,

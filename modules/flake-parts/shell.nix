@@ -35,8 +35,8 @@
         ];
 
         shellHook = ''
-          # sops admin key; the YubiKey also works when plugged in
-          export SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
+          # Default to local sops key without clobbering explicit YubiKey overrides.
+          export SOPS_AGE_KEY_FILE="''${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
 
           export PATH=$PWD/bin/:$PATH
         '';

@@ -126,6 +126,7 @@
     # Darwin Nix configuration
     darwin.base =
       {
+        config,
         lib,
         pkgs,
         ...
@@ -272,10 +273,17 @@
             touchIdAuth = true;
             reattach = true;
           };
-          # Leave Remote Login (sshd) off by default on roaming macOS laptops;
-          # `/etc/ssh/ssh_host_ed25519_key` for sops-nix persists via `sudo ssh-keygen -A`
-          # without exposing sshd, and stationary Macs can opt in with `services.openssh.enable = true`.
-          services.openssh.enable = lib.mkDefault false;
+          # Keep Remote Login off by default on laptops; stationary Macs opt in
+          # with `services.openssh.enable = true` and inherit key-only hardening.
+          services.openssh = {
+            enable = lib.mkDefault false;
+            extraConfig = lib.mkIf (config.services.openssh.enable == true) ''
+              PasswordAuthentication no
+              KbdInteractiveAuthentication no
+              PermitRootLogin no
+              ${lib.optionalString (config.system.primaryUser != null) "AllowUsers ${config.system.primaryUser}"}
+            '';
+          };
 
           programs.ssh.knownHosts = lib.my.mkKnownHosts lib.my.sshHostKeys;
           homebrew = {

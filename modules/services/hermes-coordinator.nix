@@ -367,7 +367,7 @@
                 users.${cfg.user} = {
                   inherit (cfg) uid gid;
                   home = cfg.stateDir;
-                  createHome = true;
+                  createHome = false;
                   isHidden = true;
                   shell = "${pkgs.bash}/bin/bash";
                   description = "Hermes Agent Coordinator";

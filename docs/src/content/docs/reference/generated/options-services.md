@@ -337,6 +337,7 @@ Declarative Headscale zero-trust ACL policy (serialized as JSON).
         "tag:admin:7297"
         "tag:agent-host:443"
         "tag:agent-host:7297"
+        "tag:agent-host:7298"
         "tag:router:53"
         "tag:router:443"
         "tag:router:7297"
@@ -2713,6 +2714,24 @@ Loopback HTTP port of the Hermes Webapp.
 Private HTTPS origin served by Caddy.
 
 - **Type**: `string matching the pattern https://[^/ ]+`
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.rex.enable`
+
+Run a persistent Rex server under the Hermes service user for local coding sessions.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.rex.tailnetPort`
+
+Optional tailnet TCP port for remote attach via Tailscale WhoIs (admits peers permitted by Headscale ACLs).
+
+- **Type**: `null or 16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `null`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.signingKeySecret`

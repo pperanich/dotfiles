@@ -60,6 +60,7 @@ _: {
               "tag:admin:7297"
               "tag:agent-host:443"
               "tag:agent-host:7297"
+              "tag:agent-host:7298"
               "tag:router:53"
               "tag:router:443"
               "tag:router:7297"

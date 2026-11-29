@@ -67,7 +67,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | --- | --- | --- | --- | --- |
 | 1 | `accept` | `any` | `tag:admin` | `*:*` |
 | 2 | `accept` | `any` | `tag:agent-host` | `tag:router:22`, `tag:router:53`, `tag:router:443`, `tag:nas:22`, `tag:nas:443`, `tag:dev:22` |
-| 3 | `accept` | `any` | `tag:mobile` | `tag:admin:7297`, `tag:agent-host:443`, `tag:agent-host:7297`, `tag:router:53`, `tag:router:443`, `tag:router:7297`, `tag:nas:443`, `tag:nas:7297`, `tag:dev:7297`, `tag:dev:7298` |
+| 3 | `accept` | `any` | `tag:mobile` | `tag:admin:7297`, `tag:agent-host:443`, `tag:agent-host:7297`, `tag:agent-host:7298`, `tag:router:53`, `tag:router:443`, `tag:router:7297`, `tag:nas:443`, `tag:nas:7297`, `tag:dev:7297`, `tag:dev:7298` |
 | 4 | `accept` | `any` | `tag:dev` | `tag:router:53`, `tag:router:443` |
 | 5 | `accept` | `any` | `tag:iot`, `tag:server` | `tag:router:53` |
 | 6 | `accept` | `tcp` | `tag:router` | `tag:nas:22`, `tag:nas:443`, `tag:agent-host:443` |

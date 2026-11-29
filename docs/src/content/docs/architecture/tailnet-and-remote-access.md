@@ -70,13 +70,14 @@ Managed in `lib/default.nix` and `lib/ssh-host-keys.nix`:
 
 `modules/shell/rex.nix` runs `rex` login servers directly inside WireGuard (`tailnet://:<port>`, default `7297`) after `tailscale wait`, authenticating peers by Tailscale node tag (`principals`) instead of `tailscale serve` (Headscale 0.28 lacks `tailscale cert`).
 
-| Host         | Endpoint                       | Principals / Auth                                                         | Notes                                                                          |
-| ------------ | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `pp-router1` | `http://pp-router1.pp-ts:7297` | `tag:admin`, `tag:mobile`                                                 | Fallback `ssh://pp-router1.pp-ts`                                              |
-| `pp-nas1`    | `http://pp-nas1.pp-ts:7297`    | `tag:admin`, `tag:mobile`                                                 | Fallback `ssh://pp-nas1.pp-ts`                                                 |
-| `pp-wsl1`    | `http://pp-wsl1.pp-ts:7297`    | `pperanich`: `tag:admin`, `tag:mobile`; `hermes-worker`: `tag:agent-host` | Isolated Linux worker account for Hermes                                       |
-| `pp-wd1`     | `http://pp-wd1.pp-ts:7298`     | Windows host                                                              | Port `7298` avoids collision with `pp-wsl1:7297` under WSL mirrored networking |
-| `pp-ms1`     | `ssh://pp-ms1.pp-ts`           | Key-only `sshd` (`AllowUsers pperanich`)                                  | `darwin.rex` only links `/share/rexpick`                                       |
-| `pp-ml1`     | —                              | `sshd` disabled                                                           | Awaits Headscale `0.30.0` (`tailscale cert` + `tailscale serve`)               |
+| Host                | Endpoint                       | Principals / Auth                                                         | Notes                                                                          |
+| ------------------- | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `pp-router1`        | `http://pp-router1.pp-ts:7297` | `tag:admin`, `tag:mobile`                                                 | Fallback `ssh://pp-router1.pp-ts`                                              |
+| `pp-nas1`           | `http://pp-nas1.pp-ts:7297`    | `tag:admin`, `tag:mobile`                                                 | Fallback `ssh://pp-nas1.pp-ts`                                                 |
+| `pp-wsl1`           | `http://pp-wsl1.pp-ts:7297`    | `pperanich`: `tag:admin`, `tag:mobile`; `hermes-worker`: `tag:agent-host` | Isolated Linux worker account for Hermes                                       |
+| `pp-wd1`            | `http://pp-wd1.pp-ts:7298`     | Windows host                                                              | Port `7298` avoids collision with `pp-wsl1:7297` under WSL mirrored networking |
+| `pp-ms1`            | `ssh://pp-ms1.pp-ts`           | Key-only `sshd` (`AllowUsers pperanich`)                                  | `darwin.rex` only links `/share/rexpick`                                       |
+| `pp-ms1` (`hermes`) | `http://pp-ms1.pp-ts:7298`     | Tailscale WhoIs (`tag:admin`, `tag:mobile` via Headscale ACL)             | Dedicated `org.nixos.hermes-rex` daemon (`pp-ms1-hermes` in `init.lua`)        |
+| `pp-ml1`            | —                              | `sshd` disabled                                                           | Awaits Headscale `0.30.0` (`tailscale cert` + `tailscale serve`)               |
 
 Client configuration is Stow-managed in `home/.config/rex/init.lua` (which binds `cmd+shift+k` to `rex_project_picker`), and `homeManager.rex` sets `programs.rex.sshGuard = false` and runs `rex skill setup --session-naming=false` on activation.

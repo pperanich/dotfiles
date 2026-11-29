@@ -32,7 +32,8 @@ flowchart LR
 ```
 
 - **Coordinator on `pp-ms1`**:
-  - **Hermes** (`hermes-agent` `v0.23.3`, [decision 0009](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)) runs as a system `launchd.daemon` (`Label = "ai.hermes.gateway"`) under dedicated hidden user `hermes:hermes` (UID/GID `450`, excluded from `staff`, `admin`, and `trusted-users`), listening on **`127.0.0.1:9480`**.
+  - **Hermes** (`hermes-agent` `v0.23.3`, [decision 0009](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)) runs as a system `launchd.daemon` (`Label = "ai.hermes.gateway"`) under dedicated hidden user `hermes:hermes` (UID/GID `450`, excluded from `staff`, `admin`, and `trusted-users`), listening on **`127.0.0.1:9480`**. Its runtime version is derived automatically from `flake.lock` so `/api/status` and clients such as Hermux see the exact release tag rather than upstream's `0.0.0` placeholder.
+  - **Local Rex server (`org.nixos.hermes-rex`)**: Runs persistently as `hermes:hermes` on its default local Unix socket (so local M5 Max coding sessions survive gateway restarts) plus `tailnet://:7298` (`--tailnet-allow-identified`) for live observation and takeover from `pp-ml1` or `pp-iphone1` (`rex -S pp-ms1-hermes`), or locally via `sudo hermes-ctl rex ...`.
   - **Filesystem isolation**: Your macOS home directory (`~`) is `0750 pperanich:staff`, blocking `hermes` from traversing your root deploy SSH key (`~/.ssh/id_ed25519`), age key (`~/.config/sops/age/`), Keychain, and personal files. State, workspace, logs, and clones live in `0700 /var/lib/hermes/{.hermes,workspace,logs,repos}`.
   - **Network isolation (two layers)**:
     1. **macOS `pf` anchor (`org.homelab.hermes-egress`)**: Matches outbound packets from UID `450` (`hermes`) and blocks all private LAN and Tailscale ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10`, `fd7a:115c:a1e0::/48`) except DNS (`10.0.0.1`, `fd12:3456:789a:bcde::1`, `100.100.100.100` port `53`), `pp-wsl1` Rex (`100.64.0.4:7297`), and public internet egress.
@@ -79,6 +80,7 @@ Run on `pp-ms1` to verify launchd health, filesystem confinement, `pf` egress ru
 ```sh
 # Daemons and PF anchor
 sudo launchctl print system/ai.hermes.gateway
+sudo launchctl print system/org.nixos.hermes-rex
 sudo launchctl print system/org.nixos.caddy
 sudo pfctl -a org.homelab.hermes-egress -sr
 

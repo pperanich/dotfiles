@@ -56,6 +56,10 @@ in
       workerEndpoint = "http://${rexWorker.users.hermes}@${rexWorker.address}:${toString rexWorker.port}";
       gitUserName = "Preston Peranich";
       gitUserEmail = "pperanich@gmail.com";
+      rex = {
+        enable = true;
+        tailnetPort = 7298;
+      };
       pf = {
         enable = true;
         allowedDnsServers = [

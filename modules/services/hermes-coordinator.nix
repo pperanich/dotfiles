@@ -1,4 +1,15 @@
 { inputs, ... }:
+let
+  # Upstream hermes-agent leaves pyproject.toml at 0.0.0 and expects Nix to pass the release tag.
+  hermesVersion =
+    lib:
+    let
+      lock = builtins.fromJSON (builtins.readFile (lib.my.relativeToRoot "flake.lock"));
+      ref = lock.nodes.${lock.nodes.root.inputs.hermes-agent}.original.ref or "";
+      m = builtins.match "v?([0-9]+\\.[0-9]+\\.[0-9]+.*)" ref;
+    in
+    if m != null then builtins.head m else "0.0.0";
+in
 {
   flake.modules = {
     nixos.hermesCoordinator =
@@ -49,6 +60,9 @@
           {
             services.hermes-agent = {
               enable = true;
+              package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
+                version = hermesVersion lib;
+              };
               extraPackages = [ inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.rex ];
               workingDirectory = "${service.stateDir}/workspace";
               documents."AGENTS.md" = ''
@@ -123,6 +137,7 @@
 
         # Upstream v0.23.3 pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
         hermesPkg = inputs.hermes-agent.packages.${system}.default.override (prev: {
+          version = hermesVersion lib;
           callPackage =
             fn: args:
             prev.callPackage fn (
@@ -174,20 +189,56 @@
         };
 
         agentsMd = pkgs.writeText "hermes-AGENTS.md" (
-          ''
-            For macOS, Apple Silicon, or general coding tasks, work locally in ~/repos.
-            `codex`, `git`, and `ripgrep` are installed locally.
-          ''
+          (
+            if cfg.rex.enable then
+              ''
+                For macOS, Apple Silicon, or general coding tasks, use the terminal tool to run
+                `rex --autostart=false` in a dedicated local worker pane in ~/repos (`codex`, `git`,
+                and `ripgrep` are installed locally).
+              ''
+            else
+              ''
+                For macOS, Apple Silicon, or general coding tasks, work locally in ~/repos.
+                `codex`, `git`, and `ripgrep` are installed locally.
+              ''
+          )
           + lib.optionalString (cfg.workerEndpoint != null) ''
             For Linux, NixOS, Docker, or KVM tasks, use the terminal tool to run
-            `rex --autostart=false -S ${cfg.workerEndpoint}` in a dedicated worker pane in ~/repos.
-            Record the checkout, Rex session, and block IDs with the task so you can reconnect
-            before starting another worker.
+            `rex --autostart=false -S ${cfg.workerEndpoint}` in a dedicated remote worker pane in ~/repos.
           ''
           + ''
+            Record the checkout, Rex session, and block IDs with the task so you can reconnect
+            before starting another worker.
             Report the tested revision and result to the originating chat.
             Neither this host nor the remote worker has push credentials: clone over HTTPS into
             ~/repos and report diffs instead of pushing.
+          ''
+        );
+
+        rexServerArgs = [
+          "server"
+          "run"
+          "--state-dir"
+          "${cfg.stateDir}/.local/state/rex"
+        ]
+        ++ lib.optionals (cfg.rex.tailnetPort != null) [
+          "--extra-listen"
+          "tailnet://:${toString cfg.rex.tailnetPort}"
+          "--tailnet-allow-identified"
+          "--tailscaled-socket"
+          "/var/run/tailscaled.socket"
+        ];
+
+        hermesRexLaunch = pkgs.writeShellScript "hermes-rex-launch" (
+          ''
+            set -euo pipefail
+          ''
+          + lib.optionalString (cfg.rex.tailnetPort != null) ''
+            [ -S /var/run/tailscaled.socket ] || exit 1
+            ${pkgs.tailscale}/bin/tailscale ip -4 >/dev/null 2>&1 || exit 1
+          ''
+          + ''
+            exec ${rexPkg}/bin/rex ${lib.escapeShellArgs rexServerArgs}
           ''
         );
 
@@ -233,6 +284,10 @@
           table <hermes_private4> const { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 }
           table <hermes_private6> const { fc00::/7, fe80::/10, fd7a:115c:a1e0::/48 }
 
+          ${lib.optionalString (cfg.rex.enable && cfg.rex.tailnetPort != null) ''
+            pass in quick inet proto tcp from 100.64.0.0/10 to 100.64.0.0/10 port ${toString cfg.rex.tailnetPort} keep state
+            pass in quick inet6 proto tcp from fd7a:115c:a1e0::/48 to fd7a:115c:a1e0::/48 port ${toString cfg.rex.tailnetPort} keep state
+          ''}
           ${lib.concatMapStringsSep "\n" (
             addr:
             "pass out quick ${pfFamily addr} proto { udp, tcp } to ${addr} port 53 user ${toString cfg.uid}"
@@ -328,6 +383,18 @@
             default = "/var/lib/hermes";
             description = "Private 0700 home and state directory for the Hermes service user.";
           };
+          rex = {
+            enable = lib.mkOption {
+              type = types.bool;
+              default = true;
+              description = "Run a persistent Rex server under the Hermes service user for local coding sessions.";
+            };
+            tailnetPort = mkOption {
+              type = types.nullOr types.port;
+              default = null;
+              description = "Optional tailnet TCP port for remote attach via Tailscale WhoIs (admits peers permitted by Headscale ACLs).";
+            };
+          };
           pf = {
             enable = lib.mkOption {
               type = types.bool;
@@ -407,7 +474,9 @@
                   ${lib.escapeShellArg "${hermesHome}/plugins"} \
                   ${lib.escapeShellArg workspaceDir} \
                   ${lib.escapeShellArg reposDir} \
-                  ${lib.escapeShellArg logDir}
+                  ${lib.escapeShellArg logDir} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/Library/Application Support/rex"} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/.local/state/rex"}
                 /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
                   ${hermesConfig} ${lib.escapeShellArg "${hermesHome}/config.yaml"}
                 /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
@@ -440,6 +509,28 @@
                 };
               };
             }
+            (lib.mkIf cfg.rex.enable {
+              launchd.daemons.hermes-rex = {
+                serviceConfig = {
+                  Label = "org.nixos.hermes-rex";
+                  ProgramArguments = [ "${hermesRexLaunch}" ];
+                  UserName = cfg.user;
+                  GroupName = cfg.group;
+                  WorkingDirectory = reposDir;
+                  RunAtLoad = true;
+                  KeepAlive = true;
+                  ThrottleInterval = 5;
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/rex.stdout.log";
+                  StandardErrorPath = "${logDir}/rex.stderr.log";
+                  EnvironmentVariables = {
+                    HOME = cfg.stateDir;
+                    HERMES_HOME = hermesHome;
+                    PATH = runtimePath;
+                  };
+                };
+              };
+            })
             (lib.mkIf cfg.pf.enable {
               environment.etc."pf.anchors/${pfAnchorName}".text = pfRules;
 

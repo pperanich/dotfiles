@@ -105,12 +105,7 @@ Each host's SOPS recipient is derived from `/etc/ssh/ssh_host_ed25519_key`.
 
   _(For a brand-new LAN-only host not yet on the tailnet, substitute `<hostname>.home.arpa` from an interactive shell.)_
 
-- **Darwin**: Convert macOS's key locally (generate if absent):
-
-  ```bash
-  sudo test -e /etc/ssh/ssh_host_ed25519_key || sudo ssh-keygen -t ed25519 -N "" -f /etc/ssh/ssh_host_ed25519_key
-  ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub
-  ```
+- **Darwin**: Run the installer on the new Mac with an admin YubiKey plugged in (`./bin/install.sh --host <hostname>` or via `curl | bash`). It sets macOS hostnames, generates the host SSH, user SSH, and per-workstation user age keys idempotently, writes `~/.config/sops/age/yubikey-identity.txt`, updates `sops/.sops.yaml` and runs `sops updatekeys`, pins `lib/ssh-host-keys.nix` (when `sshd` is enabled), and optionally prompts to add `lib/default.nix`, `pp-router1` DHCP, and `home/.config/rex/init.lua` entries before switching. Without a YubiKey, run `--prepare-darwin` to generate the 3 local keys and print the 5 public facts to enroll from an existing admin Mac.
 
 ### Pin in `lib/ssh-host-keys.nix`
 
@@ -182,15 +177,16 @@ After reboot, root SSH stays restricted to `lib.my.deploySshKeys`; log in intera
 
 ### Darwin
 
-Install Xcode Command Line Tools (`xcode-select --install`), then run `bin/install.sh`:
+Plug in an admin YubiKey (or run `--prepare-darwin` first if enrolling from another Mac) and run `bin/install.sh` (or `curl -fsSL https://raw.githubusercontent.com/pperanich/dotfiles/main/bin/install.sh | bash`). The shim installs Xcode Command Line Tools and Determinate Nix automatically when absent:
 
 ```bash
-./bin/install.sh --host <hostname> --dry-run   # preflight: CLT, Rosetta, Homebrew, SOPS keys, /etc backups
-./bin/install.sh --host <hostname>             # bootstrap Determinate Nix + darwin-rebuild switch
-nh darwin switch . -H <hostname>               # subsequent switches
+./bin/install.sh --host <hostname> --dry-run          # preflight: CLT, Rosetta, Homebrew, SOPS keys, YubiKey, /etc backups
+./bin/install.sh --host <hostname> --prepare-darwin   # optional no-YubiKey mode: generate local keys and print 5 public facts
+./bin/install.sh --host <hostname>                    # self-enroll via YubiKey (if needed) + bootstrap darwin-rebuild switch
+nh darwin switch . -H <hostname>                      # subsequent switches
 ```
 
-Verify `~/.config/sops-nix/secrets/api_keys/` exists and `~/Library/Logs/SopsNix/stderr` shows no decryption errors.
+Verify `~/.config/sops-nix/secrets/api_keys/` exists and `~/Library/Logs/SopsNix/stderr` shows no decryption errors. If the installer self-enrolled keys locally, review the diff in `~/dotfiles`, run `nix fmt`, upload `~/.ssh/id_ed25519.pub` to GitHub/Gitea, commit, and push.
 
 ## Step 7: Add the `deploy-rs` Node (NixOS)
 

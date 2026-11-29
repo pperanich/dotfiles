@@ -6,33 +6,49 @@ Full handbook and generated reference: **[https://pages.prestonperanich.com/dotf
 
 ## Quick Start
 
-One command on a fresh machine. It clones this repo, installs Determinate Nix
-if missing, and switches the configuration matching the machine's hostname:
+One command on a fresh macOS or Linux machine. It installs prerequisites when
+missing (Xcode Command Line Tools on macOS, Determinate Nix on macOS/Linux),
+clones this repo, and launches the interactive installer
+([`pkgs/dotfiles-installer/`](pkgs/dotfiles-installer/)):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/pperanich/dotfiles/main/bin/install.sh | bash
 ```
 
-It prints a plan and asks for confirmation before touching anything. From an
-existing checkout, run `./bin/install.sh` instead and it uses that working tree
-rather than cloning.
+What it does depends on the machine:
 
-Safe to re-run: the checkout is fast-forwarded (never reset, and skipped
-entirely when dirty), Nix is only installed when absent, and each `switch` is
+- **Starting your own configuration (recommended for templates):** when the
+  local hostname is not defined in `machines/`, the menu defaults to
+  scaffolding a fresh repo from `#dendritic` or `#private` — renaming the
+  example user, host, and platform, optionally bootstrapping SSH/age keys and
+  an encrypted `sops/secrets.yaml`, and initializing git.
+- **Switching a host in this flake:** matches the local hostname (or lets you
+  pick an existing host/profile), self-enrolls personal Macs via an attached
+  admin YubiKey when needed, and runs `darwin-rebuild`, `nixos-rebuild`, or
+  standalone `home-manager`.
+
+It prints a plan and asks before changing anything. From an existing checkout,
+run `./bin/install.sh` (or `nix run .#install`) to use that working tree
+instead of cloning.
+
+Safe to re-run: clean checkouts fast-forward (dirty working trees are left
+untouched), Nix and CLT are only installed when absent, and each `switch` is
 idempotent.
 
 Useful flags:
 
-| Flag            | Purpose                                                   |
-| --------------- | --------------------------------------------------------- |
-| `--dry-run`     | Print the plan and exit                                   |
-| `--host <name>` | Pick a configuration other than the detected hostname     |
-| `--home-only`   | Standalone home-manager instead of the system config      |
-| `--dir <path>`  | Clone target (default `~/dotfiles`, or `$DOTFILES_DIR`)   |
-| `--ref <ref>`   | Branch or tag to use (default `main`, or `$DOTFILES_REF`) |
-| `-y`, `--yes`   | Skip the confirmation prompt                              |
+| Flag                          | Purpose                                                              |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `--dry-run`                   | Print the plan and exit without changing anything                    |
+| `--host <name>`               | Pick a configuration other than the detected hostname                |
+| `--home-only`                 | Standalone home-manager instead of the system config                 |
+| `--prepare-darwin`            | On macOS: set hostnames, generate local keys, and print public facts |
+| `--prepare-extra-files <dir>` | Stage an ephemeral SSH host key for `nixos-anywhere --extra-files`   |
+| `--dir <path>`                | Clone target (default `~/dotfiles`, or `$DOTFILES_DIR`)              |
+| `--ref <ref>`                 | Branch or tag to use (default `main`, or `$DOTFILES_REF`)            |
+| `-y`, `--yes`                 | Skip confirmation prompts                                            |
 
-`./bin/install.sh --help` lists the rest. Manual setup without the script is
+`./bin/install.sh --help` lists the rest. Manual setup without the installer is
 [below](#manual-setup).
 
 Once installed, day-to-day work happens in the dev shell (see [Operating the Fleet](https://pages.prestonperanich.com/dotfiles/guides/operating-the-fleet/)):
@@ -43,6 +59,7 @@ nix develop                                   # treefmt, sops, ssh-to-age, age-p
 deploy .#pp-wsl1                              # deploy a NixOS host (builds on the target, rolls back on failure)
 deploy --hostname pp-nas1.pp-ts .#pp-nas1     # tailnet hostname for LAN hosts from an admin Mac
 nh darwin switch . -H pp-ml1                  # switch Darwin locally
+nh darwin switch . -H pp-ms1                  # switch Mac Studio locally
 nix flake check --no-build                    # evaluate the flake and its checks
 ```
 
@@ -61,23 +78,35 @@ Live Nix-generated host details, exposed virtual hosts, Headscale ACLs, and VLAN
 
 ## Starting your own
 
-The same architecture, stripped of everything personal, ships as a flake template:
+The easiest way to start your own flake from either template is the interactive
+installer — it handles the template init, user/host/platform renames, optional
+SSH/age + `sops/secrets.yaml` bootstrap, and initial `git` setup:
 
 ```bash
-nix flake init -t github:pperanich/dotfiles#dendritic
+curl -fsSL https://raw.githubusercontent.com/pperanich/dotfiles/main/bin/install.sh | bash
 ```
 
-It includes the flake-parts/import-tree plumbing, NixOS + Darwin + home-manager base modules, sops-nix wiring, example machines, and an opt-in clan setup. Source: [templates/dendritic/](templates/dendritic/).
+If you prefer to initialize the raw template files yourself and rename
+`example` manually:
 
-A second template covers the other half: machines you would rather not name in a public repo. It is a flake whose only input is a public config you already run, so there is one version to bump and no way for its nixpkgs to drift from the modules it imports.
+- **`#dendritic`** — the full architecture stripped of everything personal
+  (flake-parts/import-tree plumbing, NixOS + Darwin + home-manager base
+  modules, sops-nix wiring, example machines, and an opt-in clan setup; source:
+  [templates/dendritic/](templates/dendritic/)):
 
-```bash
-nix flake init -t github:pperanich/dotfiles#private
-```
+  ```bash
+  nix flake init -t github:pperanich/dotfiles#dendritic
+  ```
 
-It runs no clan and no deployment tool: `machines/<host>/` becomes a `nixosConfigurations` or `darwinConfigurations` entry, and you switch it with `nixos-rebuild`, `darwin-rebuild` or `nh`. It ships its own user module and home profile composing this repo's home modules, plus the three sops overrides a downstream machine needs. Source: [templates/private/](templates/private/), background in [Private Machines](https://pages.prestonperanich.com/dotfiles/guides/private-machines/).
+- **`#private`** — machines you would rather not name in a public repo, as a
+  downstream flake whose only input is your public config so `nixpkgs` never
+  drifts from the modules it imports (switches with `nixos-rebuild`,
+  `darwin-rebuild`, or `nh`; source: [templates/private/](templates/private/),
+  background in [Private Machines](https://pages.prestonperanich.com/dotfiles/guides/private-machines/)):
 
-`bin/install.sh` offers both interactively when it finds no configuration for the machine it is running on.
+  ```bash
+  nix flake init -t github:pperanich/dotfiles#private
+  ```
 
 ## Documentation
 

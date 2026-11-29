@@ -12,6 +12,7 @@
   rexpick = pkgs.callPackage ./rexpick { };
   sketchybar-helpers = pkgs.callPackage ./sketchybar-helpers { };
   sqlite-snapshot = pkgs.callPackage ./sqlite-snapshot { };
+  dotfiles-installer = pkgs.callPackage ./dotfiles-installer { };
   dotfiles-sync = pkgs.callPackage ./dotfiles-sync { };
   webos-devmode-renew = pkgs.callPackage ./webos-devmode-renew { };
   webos-tv = pkgs.callPackage ./webos-tv { };

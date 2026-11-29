@@ -9,6 +9,7 @@
           runmat
           update-display
           cf
+          dotfiles-installer
           rexpick
           personal-site
           sqlite-snapshot
@@ -21,6 +22,12 @@
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         inherit (pkgs) sketchybar-helpers;
+      };
+
+      apps.install = {
+        type = "app";
+        program = lib.getExe pkgs.dotfiles-installer;
+        meta.description = "Bootstrap and onboard a NixOS, Darwin, or Home Manager host";
       };
     };
 }

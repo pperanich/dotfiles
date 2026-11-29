@@ -10,7 +10,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | Host | Class | Platform | Deploy Target | Remote Build | LAN IP | SSH Host Key |
 | --- | --- | --- | --- | --- | --- | --- |
 | `pp-ml1` | darwin | `aarch64-darwin` | - | - | - | - |
-| `pp-ms1` | darwin | `aarch64-darwin` | - | - | - | - |
+| `pp-ms1` | darwin | `aarch64-darwin` | - | - | `10.0.0.50` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGK36nhRsZpwtpIy8xawvMKCa+I77gQYdC4LYftnZhGT` |
 | `pp-nas1` | nixos | `x86_64-linux` | `pp-nas1.home.arpa` | yes | `10.0.0.105` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEgsuBDxHDx8irZVlgID0eevgFTCpbRFKPZRyWFcvgQO` |
 | `pp-router1` | nixos | `x86_64-linux` | `pp-router1.home.arpa` | yes | `10.0.0.1` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINVgI2U5fF7kf1nwwl7RU0GN7K/4XHCk27obtjhCxqNF` |
 | `pp-rpi1` | nixos | `aarch64-linux` | - | - | - | - |
@@ -98,6 +98,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 
 | Hostname | Segment | IP Address | MAC Address |
 | --- | --- | --- | --- |
+| `pp-ms1` | `main` | `10.0.0.50` | `bc:89:c1:da:6a:84` |
 | `pp-nas1` | `main` | `10.0.0.105` | `b2:96:cc:f4:c8:bc` |
 | `pp-printer1` | `iot` | `10.0.20.50` | `f8:a2:6d:00:6c:b2` |
 | `pp-tv1` | `main` | `10.0.0.100` | `64:cb:e9:19:70:44` |

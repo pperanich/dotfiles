@@ -493,6 +493,11 @@ in
                 mac = "18:26:49:40:7d:56";
                 ip = 117;
               }
+              {
+                hostname = "pp-ms1";
+                mac = "bc:89:c1:da:6a:84";
+                ip = 50;
+              }
             ];
           };
           # IoT network - isolated with controlled access

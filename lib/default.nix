@@ -2,6 +2,7 @@
 { lib, ... }:
 let
   adminKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBo5QIQYUJUadtK19vPdCROhdFbB63XX0XYfonzTqiuA pperanich@pp-ml1";
+  ppms1Key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICC7p/KxaMUO7AKBVfwN6fwuwb+Bx0mmwLSAcNp9mBqs pperanich@pp-ms1";
 in
 {
   # Use path relative to the root of the project
@@ -13,11 +14,14 @@ in
   # downstream `~/nix-private` upstream contract.
   sshKeys = {
     pp-ml1 = adminKey;
+    pp-ms1 = ppms1Key;
   };
 
-  # Keys that log in as root, which is how deploy-rs activates (decision 0008).
-  # The admin workstation only: a key added to sshKeys must not land here.
-  deploySshKeys = [ adminKey ];
+  # Keys that log in as root for deploy-rs activation (physical admin Macs only).
+  deploySshKeys = [
+    adminKey
+    ppms1Key
+  ];
 
   # Host public keys pinned in every host's known_hosts (`programs.ssh.knownHosts`).
   sshHostKeys = import ./ssh-host-keys.nix;

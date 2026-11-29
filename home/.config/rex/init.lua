@@ -52,5 +52,9 @@ rex.host({
 	label = "pp-wd1",
 	endpoints = { "http://pp-wd1.pp-ts:7298" },
 })
+rex.host({
+	label = "pp-ms1",
+	endpoints = { "ssh://pp-ms1.pp-ts" },
+})
 
 rex.bind("cmd+shift+k", "rex_project_picker")

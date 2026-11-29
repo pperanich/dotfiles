@@ -4,12 +4,14 @@ keys:
   # Admin user keys (for editing secrets from workstations)
   - &users "":
       - &pperanich-admin age1gm7hnljkwdn0uprqwzjxawj0l4ytgzrgjlc6qnw0gnws7zr424rsht6h2v
+      - &pp-ms1-user age1qspwlwg58g3lh7wltnv9xafh6tmchanhfju7e2rlhnudtgausd6qhdqvxy
   # Host keys, derived from /etc/ssh/ssh_host_ed25519_key
   - &hosts "":
       - &pp-ml1-ssh age1d0jvrgrtlecphg8s2svaly2ql9hlpp60qhfldeznkj8q46ggmqjq67ptcx
       - &pp-nas1 age1vk22wnz747vrmyeft860uyazt7xa0zpj3ku0xsvn8lgn7rw7hqcqedwzd2
       - &pp-router1 age1netgxhgrtxzn6dzxqdvfxdkhc53wcehtf47yyh5p3tedgllqgfrs5kdm73
       - &pp-wsl1 age10fkqfduhmmg4z0evm6rery5eggsamtyjkgtsrmrz63d8jycrzqnssnxyv7
+      - &pp-ms1-ssh age1v9ykxe8vjhvd6mhl882h25m66etq8jyn6uzj39ya77fyfrxnxa6quw2c89
   # Hardware security keys
   - &keys "":
       - &yubikey0-slot1 age1yubikey1qdxm3n7yv2d065hewfmy3u5xk2n62udd8n992azmkzl9yp7mel3tgyzrzrv
@@ -57,6 +59,7 @@ creation_rules:
           - *pperanich-admin
           - *yubikey0-slot1
           - *yubikey1-slot1
+          - *pp-ms1-ssh
   - path_regex: (^|sops/)machines/pp-wsl1\.yaml$
     key_groups:
       - age:
@@ -72,3 +75,4 @@ creation_rules:
           - *yubikey0-slot1
           - *yubikey1-slot1
           - *pp-ml1-ssh
+          - *pp-ms1-user

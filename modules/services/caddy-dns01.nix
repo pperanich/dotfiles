@@ -134,9 +134,10 @@ in
           env_file=${lib.escapeShellArg (toString config.my.cloudflare.envFile)}
           [ -r "$env_file" ] || exit 1
           /usr/bin/install -d -m 0750 ${lib.escapeShellArg cfg.stateDir} ${lib.escapeShellArg cfg.logDir}
-          set -a
-          . "$env_file"
-          set +a
+          while IFS='=' read -r k v || [ -n "$k" ]; do
+            case "$k" in "" | \#*) continue ;; esac
+            export "$k=$v"
+          done < "$env_file"
           export HOME=${lib.escapeShellArg cfg.stateDir}
           export XDG_DATA_HOME=${lib.escapeShellArg "${cfg.stateDir}/data"}
           export XDG_CONFIG_HOME=${lib.escapeShellArg "${cfg.stateDir}/config"}

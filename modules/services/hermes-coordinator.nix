@@ -205,9 +205,11 @@
           # config=${hermesConfig} agents=${agentsMd} gitconfig=${gitConfig}
           env_file=${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
           [ -r "$env_file" ] || exit 1
-          set -a
-          . "$env_file"
-          set +a
+          # Read KEY=VALUE literally so `$` in scrypt password hashes is not shell-expanded.
+          while IFS='=' read -r k v || [ -n "$k" ]; do
+            case "$k" in "" | \#*) continue ;; esac
+            export "$k=$v"
+          done < "$env_file"
           exec ${hermesPkg}/bin/hermes gateway run --replace --external-supervisor
         '';
 

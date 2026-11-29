@@ -29,7 +29,10 @@ local battery = sbar.add("item", "widgets.battery", {
 	},
 })
 
-sbar.add("item", { position = "right", width = settings.group_paddings })
+local battery_padding = sbar.add("item", "widgets.battery.padding", {
+	position = "right",
+	width = settings.group_paddings,
+})
 
 local remaining_time = sbar.add("item", {
 	position = "popup." .. battery.name,
@@ -45,40 +48,44 @@ local remaining_time = sbar.add("item", {
 	},
 })
 
-battery:subscribe({ "routine", "power_source_change", "system_woke" }, function()
+local function update_battery()
 	sbar.exec("pmset -g batt", function(batt_info)
-		local icon = icons.battery._100
-		local label = "?%"
-
 		local found, _, charge = batt_info:find("(%d+)%%")
-		if found then
-			charge = tonumber(charge)
-			label = charge .. "%"
+		if not found then
+			battery:set({ drawing = false, popup = { drawing = false } })
+			battery_padding:set({ drawing = false })
+			return
 		end
 
+		charge = tonumber(charge)
+		local icon = icons.battery._0
+		local label = charge .. "%"
 		local charging = batt_info:find("AC Power")
 
 		-- Select icon based on charge level
 		if charging then
 			icon = icons.battery.charging
-		elseif found and charge > 80 then
+		elseif charge > 80 then
 			icon = icons.battery._100
-		elseif found and charge > 60 then
+		elseif charge > 60 then
 			icon = icons.battery._75
-		elseif found and charge > 40 then
+		elseif charge > 40 then
 			icon = icons.battery._50
-		elseif found and charge > 20 then
+		elseif charge > 20 then
 			icon = icons.battery._25
-		else
-			icon = icons.battery._0
 		end
 
 		battery:set({
+			drawing = true,
 			icon = { string = icon },
 			label = label,
 		})
+		battery_padding:set({ drawing = true })
 	end)
-end)
+end
+
+battery:subscribe({ "routine", "power_source_change", "system_woke", "forced" }, update_battery)
+update_battery()
 
 battery:subscribe("mouse.clicked", function()
 	local drawing = battery:query().popup.drawing

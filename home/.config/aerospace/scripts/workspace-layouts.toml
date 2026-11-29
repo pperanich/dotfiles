@@ -46,8 +46,8 @@ requires = ["825373527", "892875607"] # Both DELLs must be present
 [[layouts]]
 name = "DELL (1) + Built-in"
 priority = 5
-requires = ["825373527"]     # DELL (1) present, DELL (2) absent
-excludes = ["892875607"]     # Explicitly exclude DELL (2)
+requires = ["825373527", "4251086178"]     # DELL (1) and built-in present, DELL (2) absent
+excludes = ["892875607"]                   # Explicitly exclude DELL (2)
 
 [layouts.assignments]
 # Primary on DELL
@@ -65,7 +65,7 @@ excludes = ["892875607"]     # Explicitly exclude DELL (2)
 [[layouts]]
 name = "DELL (2) + Built-in"
 priority = 5
-requires = ["892875607"]
+requires = ["892875607", "4251086178"]
 excludes = ["825373527"]
 
 [layouts.assignments]
@@ -78,11 +78,11 @@ excludes = ["825373527"]
 7 = "builtin"
 8 = "builtin"
 
-# Laptop only (fallback)
+# Laptop only (built-in display present, no docked layout matched)
 [[layouts]]
 name = "Laptop Only"
-priority = 0
-requires = []        # No external monitors required
+priority = 1
+requires = ["4251086178"]
 
 [layouts.assignments]
 1 = "builtin"
@@ -93,3 +93,19 @@ requires = []        # No external monitors required
 6 = "builtin"
 7 = "builtin"
 8 = "builtin"
+
+# Desktop / unknown external monitors fallback (single display collapses secondary -> main)
+[[layouts]]
+name = "Desktop Fallback"
+priority = 0
+requires = []
+
+[layouts.assignments]
+1 = "main"
+4 = "main"
+2 = "secondary"
+3 = "secondary"
+5 = "secondary"
+6 = "secondary"
+7 = "secondary"
+8 = "secondary"

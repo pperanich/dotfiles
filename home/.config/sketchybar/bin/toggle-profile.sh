@@ -39,6 +39,7 @@ frag="$HOME/.config/aerospace/gaps.${target}.toml"
 }
 
 tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
 awk -v repl_file="$frag" '
   /^# >>> MANAGED_GAPS/ {
     print
@@ -63,7 +64,8 @@ awk -v repl_file="$frag" '
   }
 ' "$aero" >"$tmp"
 
-mv "$tmp" "$aero"
+# Write through the Stow symlink in place so `--no-folding` links stay intact.
+cat "$tmp" >"$aero"
 echo "$target" >"$state_file"
 
 # macOS menu bar: pill = always hide, i3 = never hide

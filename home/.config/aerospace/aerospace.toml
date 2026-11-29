@@ -551,5 +551,5 @@ run = 'move-node-to-workspace 8'
 inherit-env-vars = true
 
 [exec.env-vars]
-# Ensure Homebrew and NixOS paths are available for GUI apps
-PATH = '/run/current-system/sw/bin:/opt/homebrew/bin:/opt/homebrew/sbin:${PATH}'
+# Ensure per-user Nix, system Nix, and Homebrew paths are available for GUI apps
+PATH = '/etc/profiles/per-user/pperanich/bin:/run/current-system/sw/bin:/opt/homebrew/bin:/opt/homebrew/sbin:${PATH}'

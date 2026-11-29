@@ -72,9 +72,9 @@ def get_connected_monitors():
                     matched_aero = aero
                     break
         else:
-            # Match external by main status first
+            # Match any external display by main status first
             for aero in aero_monitors:
-                if aero["id"] not in used_aero and "DELL" in aero["name"]:
+                if aero["id"] not in used_aero and "Built-in" not in aero["name"]:
                     if aero["is_main"] == sys_disp["is_main"]:
                         matched_aero = aero
                         break
@@ -82,13 +82,14 @@ def get_connected_monitors():
             # Fallback: any unmatched external
             if not matched_aero:
                 for aero in aero_monitors:
-                    if aero["id"] not in used_aero and aero["name"] not in ["Built-in Retina Display"]:
+                    if aero["id"] not in used_aero and "Built-in" not in aero["name"]:
                         matched_aero = aero
                         break
 
         if matched_aero:
             used_aero.add(matched_aero["id"])
-            monitors[sys_disp["serial"]] = {
+            monitor_key = sys_disp["serial"] or f"id:{matched_aero['id']}"
+            monitors[monitor_key] = {
                 "id": matched_aero["id"],
                 "name": matched_aero["name"],
                 "is_main": matched_aero["is_main"],
@@ -147,13 +148,13 @@ def apply_layout(layout, monitors):
     for workspace, target in assignments.items():
         workspace = str(workspace)
 
-        # Resolve target to monitor-id
+        # Resolve target to monitor-id with desktop/single-monitor fallbacks
         if target == "main":
-            monitor_id = main_id
+            monitor_id = main_id or builtin_id
         elif target == "secondary":
-            monitor_id = secondary_id
+            monitor_id = secondary_id or main_id or builtin_id
         elif target == "builtin":
-            monitor_id = builtin_id
+            monitor_id = builtin_id or secondary_id or main_id
         elif target in monitors:
             monitor_id = monitors[target]["id"]
         else:

@@ -197,6 +197,13 @@ _: {
           ]
           ++ lib.optional config.services.unbound.enable "unbound.service"
           ++ lib.optional config.services.blocky.enable "blocky.service";
+          # Unbound is Type=simple, so wait for DNS to answer before Headscale fetches the DERP map.
+          preStart = ''
+            for _ in $(${pkgs.coreutils}/bin/seq 1 30); do
+              ${pkgs.getent}/bin/getent ahosts controlplane.tailscale.com >/dev/null 2>&1 && break
+              ${pkgs.coreutils}/bin/sleep 0.5
+            done
+          '';
         };
         services.headscale = {
           enable = true;

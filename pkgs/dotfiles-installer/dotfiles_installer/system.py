@@ -334,6 +334,22 @@ class System:
         return "en0"
 
     def darwin_ethernet_mac(self, dev: str) -> str | None:
+        # Prefer networksetup -listallhardwareports: macOS masks unprivileged ifconfig MACs to 02:00:00:00:00:00.
+        if self.which("networksetup"):
+            res = self.run(["networksetup", "-listallhardwareports"], capture=True)
+            if res.returncode == 0:
+                matched_dev = False
+                for line in res.stdout.splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("Device: "):
+                        matched_dev = stripped == f"Device: {dev}"
+                    elif matched_dev and stripped.startswith("Ethernet Address: "):
+                        mac = stripped.split(":", 1)[1].strip().lower()
+                        if re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac) and mac != "02:00:00:00:00:00":
+                            return mac
+                        matched_dev = False
+                    elif not stripped:
+                        matched_dev = False
         if not self.which("ifconfig"):
             return None
         res = self.run(["ifconfig", dev], capture=True)
@@ -341,6 +357,6 @@ class System:
             return None
         for line in res.stdout.splitlines():
             m = re.search(r"\bether\s+([0-9a-fA-F:]{17})\b", line)
-            if m:
+            if m and m.group(1).lower() != "02:00:00:00:00:00":
                 return m.group(1).lower()
         return None

@@ -61,7 +61,19 @@ class HelpersTest(unittest.TestCase):
             write_stub(
                 stub_bin,
                 "networksetup",
-                """cat <<'EOF'
+                """if [ "${1:-}" = "-listallhardwareports" ]; then
+  cat <<'EOF'
+Hardware Port: Ethernet
+Device: en0
+Ethernet Address: AA:BB:CC:DD:EE:FF
+
+Hardware Port: Thunderbolt Bridge
+Device: bridge0
+Ethernet Address: 02:00:00:00:00:00
+EOF
+  exit 0
+fi
+cat <<'EOF'
 An asterisk (*) denotes that a network service is disabled.
 (*) Disabled Ethernet
 (Hardware Port: USB Ethernet, Device: en9)
@@ -78,13 +90,15 @@ EOF""",
                 "ifconfig",
                 """cat <<'EOF'
 en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
-	ether AA:BB:CC:DD:EE:FF
+	ether 02:00:00:00:00:00
 EOF""",
             )
             sys_obj = make_system(tmp, bin_dir=stub_bin)
             dev = sys_obj.darwin_ethernet_device()
             self.assertEqual(dev, "en0")
             self.assertEqual(sys_obj.darwin_ethernet_mac(dev), "aa:bb:cc:dd:ee:ff")
+            # Placeholder MAC from both sources returns None
+            self.assertIsNone(sys_obj.darwin_ethernet_mac("bridge0"))
 
 
 class UITest(unittest.TestCase):

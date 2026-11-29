@@ -14,20 +14,28 @@ from dotfiles_installer.ui import InstallError
 from .helpers import REPO_ROOT, copy_writable_file, make_system, make_ui, write_stub
 
 
-def _stage_personal_flake(flake_dir: Path) -> None:
+def _stage_personal_flake(flake_dir: Path, host: str = "pp-md1") -> None:
     """Copy real sops/ and fleet files into a temporary flake directory for safe mutation testing."""
     flake_dir.mkdir(parents=True, exist_ok=True)
     (flake_dir / "flake.nix").write_text("{ outputs = _: {}; }\n", encoding="utf-8")
-    (flake_dir / "machines" / "pp-ms1").mkdir(parents=True)
-    (flake_dir / "machines" / "pp-ms1" / "configuration.nix").write_text("{}\n", encoding="utf-8")
+    (flake_dir / "machines" / host).mkdir(parents=True)
+    (flake_dir / "machines" / host / "configuration.nix").write_text("{}\n", encoding="utf-8")
     copy_writable_file(
         REPO_ROOT / "machines" / "pp-router1" / "configuration.nix",
         flake_dir / "machines" / "pp-router1" / "configuration.nix",
     )
-    copy_writable_file(REPO_ROOT / "sops" / ".sops.yaml", flake_dir / "sops" / ".sops.yaml")
+    sops_yaml = copy_writable_file(REPO_ROOT / "sops" / ".sops.yaml", flake_dir / "sops" / ".sops.yaml")
+    if f"machines/{host}" not in sops_yaml.read_text(encoding="utf-8"):
+        sops_yaml.write_text(
+            sops_yaml.read_text(encoding="utf-8").replace(
+                "machines/pp-rpi1\\.yaml$",
+                f"machines/{host}\\.yaml$",
+            ),
+            encoding="utf-8",
+        )
     copy_writable_file(
         REPO_ROOT / "sops" / "machines" / "pp-ms1.yaml",
-        flake_dir / "sops" / "machines" / "pp-ms1.yaml",
+        flake_dir / "sops" / "machines" / f"{host}.yaml",
     )
     copy_writable_file(
         REPO_ROOT / "sops" / "users" / "pperanich-desktop.yaml",
@@ -131,7 +139,7 @@ echo "{yubikey_identity}" """,
     case "$args" in
       *"builtins.currentSystem"*) echo "aarch64-darwin" ;;
       *"--expr 1"*) echo "1" ;;
-      *"#darwinConfigurations "*) echo '["pp-ml1","pp-ms1"]' ;;
+      *"#darwinConfigurations "*) echo '["pp-ml1","pp-ms1","pp-md1"]' ;;
       *"#darwinConfigurations"*)
         case "$args" in
           *"homebrew.enable"*) echo "true" ;;
@@ -140,7 +148,7 @@ echo "{yubikey_identity}" """,
           *"sops.age.keyFile"*) echo "{hm_key_str}" ;;
           *"extra-substituters"*) echo "https://cache.numtide.com" ;;
           *"extra-trusted-public-keys"*) echo "niks3.numtide.com-1:testkey" ;;
-          *) echo '["pp-ml1","pp-ms1"]' ;;
+          *) echo '["pp-ml1","pp-ms1","pp-md1"]' ;;
         esac
         ;;
       *) echo "1" ;;
@@ -262,7 +270,7 @@ class DarwinInstallTest(unittest.TestCase):
             ui, out, err, _ = make_ui(inputs="1\nn\ny\ny\ny\ny\ny\n")
 
             rc = run_cli(
-                ["--flake-dir", str(flake_dir), "--host", "pp-ms1"],
+                ["--flake-dir", str(flake_dir), "--host", "pp-md1"],
                 sys=sys_obj,
                 ui=ui,
             )
@@ -276,13 +284,13 @@ class DarwinInstallTest(unittest.TestCase):
 
             # sops/.sops.yaml updated with both anchors
             sops_text = (flake_dir / "sops" / ".sops.yaml").read_text(encoding="utf-8")
-            self.assertIn("&pp-ms1-ssh age1", sops_text)
-            self.assertIn("&pp-ms1-user age1", sops_text)
+            self.assertIn("&pp-md1-ssh age1", sops_text)
+            self.assertIn("&pp-md1-user age1", sops_text)
 
             # sops updatekeys invoked with SOPS_AGE_KEY_FILE=yubikey-identity.txt for both files
             calls = log_file.read_text(encoding="utf-8")
             self.assertIn(
-                f"sops SOPS_AGE_KEY_FILE={yk_file} --config sops/.sops.yaml updatekeys -y sops/machines/pp-ms1.yaml",
+                f"sops SOPS_AGE_KEY_FILE={yk_file} --config sops/.sops.yaml updatekeys -y sops/machines/pp-md1.yaml",
                 calls,
             )
             self.assertIn(
@@ -291,11 +299,11 @@ class DarwinInstallTest(unittest.TestCase):
             )
 
             # Fleet files updated
-            self.assertIn('pp-ms1 = "ssh-ed25519 ', (flake_dir / "lib" / "ssh-host-keys.nix").read_text(encoding="utf-8"))
-            self.assertIn("pp-ms1 = ppms1Key;", (flake_dir / "lib" / "default.nix").read_text(encoding="utf-8"))
-            self.assertIn("deploySshKeys = [ adminKey ppms1Key ];", (flake_dir / "lib" / "default.nix").read_text(encoding="utf-8"))
-            self.assertIn('hostname = "pp-ms1";', (flake_dir / "machines" / "pp-router1" / "configuration.nix").read_text(encoding="utf-8"))
-            self.assertIn('label = "pp-ms1"', (flake_dir / "home" / ".config" / "rex" / "init.lua").read_text(encoding="utf-8"))
+            self.assertIn('pp-md1 = "ssh-ed25519 ', (flake_dir / "lib" / "ssh-host-keys.nix").read_text(encoding="utf-8"))
+            self.assertIn("pp-md1 = ppmd1Key;", (flake_dir / "lib" / "default.nix").read_text(encoding="utf-8"))
+            self.assertIn("ppmd1Key", (flake_dir / "lib" / "default.nix").read_text(encoding="utf-8").split("deploySshKeys = [", 1)[1].split("];", 1)[0])
+            self.assertIn('hostname = "pp-md1";', (flake_dir / "machines" / "pp-router1" / "configuration.nix").read_text(encoding="utf-8"))
+            self.assertIn('label = "pp-md1"', (flake_dir / "home" / ".config" / "rex" / "init.lua").read_text(encoding="utf-8"))
 
             # Substituter flags passed to root nix build
             self.assertIn("--option extra-substituters https://cache.numtide.com", calls)
@@ -307,7 +315,7 @@ class DarwinInstallTest(unittest.TestCase):
             self.assertTrue((sys_obj.etc_dir / "zshrc").exists())
 
             # Bootstrapped darwin-rebuild switch called + post-switch reminders shown
-            self.assertIn(f"bootstrapped-darwin-rebuild switch --flake {flake_dir}#pp-ms1", calls)
+            self.assertIn(f"bootstrapped-darwin-rebuild switch --flake {flake_dir}#pp-md1", calls)
             self.assertIn("Post-switch follow-up:", out.getvalue())
 
     def test_path2_personal_mac_without_yubikey_prints_facts_and_stops_before_build(self) -> None:
@@ -323,7 +331,7 @@ class DarwinInstallTest(unittest.TestCase):
 
             ui, out, err, _ = make_ui(assume_yes=True)
             rc = run_cli(
-                ["--flake-dir", str(flake_dir), "--host", "pp-ms1", "--yes"],
+                ["--flake-dir", str(flake_dir), "--host", "pp-md1", "--yes"],
                 sys=sys_obj,
                 ui=ui,
             )

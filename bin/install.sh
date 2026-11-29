@@ -19,14 +19,24 @@ REPO_URL="${DOTFILES_REPO:-https://github.com/pperanich/dotfiles.git}"
 REPO_REF="${DOTFILES_REF:-main}"
 CLONE_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
 NIX_INSTALLER_URL="${NIX_INSTALLER_URL:-https://install.determinate.systems/nix}"
+HOMEBREW_INSTALLER_URL="${HOMEBREW_INSTALLER_URL:-https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh}"
+
+# System path seams (overridden only by automated tests).
+INSTALL_ETC_DIR="${INSTALL_ETC_DIR:-/etc}"
+INSTALL_ROSETTA_PATH="${INSTALL_ROSETTA_PATH:-/Library/Apple/usr/share/rosetta/rosetta}"
+INSTALL_NO_DEFAULT_PATHS="${INSTALL_NO_DEFAULT_PATHS:-0}"
 
 # Extra profile dirs to search, since a freshly installed Nix, nix-darwin or
 # home-manager is not on PATH until the next login shell.
-PROFILE_DIRS=(
-	"/run/current-system/sw/bin"
-	"$HOME/.nix-profile/bin"
-	"/nix/var/nix/profiles/default/bin"
-)
+if [ "$INSTALL_NO_DEFAULT_PATHS" = "1" ]; then
+	PROFILE_DIRS=()
+else
+	PROFILE_DIRS=(
+		"/run/current-system/sw/bin"
+		"$HOME/.nix-profile/bin"
+		"/nix/var/nix/profiles/default/bin"
+	)
+fi
 
 # Populated by preflight
 OS=""
@@ -106,10 +116,65 @@ resolve_cmd() {
 		command -v "$1"
 		return 0
 	fi
-	for dir in "${PROFILE_DIRS[@]}"; do
-		if [ -x "$dir/$1" ]; then
-			printf '%s\n' "$dir/$1"
-			return 0
+	if [ "${#PROFILE_DIRS[@]}" -gt 0 ]; then
+		for dir in "${PROFILE_DIRS[@]}"; do
+			if [ -x "$dir/$1" ]; then
+				printf '%s\n' "$dir/$1"
+				return 0
+			fi
+		done
+	fi
+}
+
+resolve_brew() {
+	local cand
+	if command_exists brew; then
+		command -v brew
+		return 0
+	fi
+	if [ "$INSTALL_NO_DEFAULT_PATHS" != "1" ]; then
+		for cand in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+			if [ -x "$cand" ]; then
+				printf '%s\n' "$cand"
+				return 0
+			fi
+		done
+	fi
+}
+
+run_as_root() {
+	if [ "$(id -u)" -eq 0 ]; then
+		"$@"
+	else
+		sudo "$@"
+	fi
+}
+
+darwin_has_clt() {
+	command_exists xcode-select && xcode-select -p >/dev/null 2>&1
+}
+
+darwin_needs_rosetta() {
+	[ "$(uname -m)" = "arm64" ] && [ ! -f "$INSTALL_ROSETTA_PATH" ]
+}
+
+# List unmanaged regular /etc files that conflict with nix-darwin activation.
+# When a built system path is passed as $1, restrict to files it installs.
+darwin_etc_conflicts() {
+	local built_system="${1:-}" rel target
+	for rel in \
+		nix/nix.custom.conf \
+		determinate/config.json \
+		bashrc \
+		zshrc \
+		zshenv \
+		zprofile; do
+		if [ -n "$built_system" ] && [ ! -e "$built_system/etc/$rel" ]; then
+			continue
+		fi
+		target="${INSTALL_ETC_DIR}/${rel}"
+		if [ -f "$target" ] && [ ! -L "$target" ]; then
+			printf '%s\n' "$rel"
 		fi
 	done
 }
@@ -270,6 +335,9 @@ resolve_source() {
 		if [ -f "$root/flake.nix" ]; then
 			FLAKE_DIR="$root"
 			SOURCE_MODE="local"
+			if [ -n "$opt_dir" ] && [ "$opt_dir" != "$FLAKE_DIR" ]; then
+				log_warn "--dir is ignored when running from a local checkout ($FLAKE_DIR)"
+			fi
 			return 0
 		fi
 	fi
@@ -289,6 +357,14 @@ check_requirements() {
 	for cmd in curl uname; do
 		command_exists "$cmd" || missing="$missing $cmd"
 	done
+	# Check Xcode CLT before git on macOS: /usr/bin/git is a stub that opens
+	# a GUI installer prompt and exits non-zero when CLT is absent.
+	if [ "$OS" = darwin ] && [ "$opt_dry_run" != true ] && ! darwin_has_clt; then
+		log_error "Xcode Command Line Tools are not installed"
+		log_error "run: xcode-select --install"
+		log_error "wait for installation to finish, then re-run this script"
+		exit 1
+	fi
 	if [ "$SOURCE_MODE" != local ] && ! command_exists git; then
 		missing="$missing git"
 	fi
@@ -533,8 +609,10 @@ template_rename_user() {
 	# Files only the dendritic template has: it owns a sops module and standalone
 	# homeConfigurations, where the private template inherits both.
 	if [ "$kind" = private ]; then
-		# The rename it asks for is the one just carried out
+		# Drop the header rename note and fix remaining example references
+		sed_inplace '/^# Rename this file, username,/,/^# and the passwords\/example key/d' "$module"
 		sed_inplace "/Rename .example. to match/d" "$dir/sops/secrets.yaml"
+		sed_inplace "s|home-profiles/example|home-profiles/${user}|g" "$dir/sops/secrets.yaml"
 	fi
 
 	if [ "$kind" = dendritic ]; then
@@ -544,25 +622,31 @@ template_rename_user() {
 			"$dir/modules/system/sops.nix"
 	fi
 
-	for cfg in "$dir"/machines/*/*/configuration.nix; do
+	for cfg in "$dir"/machines/*/*/configuration.nix "$dir"/machines/*/configuration.nix; do
 		if [ -e "$cfg" ]; then
 			sed_inplace "s|^    example$|    ${user}|" "$cfg"
-			# The private template's darwin host decrypts with this user's own key
+			sed_inplace "s|my\.example\.|my.${user}.|g" "$cfg"
 			sed_inplace "s|/Users/example/|/Users/${user}/|" "$cfg"
 		fi
 	done
 }
 
 template_rename_machine() {
-	local dir="$1" class="$2" host="$3" platform="$4" kind="${5:-dendritic}" other=darwin
+	local dir="$1" class="$2" host="$3" platform="$4" kind="${5:-dendritic}" other=darwin cfg
 	if [ "$class" = darwin ]; then
 		other=nixos
 	fi
 
-	mv "$dir/machines/${class}/example-${class}" "$dir/machines/${class}/${host}"
-	rm -rf "$dir/machines/${other}"
+	if [ -d "$dir/machines/${class}/example-${class}" ]; then
+		mv "$dir/machines/${class}/example-${class}" "$dir/machines/${class}/${host}"
+		rm -rf "$dir/machines/${other}"
+		cfg="$dir/machines/${class}/${host}/configuration.nix"
+	else
+		mv "$dir/machines/example-${class}" "$dir/machines/${host}"
+		rm -rf "$dir/machines/example-${other}"
+		cfg="$dir/machines/${host}/configuration.nix"
+	fi
 
-	local cfg="$dir/machines/${class}/${host}/configuration.nix"
 	sed_inplace "s|networking.hostName = \"example-${class}\";|networking.hostName = \"${host}\";|" "$cfg"
 	sed_inplace "s|nixpkgs.hostPlatform = \".*\";|nixpkgs.hostPlatform = \"${platform}\";|" "$cfg"
 
@@ -657,9 +741,9 @@ KEYS
 		fi
 		n=$((n + 1))
 		printf '  %d) generate a new key for this configuration\n\n' "$n"
-		printf 'Picking an existing key copies its private half into\n'
-		printf 'sops/secrets.yaml (encrypted, committed) and deploys it to every\n'
-		printf 'host importing the user module.\n\n'
+		printf 'The selected key'\''s public half is converted to an age recipient in\n'
+		printf 'sops/.sops.yaml so you can edit secrets. Its private half stays on\n'
+		printf 'disk and is never written into sops/secrets.yaml.\n\n'
 	} >/dev/tty
 	total="$n"
 
@@ -749,7 +833,8 @@ choose_password() {
 # where a prompt is invisible and sudo_preflight's exit would end only the
 # subshell.
 ensure_host_key() {
-	local pub=/etc/ssh/ssh_host_ed25519_key.pub
+	local key="${INSTALL_ETC_DIR}/ssh/ssh_host_ed25519_key"
+	local pub="${key}.pub"
 	[ -e "$pub" ] && return 0
 
 	log_warn "no $pub, so this machine has no SSH host key yet"
@@ -757,19 +842,20 @@ ensure_host_key() {
 	if ! ask_yes_no "Generate a host key now (needs sudo)?"; then
 		return 1
 	fi
-	if ! command_exists sudo; then
-		log_error "sudo is required to write /etc/ssh"
+	if [ "$(id -u)" -ne 0 ] && ! command_exists sudo; then
+		log_error "sudo is required to write ${INSTALL_ETC_DIR}/ssh"
 		return 1
 	fi
-	if ! sudo -v; then
+	if [ "$(id -u)" -ne 0 ] && ! sudo -v; then
 		return 1
 	fi
-	sudo ssh-keygen -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key -q 1>&2
+	run_as_root mkdir -p "${INSTALL_ETC_DIR}/ssh"
+	run_as_root ssh-keygen -t ed25519 -N '' -f "$key" -q 1>&2
 }
 
 # Pure reader: safe inside $(...).
 host_age_recipient() {
-	local pub=/etc/ssh/ssh_host_ed25519_key.pub
+	local pub="${INSTALL_ETC_DIR}/ssh/ssh_host_ed25519_key.pub"
 	if [ -e "$pub" ]; then
 		"$SSH_TO_AGE_BIN" -i "$pub" 2>/dev/null || true
 	fi
@@ -1125,7 +1211,7 @@ private_next_steps() {
 	n=$((n + 1))
 	if [ "$class" = nixos ]; then
 		printf '  %d. nixos-generate-config --show-hardware-config \\\n' "$n"
-		printf '       > machines/nixos/%s/hardware-configuration.nix\n' "$host"
+		printf '       > machines/%s/hardware-configuration.nix\n' "$host"
 		n=$((n + 1))
 	fi
 	if [ "$secrets_ready" != true ]; then
@@ -1309,6 +1395,81 @@ scaffold_dendritic() {
 	exit 0
 }
 
+ensure_darwin_prereqs() {
+	local host="$1" brew_enabled hm_key_file sys_secret_count
+
+	if darwin_needs_rosetta; then
+		log_warn "Rosetta 2 is not installed (needed by Colima's vz Rosetta support)"
+		if ask_yes_no "Install Rosetta 2 now?"; then
+			log_step "Installing Rosetta 2"
+			softwareupdate --install-rosetta --agree-to-license
+		else
+			log_warn "skipping Rosetta 2; install later with: softwareupdate --install-rosetta --agree-to-license"
+		fi
+	fi
+
+	brew_enabled="$(nix eval --json "${FLAKE_DIR}#darwinConfigurations.${host}.config.homebrew.enable" 2>/dev/null || printf 'true')"
+	if [ "$brew_enabled" = "true" ] && [ -z "$(resolve_brew)" ]; then
+		log_warn "Homebrew is not installed, but darwinConfigurations.${host} enables homebrew"
+		if ask_yes_no "Install Homebrew now?"; then
+			log_step "Installing Homebrew"
+			NONINTERACTIVE=1 /bin/bash -c "$(curl --proto '=https' --tlsv1.2 -fsSL "$HOMEBREW_INSTALLER_URL")"
+			if [ -z "$(resolve_brew)" ]; then
+				log_error "Homebrew installer finished but 'brew' was not found"
+				exit 1
+			fi
+		else
+			log_error "Homebrew is required before switching ${host}"
+			log_error "install it first: /bin/bash -c \"\$(curl -fsSL ${HOMEBREW_INSTALLER_URL})\""
+			exit 1
+		fi
+	fi
+
+	sys_secret_count="$(nix eval --json "${FLAKE_DIR}#darwinConfigurations.${host}.config.sops.secrets" \
+		--apply 's: builtins.length (builtins.attrNames s)' 2>/dev/null || printf '0')"
+	if [ "$sys_secret_count" != "0" ] && [ ! -e "${INSTALL_ETC_DIR}/ssh/ssh_host_ed25519_key" ]; then
+		log_error "missing SSH host key ${INSTALL_ETC_DIR}/ssh/ssh_host_ed25519_key required by sops-nix"
+		log_error "create it with: sudo ssh-keygen -t ed25519 -N '' -f ${INSTALL_ETC_DIR}/ssh/ssh_host_ed25519_key"
+		log_error "then add its ssh-to-age recipient to sops/.sops.yaml and run sops updatekeys"
+		exit 1
+	fi
+
+	hm_key_file="$(nix eval --raw "${FLAKE_DIR}#darwinConfigurations.${host}.config.home-manager.users.${USER}.sops.age.keyFile" 2>/dev/null || true)"
+	if [ -n "$hm_key_file" ] && [ ! -e "$hm_key_file" ]; then
+		log_error "missing home-manager sops age key: $hm_key_file"
+		log_error "generate one first: mkdir -p \"\$(dirname '$hm_key_file')\" && nix shell nixpkgs#age -c age-keygen -o '$hm_key_file'"
+		log_error "add its public key to sops/.sops.yaml, run sops updatekeys on sops/users/*.yaml, and pull before switching"
+		exit 1
+	fi
+}
+
+backup_darwin_etc_conflicts() {
+	local built_system="$1" conflicts rel src dst
+	conflicts="$(darwin_etc_conflicts "$built_system")"
+	[ -n "$conflicts" ] || return 0
+
+	log_warn "nix-darwin manages these existing files under ${INSTALL_ETC_DIR}:"
+	while IFS= read -r rel; do
+		[ -n "$rel" ] || continue
+		log_warn "  ${INSTALL_ETC_DIR}/${rel} -> ${INSTALL_ETC_DIR}/${rel}.before-nix-darwin"
+	done <<EOF
+$conflicts
+EOF
+	confirm "Move these files aside to .before-nix-darwin before activating?"
+
+	while IFS= read -r rel; do
+		[ -n "$rel" ] || continue
+		src="${INSTALL_ETC_DIR}/${rel}"
+		dst="${src}.before-nix-darwin"
+		if [ -e "$dst" ]; then
+			dst="${dst}.$(date +%s)"
+		fi
+		run_as_root mv "$src" "$dst"
+	done <<EOF
+$conflicts
+EOF
+}
+
 switch_darwin() {
 	local host="$1"
 
@@ -1316,19 +1477,34 @@ switch_darwin() {
 	rebuild="$(resolve_cmd darwin-rebuild)"
 	if [ -n "$rebuild" ]; then
 		log_step "Switching nix-darwin for $host"
-		"$rebuild" switch --flake "${FLAKE_DIR}#${host}"
+		run_as_root "$rebuild" switch --flake "${FLAKE_DIR}#${host}"
 		return 0
 	fi
 
-	# First run: build this flake's own darwin-rebuild rather than `nix run
-	# nix-darwin`, which resolves to master and asserts on the nixpkgs release.
+	# First run: build this flake's own darwin-rebuild as root with the host's
+	# extra substituters so trusted caches apply before trusted-users is written.
 	BOOTSTRAPPED=true
 	log_step "Bootstrapping nix-darwin for $host (first run)"
-	local out
+	local out nix_bin extra_subs extra_keys
+	local nix_opts=()
 	ensure_tmp_dir
 	out="$TMP_DIR/darwin-system"
-	nix build --out-link "$out" "${FLAKE_DIR}#darwinConfigurations.${host}.system"
-	"$out/sw/bin/darwin-rebuild" switch --flake "${FLAKE_DIR}#${host}"
+	nix_bin="$(resolve_cmd nix)"
+	extra_subs="$(nix eval --raw "${FLAKE_DIR}#darwinConfigurations.${host}.config.determinateNix.customSettings.extra-substituters" \
+		--apply 'xs: builtins.concatStringsSep " " xs' 2>/dev/null || true)"
+	extra_keys="$(nix eval --raw "${FLAKE_DIR}#darwinConfigurations.${host}.config.determinateNix.customSettings.extra-trusted-public-keys" \
+		--apply 'xs: builtins.concatStringsSep " " xs' 2>/dev/null || true)"
+	if [ -n "$extra_subs" ]; then
+		nix_opts+=(--option extra-substituters "$extra_subs")
+	fi
+	if [ -n "$extra_keys" ]; then
+		nix_opts+=(--option extra-trusted-public-keys "$extra_keys")
+	fi
+
+	run_as_root "$nix_bin" build --out-link "$out" ${nix_opts[@]+"${nix_opts[@]}"} "${FLAKE_DIR}#darwinConfigurations.${host}.system"
+	backup_darwin_etc_conflicts "$out"
+	run_as_root "$out/sw/bin/darwin-rebuild" switch --flake "${FLAKE_DIR}#${host}"
+	run_as_root rm -f "$out"
 }
 
 switch_nixos() {
@@ -1410,6 +1586,48 @@ plan_nix() {
 	fi
 }
 
+plan_darwin_prereqs() {
+	local parts=() conflicts
+	if darwin_has_clt; then
+		parts+=("CLT: ok")
+	else
+		parts+=("CLT: missing")
+	fi
+	if [ "$(uname -m)" = "arm64" ]; then
+		if [ -f "$INSTALL_ROSETTA_PATH" ]; then
+			parts+=("Rosetta: ok")
+		else
+			parts+=("Rosetta: missing")
+		fi
+	fi
+	if [ -n "$(resolve_brew)" ]; then
+		parts+=("Homebrew: ok")
+	else
+		parts+=("Homebrew: missing")
+	fi
+	if [ -e "${INSTALL_ETC_DIR}/ssh/ssh_host_ed25519_key" ]; then
+		parts+=("host-ssh: ok")
+	else
+		parts+=("host-ssh: missing")
+	fi
+	if [ -e "$HOME/.config/sops/age/keys.txt" ]; then
+		parts+=("age-key: ok")
+	else
+		parts+=("age-key: missing")
+	fi
+	if [ -z "$(resolve_cmd darwin-rebuild)" ]; then
+		conflicts="$(darwin_etc_conflicts | tr '\n' ' ' | sed 's/ $//')"
+		if [ -n "$conflicts" ]; then
+			parts+=("etc-backup: $conflicts")
+		fi
+	fi
+	local out="" p
+	for p in "${parts[@]}"; do
+		out="${out:+${out}, }${p}"
+	done
+	printf '%s\n' "$out"
+}
+
 print_plan() {
 	printf '\n%sdotfiles installer%s\n\n' "$C_BOLD" "$C_RESET"
 	printf '  %-10s %s\n' "Source" "$(plan_source)"
@@ -1419,6 +1637,9 @@ print_plan() {
 	fi
 	printf '  %-10s %s\n' "User" "$USER"
 	printf '  %-10s %s\n' "Nix" "$(plan_nix)"
+	if [ "$opt_mode" = darwin ]; then
+		printf '  %-10s %s\n' "Darwin" "$(plan_darwin_prereqs)"
+	fi
 	printf '  %-10s %s\n' "Action" "$(plan_action)"
 	printf '\n'
 }
@@ -1626,12 +1847,15 @@ main() {
 	install_nix
 	resolve_flake_target
 
-	if [ "$opt_mode" = nixos ]; then
+	if [ "$opt_mode" = nixos ] || [ "$opt_mode" = darwin ]; then
 		sudo_preflight
 	fi
 
 	case "$opt_mode" in
-	darwin) switch_darwin "$opt_host" ;;
+	darwin)
+		ensure_darwin_prereqs "$opt_host"
+		switch_darwin "$opt_host"
+		;;
 	nixos) switch_nixos "$opt_host" ;;
 	home) switch_home_manager "${opt_host:-$USER}" ;;
 	esac
@@ -1643,4 +1867,6 @@ main() {
 	fi
 }
 
-main "$@"
+if [ "${INSTALL_LIB_ONLY:-}" != "1" ]; then
+	main "$@"
+fi

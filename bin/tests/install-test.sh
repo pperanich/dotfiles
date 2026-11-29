@@ -284,7 +284,8 @@ t6_zero="$(INSTALL_NO_DEFAULT_PATHS=1 INSTALL_BIN="$t6/bin/fake-installer" PATH=
 assert_contains "$t6_zero" "[--flake-dir] [$REPO_ROOT] [--source-mode] [local]" "zero-arg handoff passes flake-dir and source-mode"
 
 t6_args="$(INSTALL_NO_DEFAULT_PATHS=1 INSTALL_BIN="$t6/bin/fake-installer" PATH="$t6/bin:$PATH" "$INSTALL_SH" --host pp-ms1 --prepare-darwin --yes 2>&1)"
-assert_contains "$t6_args" "[--flake-dir] [$REPO_ROOT] [--source-mode] [local] [--host] [pp-ms1] [--prepare-darwin] [--yes]" "multi-arg handoff forwards all flags intact"
+assert_contains "$t6_args" "[--flake-dir] [$REPO_ROOT] [--source-mode] [local] [--repo]" "multi-arg handoff includes flake-dir, source-mode, and repo"
+assert_contains "$t6_args" "[--host] [pp-ms1] [--prepare-darwin] [--yes]" "multi-arg handoff forwards all flags intact"
 
 # 7. sync_repo: clone, clean fast-forward update, and dirty checkout preservation
 t7="$TMP_ROOT/t7"

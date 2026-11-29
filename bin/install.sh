@@ -58,6 +58,26 @@ have_tty() {
 	) 2>/dev/null
 }
 
+reattach_tty_stdin() {
+	[ -t 0 ] && return 0
+	[ "${INSTALL_NO_TTY:-0}" = "1" ] && return 0
+	# Prefer the real pty slave (/dev/ttysNNN) over /dev/tty: macOS kqueue
+	# rejects /dev/tty with EINVAL, which breaks prompt_toolkit/questionary.
+	local tty_dev=""
+	if [ -t 2 ]; then
+		tty_dev="$(tty <&2 2>/dev/null || true)"
+	elif [ -t 1 ]; then
+		{ tty_dev="$(tty <&3 2>/dev/null || true)"; } 3<&1
+	fi
+	if [ -n "$tty_dev" ] && [ -r "$tty_dev" ]; then
+		exec <"$tty_dev"
+		return 0
+	fi
+	if have_tty; then
+		exec </dev/tty
+	fi
+}
+
 confirm_prompt() {
 	local question="$1" reply
 	if [ "$opt_assume_yes" = true ]; then
@@ -405,16 +425,14 @@ main() {
 		install_nix
 	fi
 
-	local handoff=(--flake-dir "$FLAKE_DIR" --source-mode "$SOURCE_MODE")
+	local handoff=(--flake-dir "$FLAKE_DIR" --source-mode "$SOURCE_MODE" --repo "$REPO_URL")
 	if [ "$BOOTSTRAPPED" = true ]; then
 		handoff+=(--bootstrapped)
 	fi
 
-	# Reattach stdin to /dev/tty after curl|bash so questionary, sudo, and YubiKey
-	# prompts receive interactive input once the shim finishes reading the pipe.
-	if [ ! -t 0 ] && have_tty; then
-		exec </dev/tty
-	fi
+	# Reattach stdin after curl|bash so questionary, sudo, and YubiKey prompts
+	# receive interactive input once the shim finishes reading the pipe.
+	reattach_tty_stdin
 
 	if [ -n "${INSTALL_BIN:-}" ]; then
 		exec "$INSTALL_BIN" "${handoff[@]}" ${1+"$@"}

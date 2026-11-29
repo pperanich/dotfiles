@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import pty
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from dotfiles_installer.system import expand_tilde, require_valid_names, valid_name
-from dotfiles_installer.ui import InstallError, UserAbort
+from dotfiles_installer.ui import UI, InstallError, UserAbort
 
 from .helpers import make_system, make_ui, write_stub
 
@@ -139,6 +142,27 @@ class UITest(unittest.TestCase):
         ui_no_tty, _, _, _ = make_ui(has_tty=False)
         with self.assertRaises(InstallError):
             ui_no_tty.prompt_secret("Password: ")
+
+    def test_can_use_questionary_rejects_unselectable_stdin_fd(self) -> None:
+        # Real pty slave supports DefaultSelector (kqueue on macOS, epoll on Linux).
+        master_fd, slave_fd = pty.openpty()
+        try:
+            self.assertTrue(UI._fd_supports_default_selector(slave_fd))
+        finally:
+            os.close(master_fd)
+            os.close(slave_fd)
+
+        # If DefaultSelector raises OSError(EINVAL) (like macOS /dev/tty), fall back cleanly.
+        ui = UI(env={"TERM": "xterm-256color"})
+        fake_tty = mock.MagicMock()
+        fake_tty.isatty.return_value = True
+        fake_tty.fileno.return_value = 999999
+        with (
+            mock.patch("dotfiles_installer.ui.sys.stdin", fake_tty),
+            mock.patch("dotfiles_installer.ui.sys.stderr", fake_tty),
+            mock.patch.object(UI, "_fd_supports_default_selector", return_value=False),
+        ):
+            self.assertFalse(ui._can_use_questionary())
 
 
 if __name__ == "__main__":

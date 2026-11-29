@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import selectors
 import sys
 import termios
 from collections.abc import Sequence
@@ -75,6 +76,19 @@ class UI:
         self._err_console = Console(file=self.err, no_color=no_color, highlight=False, soft_wrap=True)
         self._force_questionary = use_questionary
 
+    @staticmethod
+    def _fd_supports_default_selector(fd: int) -> bool:
+        """Check whether asyncio's DefaultSelector (kqueue on macOS) accepts fd."""
+        sel = selectors.DefaultSelector()
+        try:
+            sel.register(fd, selectors.EVENT_READ)
+            sel.unregister(fd)
+            return True
+        except (OSError, ValueError):
+            return False
+        finally:
+            sel.close()
+
     def _can_use_questionary(self) -> bool:
         if self._force_questionary is not None:
             return self._force_questionary
@@ -82,12 +96,18 @@ class UI:
             return False
         if self._env.get("TERM") == "dumb":
             return False
-        return (
+        if not (
             hasattr(sys.stdin, "isatty")
             and sys.stdin.isatty()
             and hasattr(sys.stderr, "isatty")
             and sys.stderr.isatty()
-        )
+        ):
+            return False
+        try:
+            fd = sys.stdin.fileno()
+        except (AttributeError, OSError, ValueError):
+            return False
+        return self._fd_supports_default_selector(fd)
 
     def info(self, msg: str) -> None:
         self._err_console.print(f"[green]\\[info][/green] {escape(msg)}", markup=True)
@@ -126,25 +146,48 @@ class UI:
         if not os.path.exists("/dev/tty"):
             return False
         try:
-            with open("/dev/tty", "r+"):
-                return True
+            fd = os.open("/dev/tty", os.O_RDWR)
+            os.close(fd)
+            return True
         except OSError:
             return False
 
     def _open_tty(self) -> tuple[TextIO, TextIO, bool]:
         if self._tty_in is not None and self._tty_out is not None:
             return self._tty_in, self._tty_out, False
-        tty = open("/dev/tty", "r+", encoding="utf-8", errors="replace")
-        return tty, tty, True
+        if (
+            hasattr(sys.stdin, "isatty")
+            and sys.stdin.isatty()
+            and hasattr(sys.stderr, "isatty")
+            and sys.stderr.isatty()
+        ):
+            return sys.stdin, sys.stderr, False
+        # Open separate read/write handles; text mode "r+" fails on non-seekable TTYs.
+        tty_in = open("/dev/tty", "r", encoding="utf-8", errors="replace")
+        try:
+            tty_out = open("/dev/tty", "w", encoding="utf-8", errors="replace")
+        except OSError:
+            tty_in.close()
+            raise
+        return tty_in, tty_out, True
+
+    @staticmethod
+    def _close_tty(tty_in: TextIO, tty_out: TextIO, should_close: bool) -> None:
+        if not should_close:
+            return
+        try:
+            tty_in.close()
+        finally:
+            if tty_out is not tty_in:
+                tty_out.close()
 
     def write_tty(self, text: str) -> None:
-        _, tty_out, should_close = self._open_tty()
+        tty_in, tty_out, should_close = self._open_tty()
         try:
             tty_out.write(text)
             tty_out.flush()
         finally:
-            if should_close:
-                tty_out.close()
+            self._close_tty(tty_in, tty_out, should_close)
 
     def select(
         self,
@@ -218,8 +261,7 @@ class UI:
             tty_out.flush()
             line = tty_in.readline()
         finally:
-            if should_close:
-                tty_in.close()
+            self._close_tty(tty_in, tty_out, should_close)
         reply = line.strip().lower()
         if not reply:
             return default
@@ -249,8 +291,7 @@ class UI:
             tty_out.flush()
             line = tty_in.readline()
         finally:
-            if should_close:
-                tty_in.close()
+            self._close_tty(tty_in, tty_out, should_close)
         reply = line.strip()
         return reply if reply else default
 
@@ -286,6 +327,5 @@ class UI:
                 tty_out.write("\n")
                 tty_out.flush()
         finally:
-            if should_close:
-                tty_in.close()
+            self._close_tty(tty_in, tty_out, should_close)
         return line.rstrip("\r\n")

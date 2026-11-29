@@ -137,6 +137,7 @@ let
 
   expectedHosts = [
     "pp-ml1"
+    "pp-ms1"
     "pp-nas1"
     "pp-router1"
     "pp-rpi1"

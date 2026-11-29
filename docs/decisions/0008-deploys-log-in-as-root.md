@@ -22,3 +22,7 @@ Two other ways to drop the prompt were turned down. Passwordless sudo for `ppera
 - sshd now answers root logins by key. Where it can be reached is unchanged: the router accepts port 22 from the main LAN and the tailnet, not from the WAN.
 - A host still on the old configuration needs one last deploy the old way: `deploy --ssh-user pperanich --interactive-sudo true --hostname <host>.pp-ts .#<host>`.
 - Deploys no longer need `pperanich` to be a trusted Nix user on the hosts, so `pp-nas1` and `pp-router1` set `my.pperanich.trustedNixUser = false`. A `pperanich` shell there, including one opened through the Rex login server, is then held back by the sudo password. `pp-wsl1` stays trusted: it is a development machine, where an untrusted user loses flake `nixConfig` and `--option`.
+
+## Amendment (2026-11-28)
+
+`lib.my.deploySshKeys` is widened from `pp-ml1` alone to physical admin Macs (`pp-ml1` and `pp-ms1`), each with its own locally generated SSH key. The trust boundary is unchanged: only physical personal macOS workstations are admitted as root deploy keys, never WSL, servers, or VMs. `pp-ms1` does not store the fleet admin age key on disk; fleet SOPS edits from `pp-ms1` require a YubiKey.

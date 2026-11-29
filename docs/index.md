@@ -44,7 +44,7 @@ Nix-based system configuration using the dendritic pattern with flake-parts. Hos
 
 ## Quick Start
 
-Run these from `pp-ml1`, inside `nix develop` at the repo root.
+Run these from an admin Mac (`pp-ml1` or `pp-ms1`), inside `nix develop` at the repo root.
 
 ### Deploy to a Machine
 
@@ -52,10 +52,11 @@ Run these from `pp-ml1`, inside `nix develop` at the repo root.
 deploy .#pp-wsl1                                  # target pp-wsl1.pp-ts
 deploy --hostname pp-nas1.pp-ts .#pp-nas1
 deploy --hostname pp-router1.pp-ts .#pp-router1
-nh darwin switch . -H pp-ml1                      # the Mac switches locally
+nh darwin switch . -H pp-ml1                      # Darwin switches locally
+nh darwin switch . -H pp-ms1
 ```
 
-deploy-rs logs in as root with `pp-ml1`'s key ([decision 0008](decisions/0008-deploys-log-in-as-root.md)), builds on the target, and rolls back if it cannot reconnect. Nodes are defined in `modules/flake-parts/deploy.nix`. Use the tailnet names: ssh launched by Nix on the Mac cannot resolve `home.arpa` ([Operating the Fleet](operations.md#traps)).
+deploy-rs logs in as root with an admin Mac's key ([decision 0008](decisions/0008-deploys-log-in-as-root.md)), builds on the target, and rolls back if it cannot reconnect. Nodes are defined in `modules/flake-parts/deploy.nix`. Use the tailnet names: ssh launched by Nix on the Mac cannot resolve `home.arpa` ([Operating the Fleet](operations.md#traps)).
 
 ### Add a New Machine
 
@@ -92,7 +93,7 @@ All secrets are sops-nix secrets encrypted with age. Each host has its own file,
 
 ## Access
 
-- `pperanich` logs in over SSH with `pp-ml1`'s key (`sshKeys` in `lib/default.nix`). Root accepts that key only, for deploy-rs (`deploySshKeys`); passwords are off for both.
+- `pperanich` logs in over SSH with an admin Mac's key (`sshKeys` in `lib/default.nix`). Root accepts physical admin Mac keys only, for deploy-rs (`deploySshKeys`); passwords are off for both.
 - Remote access is Headscale on `pp-router1` with a Tailscale client on every host. Tailnet names are `<host>.pp-ts`. `home.arpa` names resolve on the LAN only.
 - Host public keys are pinned in `known_hosts` from `lib/ssh-host-keys.nix`.
 
@@ -115,10 +116,11 @@ sudo headscale preauthkeys create --user 1 --expiration 1h --tags tag:<tag>
 
 ## Machines
 
-| Hostname   | Type   | OS     | Description                                          |
-| ---------- | ------ | ------ | ---------------------------------------------------- |
-| pp-ml1     | Laptop | Darwin | Personal MacBook, the only admin machine             |
-| pp-nas1    | Server | NixOS  | NAS (BeeLink)                                        |
-| pp-router1 | Server | NixOS  | Router and Headscale server                          |
-| pp-rpi1    | SBC    | NixOS  | Raspberry Pi 3B+ GPIO debugger (off until re-imaged) |
-| pp-wsl1    | VM     | NixOS  | WSL instance                                         |
+| Hostname   | Type    | OS     | Description                                                    |
+| ---------- | ------- | ------ | -------------------------------------------------------------- |
+| pp-ml1     | Laptop  | Darwin | Personal MacBook, admin workstation (holds admin age key)      |
+| pp-ms1     | Desktop | Darwin | Personal Mac Studio (M5 Max), deploy-capable admin workstation |
+| pp-nas1    | Server  | NixOS  | NAS (BeeLink)                                                  |
+| pp-router1 | Server  | NixOS  | Router and Headscale server                                    |
+| pp-rpi1    | SBC     | NixOS  | Raspberry Pi 3B+ GPIO debugger (off until re-imaged)           |
+| pp-wsl1    | VM      | NixOS  | WSL instance                                                   |

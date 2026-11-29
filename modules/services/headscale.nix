@@ -30,7 +30,7 @@ _: {
         };
 
         acls = [
-          # Full administrative access from workstation nodes (pp-ml1)
+          # Full administrative access from admin workstation nodes
           {
             action = "accept";
             src = [ "tag:admin" ];
@@ -53,7 +53,7 @@ _: {
             ];
           }
 
-          # Untrusted/semi-trusted dev environments (e.g. pp-wsl1): Gitea/HTTPS + DNS only, no SSH
+          # Untrusted/semi-trusted dev environments: Gitea/HTTPS + DNS only, no SSH
           {
             action = "accept";
             src = [ "tag:dev" ];
@@ -63,7 +63,7 @@ _: {
             ];
           }
 
-          # Constrained server / IoT overlay nodes (e.g. pp-rpi1): router DNS only
+          # Constrained server / IoT overlay nodes: router DNS only
           {
             action = "accept";
             src = [
@@ -134,13 +134,13 @@ _: {
         routerTailscaleIpv4 = lib.mkOption {
           type = lib.types.str;
           default = "100.64.0.1";
-          description = "Sequential Tailscale IPv4 assigned to pp-router1 (first enrolled node).";
+          description = "Sequential Tailscale IPv4 assigned to the router (first enrolled node).";
         };
 
         routerTailscaleIpv6 = lib.mkOption {
           type = lib.types.str;
           default = "fd7a:115c:a1e0::1";
-          description = "Sequential Tailscale ULA IPv6 assigned to pp-router1 (first enrolled node).";
+          description = "Sequential Tailscale ULA IPv6 assigned to the router (first enrolled node).";
         };
 
         nameservers = lib.mkOption {

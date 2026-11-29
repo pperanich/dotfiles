@@ -20,10 +20,10 @@ This guide covers adding a NixOS host and a Darwin host: the host configuration,
 | ---------- | -------------------------------------------------- |
 | **Prefix** | `pp` (personal)                                    |
 | **OS**     | `l` (Linux/NixOS), `m` (macOS/Darwin), `wsl` (WSL) |
-| **Type**   | `l` (laptop), `d` (desktop)                        |
+| **Type**   | `l` (laptop), `d` (desktop), `s` (studio)          |
 | **Role**   | `nas`, `rpi`, `router`, etc.                       |
 
-Examples: `pp-ml1` (personal Mac laptop), `pp-nas1` (personal NAS)
+Examples: `pp-ml1` (personal Mac laptop), `pp-ms1` (personal Mac Studio), `pp-nas1` (personal NAS)
 
 ## How a host gets built
 
@@ -209,14 +209,15 @@ sshd creates `/etc/ssh/ssh_host_ed25519_key` on first start, so the machine alre
 
 ### Darwin
 
-On the Mac, in a checkout of this repo:
+Install Xcode Command Line Tools first (`xcode-select --install`), then run `bin/install.sh --host <hostname>` from a checkout (use `--dry-run` first to verify CLT, Rosetta, Homebrew, SOPS keys, and `/etc` backups). On a fresh Mac, `bin/install.sh` checks/offers Rosetta 2 and Homebrew, installs Determinate Nix, verifies `~/.config/sops/age/keys.txt` exists, builds the first closure as `root` with the flake's extra substituters (`cache.numtide.com`), moves conflicting `/etc` files (such as `/etc/nix/nix.custom.conf`) to `.before-nix-darwin`, and activates with `sudo darwin-rebuild switch`.
 
 ```bash
-darwin-rebuild switch --flake .#<hostname>   # first run, after nix-darwin is installed
+./bin/install.sh --host <hostname> --dry-run # preflight check
+./bin/install.sh --host <hostname>           # first run (bootstraps nix-darwin)
 nh darwin switch . -H <hostname>             # every run after
 ```
 
-`bin/install.sh --host <hostname>` installs Nix and bootstraps nix-darwin if neither is present. After a rebuild, check that sops installed the secrets: no `sops-install-secrets` error in the output, `readlink /run/secrets` moved forward, and `tail ~/Library/Logs/SopsNix/stderr` is clean. A Mac has no automatic rollback.
+After a rebuild, check that home-manager sops installed the user vault (`readlink ~/.config/sops-nix/secrets`, `ls ~/.config/sops-nix/secrets/api_keys/`, and no `failed to decrypt` errors in `~/Library/Logs/SopsNix/stderr`). System `/run/secrets` is only created once the host declares at least one system-level secret. A Mac has no automatic rollback.
 
 ## Step 7: Add the deploy-rs node (NixOS)
 

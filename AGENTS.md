@@ -38,11 +38,12 @@ bin/check-private-input.sh feed-me pp-nas1
 ### System Build Commands
 
 ```bash
-# Darwin (pp-ml1 has no sshd, so it always switches locally)
+# Darwin workstations switch locally
 nh darwin switch . -H pp-ml1
+nh darwin switch . -H pp-ms1
 
 # NixOS hosts: deploy-rs builds on the target, activates, and rolls back if
-# it cannot reconnect (needs the dev shell; logs in as root with pp-ml1's key)
+# it cannot reconnect (needs the dev shell; logs in as root with an admin Mac's key)
 deploy .#pp-wsl1                                  # target pp-wsl1.pp-ts
 deploy --hostname pp-nas1.pp-ts .#pp-nas1             # tailnet names: Nix-launched ssh on
 deploy --hostname pp-router1.pp-ts .#pp-router1       # the Mac cannot resolve home.arpa
@@ -50,17 +51,19 @@ deploy --hostname pp-router1.pp-ts .#pp-router1       # the Mac cannot resolve h
 # Build or dry-run without activating
 deploy --dry-activate --hostname pp-router1.pp-ts .#pp-router1
 nh darwin build . -H pp-ml1
+nh darwin build . -H pp-ms1
 
 # Evaluation checks (Linux closures build on their targets, not on the Mac)
 nix flake check --no-build
-nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval}
+nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval,install-script-test}
 ```
 
 Deploy nodes are defined in `modules/flake-parts/deploy.nix`. `pp-rpi1` is powered off until it is re-imaged, so it has no node; its configuration still evaluates.
 
 ### Hostnames Reference
 
-- `pp-ml1` - Darwin laptop (Apple Silicon), the only admin machine
+- `pp-ml1` - Darwin laptop (Apple Silicon), admin workstation (holds admin age key)
+- `pp-ms1` - Darwin desktop (Mac Studio M5 Max), deploy-capable admin workstation (YubiKey for fleet SOPS)
 - `pp-nas1` - NixOS NAS (BeeLink MeMini)
 - `pp-router1` - NixOS router, also runs Headscale
 - `pp-rpi1` - NixOS Raspberry Pi, powered off until re-imaged
@@ -139,9 +142,9 @@ imports = with modules.darwin; [ base rust ];
 - **Machines**: `{prefix}-{os}{type}{num}` or `{prefix}-{role}{num}` for dedicated-role machines
   - Prefix: `pp` for personal
   - OS codes: `l`=Linux, `m`=macOS, `wsl`=WSL
-  - Type codes: `l`=laptop, `d`=desktop
+  - Type codes: `l`=laptop, `d`=desktop, `s`=studio
   - Role names: `nas`, `rpi` for dedicated-purpose machines
-  - Examples: `pp-ml1` (macOS Laptop 1), `pp-nas1` (NAS 1), `pp-rpi1` (Raspberry Pi 1)
+  - Examples: `pp-ml1` (macOS Laptop 1), `pp-ms1` (Mac Studio 1), `pp-nas1` (NAS 1), `pp-rpi1` (Raspberry Pi 1)
 - **Modules**: lowercase, kebab-case filenames (e.g., `cloudflare-dns.nix`, `cloudflare-tunnel.nix`)
 - **Export names**: camelCase (e.g., `cloudflareDns`, `cloudflareTunnel`, `routerFirewall`)
 - **Functions**: camelCase in lib (e.g., `mkHomeConfigurations`, `relativeToRoot`)

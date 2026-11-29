@@ -4,12 +4,12 @@ How secrets are encrypted, who can decrypt them, and how to edit, add and rotate
 
 ## Layout
 
-| File                                | Holds                                                          | Decrypted by             |
-| ----------------------------------- | -------------------------------------------------------------- | ------------------------ |
-| `sops/machines/<host>.yaml`         | That host's service secrets and its `passwords/pperanich` hash | The host, at activation  |
-| `sops/users/pperanich-desktop.yaml` | API keys that home-manager installs on the admin workstation   | Home-manager on `pp-ml1` |
-| `sops/cloudflared-tunnel.json`      | The Cloudflare Tunnel credential                               | `pp-router1`             |
-| `sops/.sops.yaml`                   | Recipients and creation rules for all of the above             | (not encrypted)          |
+| File                                | Holds                                                          | Decrypted by                          |
+| ----------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
+| `sops/machines/<host>.yaml`         | That host's service secrets and its `passwords/pperanich` hash | The host, at activation               |
+| `sops/users/pperanich-desktop.yaml` | API keys that home-manager installs on desktop workstations    | Home-manager on physical desktop Macs |
+| `sops/cloudflared-tunnel.json`      | The Cloudflare Tunnel credential                               | `pp-router1`                          |
+| `sops/.sops.yaml`                   | Recipients and creation rules for all of the above             | (not encrypted)                       |
 
 There is one file per host and no shared file. A host's file is not readable by any other host. The old monolithic `sops/secrets.yaml` no longer exists.
 
@@ -29,7 +29,7 @@ A secret is readable by any one recipient of its file. The admin key and either 
 
 Hosts decrypt with their SSH host key and nothing else (`modules/system/sops.nix` sets `sops.age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ]` and `sops.age.keyFile = null`). Each host's `sops.defaultSopsFile` is `sops/machines/<networking.hostName>.yaml`.
 
-Home-manager decrypts with `~/.config/sops/age/keys.txt` and reads `sops/users/pperanich-desktop.yaml`. A missing key file fails the install, so a workstation needs the file in place before its first switch. Home-manager runs as the user and cannot read the host key, which is why it has a key of its own. On `pp-ml1` the file holds the admin key.
+Home-manager decrypts with `~/.config/sops/age/keys.txt` and reads `sops/users/pperanich-desktop.yaml`. A missing key file fails the install, so a workstation needs the file in place before its first switch. Home-manager runs as the user and cannot read the host key, which is why it has a key of its own. On `pp-ml1` the file holds the admin key; on `pp-ms1` it holds a per-workstation user age key that is a recipient of `pperanich-desktop.yaml` only, so editing fleet `sops/machines/*.yaml` from `pp-ms1` requires a YubiKey (`SOPS_AGE_KEY_FILE=~/.config/sops/age/yubikey-identity.txt sops ...`).
 
 `sops.validateSopsFiles = true`, so a secret that a module declares but the host's file lacks fails the build, not the activation. Key names are plaintext in a sops file, so this check decrypts nothing.
 

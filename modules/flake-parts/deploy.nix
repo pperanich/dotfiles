@@ -39,8 +39,8 @@ in
     autoRollback = true;
 
     # Nodes build on themselves: no other host is set up as a builder for them.
-    # pp-ml1 has no sshd and switches locally with nh darwin switch.
-    # pp-rpi1 is powered off; its node returns when it is re-imaged.
+    # Darwin workstations switch locally with nh darwin switch.
+    # Powered-off SBC hosts omit a deploy node until re-imaged.
     nodes = {
       pp-router1 = {
         hostname = "pp-router1.home.arpa";

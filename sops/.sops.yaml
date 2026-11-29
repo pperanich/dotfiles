@@ -51,6 +51,12 @@ creation_rules:
           - *yubikey0-slot1
           - *yubikey1-slot1
           - *pp-ml1-ssh
+  - path_regex: (^|sops/)machines/pp-ms1\.yaml$
+    key_groups:
+      - age:
+          - *pperanich-admin
+          - *yubikey0-slot1
+          - *yubikey1-slot1
   - path_regex: (^|sops/)machines/pp-wsl1\.yaml$
     key_groups:
       - age:

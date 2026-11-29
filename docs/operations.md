@@ -1,6 +1,6 @@
 # Operating the Fleet
 
-How day-to-day changes are made from `pp-ml1`, and the traps that have cost time before. Deploy commands are in [the index](index.md#deploy-to-a-machine); secrets layout is in [Secrets and Key Management](secrets-and-key-management.md).
+How day-to-day changes are made from an admin Mac (`pp-ml1` or `pp-ms1`), and the traps that have cost time before. Deploy commands are in [the index](index.md#deploy-to-a-machine); secrets layout is in [Secrets and Key Management](secrets-and-key-management.md). On `pp-ms1` (which does not keep the fleet admin age key on disk), prefix fleet `sops` edits with `SOPS_AGE_KEY_FILE=~/.config/sops/age/yubikey-identity.txt` while a YubiKey is plugged in.
 
 ## Working methods
 

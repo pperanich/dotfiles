@@ -110,12 +110,13 @@ User modules (e.g., `modules/users/pperanich.nix`) bridge system and user config
 
 `modules/flake-parts/hosts.nix` turns every `machines/<host>/configuration.nix` into a `nixosConfigurations` or `darwinConfigurations` entry. The builder comes from the `nixpkgs.hostPlatform` that file declares.
 
-NixOS hosts are deployed with deploy-rs. The nodes are in `modules/flake-parts/deploy.nix`; each builds on its target and rolls back if it cannot reconnect. The Mac has no sshd and switches locally with `nh`:
+NixOS hosts are deployed with deploy-rs. The nodes are in `modules/flake-parts/deploy.nix`; each builds on its target and rolls back if it cannot reconnect. Darwin workstations switch locally with `nh`:
 
 ```bash
 deploy .#pp-wsl1                       # target pp-wsl1.pp-ts
 deploy --hostname pp-nas1.pp-ts .#pp-nas1
 nh darwin switch . -H pp-ml1
+nh darwin switch . -H pp-ms1
 ```
 
 Remote access is Headscale on `pp-router1` with a Tailscale client on every host. Tailnet names are `<host>.pp-ts`; `home.arpa` names resolve on the LAN only.
@@ -142,13 +143,14 @@ Every platform's `base` module applies all overlays automatically via `builtins.
 
 ## Machines
 
-| Hostname   | OS     | Type   | Description                      |
-| ---------- | ------ | ------ | -------------------------------- |
-| pp-ml1     | Darwin | Laptop | Personal MacBook (Apple Silicon) |
-| pp-nas1    | NixOS  | Server | NAS (BeeLink)                    |
-| pp-router1 | NixOS  | Server | Router                           |
-| pp-rpi1    | NixOS  | SBC    | Raspberry Pi 3B+ GPIO debugger   |
-| pp-wsl1    | NixOS  | VM     | WSL instance                     |
+| Hostname   | OS     | Type    | Description                      |
+| ---------- | ------ | ------- | -------------------------------- |
+| pp-ml1     | Darwin | Laptop  | Personal MacBook (Apple Silicon) |
+| pp-ms1     | Darwin | Desktop | Personal Mac Studio (M5 Max)     |
+| pp-nas1    | NixOS  | Server  | NAS (BeeLink)                    |
+| pp-router1 | NixOS  | Server  | Router                           |
+| pp-rpi1    | NixOS  | SBC     | Raspberry Pi 3B+ GPIO debugger   |
+| pp-wsl1    | NixOS  | VM      | WSL instance                     |
 
 ## Common Commands
 

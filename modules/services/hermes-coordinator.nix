@@ -399,6 +399,11 @@
                 /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
                   ${lib.escapeShellArg cfg.stateDir} \
                   ${lib.escapeShellArg hermesHome} \
+                  ${lib.escapeShellArg "${hermesHome}/cron"} \
+                  ${lib.escapeShellArg "${hermesHome}/sessions"} \
+                  ${lib.escapeShellArg "${hermesHome}/logs"} \
+                  ${lib.escapeShellArg "${hermesHome}/memories"} \
+                  ${lib.escapeShellArg "${hermesHome}/plugins"} \
                   ${lib.escapeShellArg workspaceDir} \
                   ${lib.escapeShellArg reposDir} \
                   ${lib.escapeShellArg logDir}

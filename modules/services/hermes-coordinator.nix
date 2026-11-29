@@ -215,12 +215,13 @@
 
         hermesCtl = pkgs.writeShellScriptBin "hermes-ctl" ''
           set -euo pipefail
+          cd /
           exec /usr/bin/sudo -Hu ${lib.escapeShellArg cfg.user} \
             /usr/bin/env \
             HOME=${lib.escapeShellArg cfg.stateDir} \
             HERMES_HOME=${lib.escapeShellArg hermesHome} \
             PATH=${lib.escapeShellArg runtimePath} \
-            "$@"
+            /bin/sh -c 'cd "$1" && shift && exec "$@"' _ ${lib.escapeShellArg workspaceDir} "$@"
         '';
 
         pfAnchorName = "org.homelab.hermes-egress";

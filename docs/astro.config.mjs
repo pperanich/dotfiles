@@ -176,7 +176,7 @@ export default defineConfig({
               slug: "services/gitea-ci-and-pages",
             },
             {
-              label: "AI Agents (Hermes & OpenClaw)",
+              label: "AI Agents (Hermes)",
               slug: "services/ai-agents",
             },
             { label: "Homelab Apps", slug: "services/homelab-apps" },

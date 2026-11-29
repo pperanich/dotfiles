@@ -320,7 +320,23 @@ Declarative Headscale zero-trust ACL policy (serialized as JSON).
     {
       action = "accept";
       dst = [
+        "tag:router:22"
+        "tag:router:53"
+        "tag:router:443"
+        "tag:nas:22"
+        "tag:nas:443"
+        "tag:dev:22"
+      ];
+      src = [
+        "tag:agent-host"
+      ];
+    }
+    {
+      action = "accept";
+      dst = [
         "tag:admin:7297"
+        "tag:agent-host:443"
+        "tag:agent-host:7297"
         "tag:router:53"
         "tag:router:443"
         "tag:router:7297"
@@ -358,6 +374,7 @@ Declarative Headscale zero-trust ACL policy (serialized as JSON).
       dst = [
         "tag:nas:22"
         "tag:nas:443"
+        "tag:agent-host:443"
       ];
       proto = "tcp";
       src = [
@@ -372,6 +389,9 @@ Declarative Headscale zero-trust ACL policy (serialized as JSON).
   };
   tagOwners = {
     "tag:admin" = [
+      "group:admin"
+    ];
+    "tag:agent-host" = [
       "group:admin"
     ];
     "tag:dev" = [
@@ -702,7 +722,6 @@ credentials.
 
 - **Type**: `null or string`
 - **Default**: `null`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/cloudflare-credentials.nix`
 
 #### `my.cloudflare.apiTokenSecret`
@@ -711,7 +730,6 @@ sops key holding the Zone:DNS:Edit + Zone:Zone:Read API token.
 
 - **Type**: `string`
 - **Default**: `"cloudflare-api-token"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/cloudflare-credentials.nix`
 
 #### `my.cloudflare.enable`
@@ -721,7 +739,6 @@ Whether to enable shared Cloudflare API credentials.
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/cloudflare-credentials.nix`
 
 #### `my.cloudflare.envFile`
@@ -731,7 +748,6 @@ Read-only. Env file defining CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID whe
 - **Type**: `null or absolute path`
 - **Default**: the generated env file, or `null` when disabled
 - **Read-only**: yes
-- **Platform**: NixOS
 - **Declared in**: `modules/services/cloudflare-credentials.nix`
 
 #### `my.cloudflare.restartUnits`
@@ -939,7 +955,24 @@ Whether to enable Caddy with Cloudflare DNS-01 certificates.
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/caddy-dns01.nix`
+
+#### `my.caddyDns01.globalConfig`
+
+Global Caddyfile directives added inside the top-level options block.
+
+- **Type**: `strings concatenated with "\n"`
+- **Default**: `"auto_https disable_redirects"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/caddy-dns01.nix`
+
+#### `my.caddyDns01.logDir`
+
+Log directory for Caddy stdout/stderr logs.
+
+- **Type**: `string`
+- **Default**: `"/var/log/caddy"`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/caddy-dns01.nix`
 
 #### `my.caddyDns01.placeholders`
@@ -968,6 +1001,33 @@ sops keys rendered into Caddy's EnvironmentFile; reference via placeholders.&lt;
   "sunshine-basic-auth"
 ]
 ```
+
+#### `my.caddyDns01.stateDir`
+
+Persistent state directory for Caddy ACME certificates and config.
+
+- **Type**: `string`
+- **Default**: `"/var/lib/caddy"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/caddy-dns01.nix`
+
+#### `my.caddyDns01.virtualHosts`
+
+Virtual hosts served by the Darwin Caddy daemon.
+
+- **Type**: `attribute set of (submodule)`
+- **Default**: `{ }`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/caddy-dns01.nix`
+
+#### `my.caddyDns01.virtualHosts.<name>.extraConfig`
+
+Caddyfile body for this virtual host.
+
+- **Type**: `strings concatenated with "\n"`
+- **Default**: `""`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/caddy-dns01.nix`
 
 ## Observability and Logging
 
@@ -2539,7 +2599,40 @@ Whether to enable the Hermes coding coordinator.
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.gid`
+
+GID for the dedicated Hermes service group.
+
+- **Type**: `signed integer`
+- **Default**: `450`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.gitUserEmail`
+
+Git user.email written to the coordinator account's .gitconfig.
+
+- **Type**: `string`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.gitUserName`
+
+Git user.name written to the coordinator account's .gitconfig.
+
+- **Type**: `string`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.group`
+
+Dedicated macOS group for the Hermes daemon (isolated from staff).
+
+- **Type**: `string`
+- **Default**: `"hermes"`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.model`
@@ -2547,7 +2640,6 @@ Whether to enable the Hermes coding coordinator.
 Model ID for the ChatGPT subscription.
 
 - **Type**: `string`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.passwordHashSecret`
@@ -2555,7 +2647,65 @@ Model ID for the ChatGPT subscription.
 SOPS key for the Hermes scrypt password verifier.
 
 - **Type**: `string`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.pf.allowedDnsServers`
+
+DNS server IPs the Hermes user may query on port 53.
+
+- **Type**: `list of string`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+**Default:**
+
+```nix
+[
+  "100.100.100.100"
+]
+```
+
+#### `my.hermesCoordinator.pf.allowedTcpEndpoints`
+
+Explicit private/tailnet TCP endpoints the Hermes user may reach.
+
+- **Type**: `list of (submodule)`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.pf.allowedTcpEndpoints.*.address`
+
+Allowed private/tailnet destination IP address.
+
+- **Type**: `string`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.pf.allowedTcpEndpoints.*.port`
+
+Allowed destination TCP port.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.pf.enable`
+
+Enforce macOS pf per-UID outbound egress confinement for the Hermes user.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.port`
+
+Loopback HTTP port of the Hermes Webapp.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `9480`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.publicUrl`
@@ -2563,7 +2713,6 @@ SOPS key for the Hermes scrypt password verifier.
 Private HTTPS origin served by Caddy.
 
 - **Type**: `string matching the pattern https://[^/ ]+`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.signingKeySecret`
@@ -2571,7 +2720,33 @@ Private HTTPS origin served by Caddy.
 SOPS key for signing Webapp sessions.
 
 - **Type**: `string`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.stateDir`
+
+Private 0700 home and state directory for the Hermes service user.
+
+- **Type**: `string`
+- **Default**: `"/var/lib/hermes"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.uid`
+
+UID for the dedicated Hermes service user.
+
+- **Type**: `signed integer`
+- **Default**: `450`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.user`
+
+Dedicated hidden macOS user running the Hermes daemon.
+
+- **Type**: `string`
+- **Default**: `"hermes"`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.username`
@@ -2579,7 +2754,6 @@ SOPS key for signing Webapp sessions.
 Webapp login name.
 
 - **Type**: `string matching the pattern [A-Za-z0-9._-]+`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.workerEndpoint`
@@ -2587,7 +2761,6 @@ Webapp login name.
 Rex login-server address including the worker account.
 
 - **Type**: `string`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 ### `my.homeAssistant`
@@ -2986,59 +3159,6 @@ Reverse proxy IPs to trust for X-Forwarded-For headers.
   "::1"
 ]
 ```
-
-### `my.openclaw`
-
-#### `my.openclaw.enable`
-
-Whether to enable the OpenClaw gateway.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/openclaw.nix`
-
-#### `my.openclaw.gatewayTokenSecret`
-
-SOPS key holding the gateway token the Control UI and CLI authenticate with.
-
-- **Type**: `string`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/openclaw.nix`
-
-#### `my.openclaw.model`
-
-Primary model, as provider/model (the config file is read-only, so set it here).
-
-- **Type**: `string`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/openclaw.nix`
-
-#### `my.openclaw.port`
-
-Loopback port of the gateway (WebSocket, HTTP and Control UI).
-
-- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
-- **Default**: `18789`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/openclaw.nix`
-
-#### `my.openclaw.publicUrl`
-
-Private HTTPS origin served by Caddy; the Control UI only accepts this browser origin.
-
-- **Type**: `string matching the pattern https://[^/ ]+`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/openclaw.nix`
-
-#### `my.openclaw.workerEndpoint`
-
-Rex login-server address including the worker account.
-
-- **Type**: `string`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/openclaw.nix`
 
 ### `my.opencloud`
 

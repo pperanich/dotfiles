@@ -15,6 +15,7 @@
 let
   routerIp = config.my.router.lan.address;
   nasHost = "pp-nas1.${config.my.router.dhcp.domainName}";
+  ms1Host = "pp-ms1.${config.my.router.dhcp.domainName}";
   inherit (lib.my.homelab) publicDomain mkSub;
   caddyCrowdsecEnabled = config.my.router.ids.enable && config.my.router.ids.caddyBouncer.enable;
   mkLogFile = filename: ''
@@ -50,17 +51,14 @@ let
       reverse_proxy ${backend}
     '';
 
-  # Proxy to the NAS's own Caddy over TLS (split-horizon: LAN clients reach
+  # Proxy to a LAN host's local Caddy over TLS (split-horizon: LAN clients reach
   # it directly, this vhost carries the tailnet/hairpin path). Dial the stable
-  # .home.arpa name but verify the upstream cert against the public name —
-  # resolving the public name here could self-loop via our own vhost.
-  mkNasProxy =
-    fqdn: extra:
+  # .home.arpa name and verify the upstream cert against the public name.
+  mkUpstreamTlsProxy =
+    host: fqdn: extra:
     mkVhost ''
-      reverse_proxy https://${nasHost} {
-        # Caddy >= 2.9 rewrites Host to the upstream dial address when
-        # proxying to an https hostname; the NAS Caddy routes on the
-        # original name, so pin it or every request 200s with empty body
+      reverse_proxy https://${host} {
+        # Caddy >= 2.9 rewrites Host to the upstream dial address on HTTPS upstreams.
         header_up Host {host}
         transport http {
           tls_server_name ${fqdn}
@@ -69,9 +67,10 @@ let
       ${extra}
     ''
     // {
-      # Separate from access-*.log so tailnet NAS requests are not double-counted with pp-nas1.
       logFormat = mkLogFile "reproxy-${fqdn}";
     };
+
+  mkNasProxy = mkUpstreamTlsProxy nasHost;
 in
 {
   my.caddyDns01 = {
@@ -114,8 +113,7 @@ in
         "scan" # scanservjs web UI (pp-nas1)
         "paperless" # document archive (pp-nas1)
         "docuseal" # document signing (pp-nas1)
-        "hermes" # coding coordinator (pp-nas1)
-        "openclaw" # agent gateway (pp-nas1)
+        "hermes" # coding coordinator (pp-ms1)
         "dav" # radicale caldav/carddav (pp-nas1)
         "hass" # home assistant (pp-nas1)
         "home" # dashboard (pp-router1)
@@ -264,9 +262,10 @@ in
         "${mkSub "hass"}" = mkNasProxy (mkSub "hass") "";
         # Media servers
         "${mkSub "jellyfin"}" = mkNasProxy (mkSub "jellyfin") "";
-        "${mkSub "hermes"}" = mkNasProxy (mkSub "hermes") "";
-        "${mkSub "openclaw"}" = mkNasProxy (mkSub "openclaw") "";
         "${mkSub "navidrome"}" = mkNasProxy (mkSub "navidrome") "";
+
+        # --- Mac Studio services (pp-ms1) ---
+        "${mkSub "hermes"}" = mkUpstreamTlsProxy ms1Host (mkSub "hermes") "";
 
         # --- Headscale control plane (public WAN :9443 via gray-cloud DDNS) ---
         # Unbound listenAddresses so WAN clients reach :9443 directly while all

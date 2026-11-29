@@ -1,6 +1,6 @@
 ---
 title: pp-nas1
-description: ZFS-mirrored NixOS NAS hosting split-horizon media, document, cloud, and AI coordinator services with nftables container isolation.
+description: ZFS-mirrored NixOS NAS hosting split-horizon media, document, and cloud services with nftables container isolation.
 ---
 
 `pp-nas1` is the primary storage and application server (`10.0.0.105` on `main` VLAN 10, `pp-nas1.home.arpa`, `pp-nas1.pp-ts`). Every user-facing service binds to `127.0.0.1` behind a local Caddy proxy.
@@ -54,29 +54,27 @@ Docker runs with `autoPrune.enable = true`, `log-driver = "local"`, and public D
 
 Every application below is reverse-proxied at `https://<subdomain>.prestonperanich.com`:
 
-| Subdomain        | Backend (`127.0.0.1`)        | Data / Notes                                                             |
-| ---------------- | ---------------------------- | ------------------------------------------------------------------------ |
-| `immich`         | Immich (`:2283`)             | `/tank/appdata/immich`; HW transcoding enabled, ML off; `50G` cap        |
-| `nextcloud`      | Nextcloud (`:8088`)          | `/tank/appdata/nextcloud`; `nextcloud35` + PostgreSQL + Redis; `16G` cap |
-| `opencloud`      | OpenCloud (`:9200`)          | `/tank/appdata/opencloud`; `16G` cap; occupies ports `9100-9199`         |
-| `dav`            | Radicale (`:5232`)           | `/tank/appdata/radicale`; Caddy `basic_auth` + `X-Remote-User`           |
-| `scan`           | `scanservjs` (`:8080`)       | Canon TR4500 (`10.0.20.50/eSCL`) -> `/tank/scans`; Caddy `basic_auth`    |
-| `paperless`      | Paperless (`:28981`)         | `/tank/appdata/paperless`; consumes `/tank/scans/paperless`; `1G` cap    |
-| `docuseal`       | DocuSeal (`:3000`)           | `DynamicUser`, `LoadCredential`; `1G` cap                                |
-| `hass`           | Home Assistant (`:8123`)     | `/tank/appdata/hass`; reaches IoT VLAN via `main -> iot`                 |
-| `jellyfin`       | Jellyfin (`:8096`)           | `/tank/media/{movies,tv}`; VAAPI `/dev/dri/renderD128`                   |
-| `navidrome`      | Navidrome (`:4533`)          | `/tank/media/music`                                                      |
-| `audiobookshelf` | Audiobookshelf (`:8000`)     | `/tank/media/{audiobooks,podcasts}`; `10G` cap                           |
-| `hermes`         | Hermes Coordinator (`:9480`) | Connects to `hermes-worker@100.64.0.4:7297`                              |
-| `openclaw`       | OpenClaw (`:18789`)          | Connects to `openclaw-worker@100.64.0.4:7297`                            |
+| Subdomain        | Backend (`127.0.0.1`)    | Data / Notes                                                             |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------ |
+| `immich`         | Immich (`:2283`)         | `/tank/appdata/immich`; HW transcoding enabled, ML off; `50G` cap        |
+| `nextcloud`      | Nextcloud (`:8088`)      | `/tank/appdata/nextcloud`; `nextcloud35` + PostgreSQL + Redis; `16G` cap |
+| `opencloud`      | OpenCloud (`:9200`)      | `/tank/appdata/opencloud`; `16G` cap; occupies ports `9100-9199`         |
+| `dav`            | Radicale (`:5232`)       | `/tank/appdata/radicale`; Caddy `basic_auth` + `X-Remote-User`           |
+| `scan`           | `scanservjs` (`:8080`)   | Canon TR4500 (`10.0.20.50/eSCL`) -> `/tank/scans`; Caddy `basic_auth`    |
+| `paperless`      | Paperless (`:28981`)     | `/tank/appdata/paperless`; consumes `/tank/scans/paperless`; `1G` cap    |
+| `docuseal`       | DocuSeal (`:3000`)       | `DynamicUser`, `LoadCredential`; `1G` cap                                |
+| `hass`           | Home Assistant (`:8123`) | `/tank/appdata/hass`; reaches IoT VLAN via `main -> iot`                 |
+| `jellyfin`       | Jellyfin (`:8096`)       | `/tank/media/{movies,tv}`; VAAPI `/dev/dri/renderD128`                   |
+| `navidrome`      | Navidrome (`:4533`)      | `/tank/media/music`                                                      |
+| `audiobookshelf` | Audiobookshelf (`:8000`) | `/tank/media/{audiobooks,podcasts}`; `10G` cap                           |
 
 Additional host units:
 
 - **`webosDevmodeRenew`**: Weekly timer renewing LG webOS Dev Mode on `pp-tv1`.
 - **`feedmeOps`** (private `inputs.feed-me`): GlitchTip + Prometheus/Loki/Grafana + Alertmanager + Cloudflare Tunnel under `/tank/appdata/feedme` (backups in `/tank/backups/feedme-glitchtip`).
-- **Telemetry shipping**: `logShipping` (Alloy -> `http://10.0.0.1:3100`) ships 21 core/database units plus `feedmeOps.systemdUnits`; `caddyLogShipping` (`retryForever = true`) classifies client networks; `nodeMetrics` listens on `:9640` (avoiding OpenCloud's `9100-9199` range) and `smartMonitoring` on `:9633`.
+- **Telemetry shipping**: `logShipping` (Alloy -> `http://10.0.0.1:3100`) ships 19 core/database units plus `feedmeOps.systemdUnits`; `caddyLogShipping` (`retryForever = true`) classifies client networks; `nodeMetrics` listens on `:9640` (avoiding OpenCloud's `9100-9199` range) and `smartMonitoring` on `:9633`.
 
-See [Homelab Apps](/services/homelab-apps/) and [AI Agents](/services/ai-agents/) for app-level operational runbooks.
+See [Homelab Apps](/services/homelab-apps/) for app-level operational runbooks.
 
 Deploy from an admin workstation over the tailnet:
 

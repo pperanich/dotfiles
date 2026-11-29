@@ -7,8 +7,7 @@
   ...
 }:
 let
-  inherit (lib.my.homelab) mkSub rexWorker;
-  mkWorkerEndpoint = user: "http://${user}@${rexWorker.address}:${toString rexWorker.port}";
+  inherit (lib.my.homelab) mkSub;
 in
 {
   imports = [
@@ -37,8 +36,6 @@ in
     navidrome
     audiobookshelf
     docuseal
-    hermesCoordinator
-    openclaw
     webosDevmodeRenew
 
     # Disk health + host metrics (scraped by pp-router1's Prometheus)
@@ -73,24 +70,6 @@ in
         "tailscale:tag:admin"
         "tailscale:tag:mobile"
       ];
-    };
-
-    hermesCoordinator = {
-      enable = true;
-      model = "gpt-6-sol";
-      publicUrl = "https://${mkSub "hermes"}";
-      username = "operator";
-      passwordHashSecret = "hermes/web-password-hash";
-      signingKeySecret = "hermes/web-signing-key";
-      workerEndpoint = mkWorkerEndpoint rexWorker.users.hermes;
-    };
-
-    openclaw = {
-      enable = true;
-      publicUrl = "https://${mkSub "openclaw"}";
-      model = "openai/gpt-6-sol";
-      gatewayTokenSecret = "openclaw-gateway-token";
-      workerEndpoint = mkWorkerEndpoint rexWorker.users.openclaw;
     };
 
     # Weekly LG webOS Developer Mode session renewal for pp-tv1
@@ -234,8 +213,6 @@ in
         "immich-server"
         "immich-machine-learning"
         "paperless-.*"
-        "hermes-agent"
-        "openclaw-gateway"
         # Databases behind the services above — likelier to fail than the apps
         "postgresql"
         "redis-.*"
@@ -538,11 +515,6 @@ in
         "${mkSub "audiobookshelf"}" = mkLocalProxy config.my.audiobookshelf.port (mkUpload "10G");
         "${mkSub "paperless"}" = mkLocalProxy config.my.paperless.port (mkUpload "1G");
         "${mkSub "docuseal"}" = mkLocalProxy config.my.docuseal.port (mkUpload "1G");
-        # Hermes uses the proxy prefix for login redirects and cookie paths. This vhost serves it at /.
-        "${mkSub "hermes"}" = mkLocalProxy config.services.hermes-agent.settings.webapp.port ''
-          request_header -X-Forwarded-Prefix
-        '';
-        "${mkSub "openclaw"}" = mkLocalProxy config.my.openclaw.port "";
         # Radicale: Caddy owns authentication; header_up overrides any
         # client-supplied X-Remote-User, which Radicale trusts blindly
         "${mkSub "dav"}" = {

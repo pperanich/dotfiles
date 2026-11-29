@@ -7,13 +7,15 @@ Both personal workstations run `aarch64-darwin` (`system.stateVersion = 6`) with
 
 ## `pp-ml1` vs `pp-ms1`
 
-| Property                          | `pp-ml1` (MacBook)                                        | `pp-ms1` (Mac Studio M5 Max)                                              |
-| --------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `services.openssh.enable`         | `false`                                                   | `true` (key-only, `AllowUsers pperanich`, enables Rex via `ssh://`)       |
-| Colima VM resources               | Defaults (`2` CPU, `8 GiB` RAM, `100 GiB` disk)           | `my.colima = { cpus = 6; memory = 16; disk = 150; }`                      |
-| Extra host packages               | `ares-cli`, `cf`, `cloudflared`, `webos-tv`               | Shared Darwin + HM stack                                                  |
-| SOPS admin key on disk            | Yes (`&pperanich-admin` in `~/.config/sops/age/keys.txt`) | No (per-workstation user key on disk; fleet edits use YubiKey)            |
-| Host SSH key in `sops/.sops.yaml` | Yes (`&pp-ml1-ssh`)                                       | Pending initial bootstrap (`pp-ms1.yaml` currently uses admin + YubiKeys) |
+| Property                          | `pp-ml1` (MacBook)                                        | `pp-ms1` (Mac Studio M5 Max)                                                            |
+| --------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Headscale tag                     | `tag:admin` (`*:*`)                                       | `tag:agent-host` (deploy SSH + HTTPS + DNS + `pp-wsl1` Rex; no keyless `pperanich` Rex) |
+| `services.openssh.enable`         | `false`                                                   | `true` (key-only, `AllowUsers pperanich`, enables Rex via `ssh://`)                     |
+| Colima VM resources               | Defaults (`2` CPU, `8 GiB` RAM, `100 GiB` disk)           | `my.colima = { cpus = 6; memory = 16; disk = 150; }`                                    |
+| Local services                    | None                                                      | `hermesCoordinator` (`:9480`, `pf` egress anchor) + `caddyDns01` (`10.0.0.50:443`)      |
+| Extra host packages               | `ares-cli`, `cf`, `cloudflared`, `webos-tv`               | `hermes-ctl` + shared Darwin + HM stack                                                 |
+| SOPS admin key on disk            | Yes (`&pperanich-admin` in `~/.config/sops/age/keys.txt`) | No (per-workstation user key on disk; fleet edits use YubiKey)                          |
+| Host SSH key in `sops/.sops.yaml` | Yes (`&pp-ml1-ssh`)                                       | Yes (`&pp-ms1-ssh`)                                                                     |
 
 ## Shared Darwin Stack
 

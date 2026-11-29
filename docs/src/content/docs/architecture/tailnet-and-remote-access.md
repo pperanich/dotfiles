@@ -42,15 +42,15 @@ ssh root@pp-router1.pp-ts 'headscale apikeys create --expiration 90d'
 
 ## Tag Taxonomy and Zero-Trust ACLs
 
-All 7 tags (`tag:admin`, `tag:router`, `tag:nas`, `tag:server`, `tag:iot`, `tag:mobile`, `tag:dev`) are owned by `group:admin = [ "pperanich@" ]`. See the full live rule table in [Headscale ACL Policy](/reference/generated/fleet-inventory/#headscale-acl-policy).
+All 8 tags (`tag:admin`, `tag:agent-host`, `tag:router`, `tag:nas`, `tag:server`, `tag:iot`, `tag:mobile`, `tag:dev`) are owned by `group:admin = [ "pperanich@" ]`. See the full live rule table in [Headscale ACL Policy](/reference/generated/fleet-inventory/#headscale-acl-policy).
 
 Key access boundaries:
 
-- **`tag:admin`** (`pp-ml1`, `pp-ms1`): Full `*:*` reachability across all hosts and ports.
-- **`tag:mobile`**: Can reach HTTPS (`443`) and Rex (`7297`/`7298`) on admin, router, NAS, and dev hosts, plus DNS (`53`) on the router — **no SSH port 22**.
+- **`tag:admin`** (`pp-ml1`): Full `*:*` reachability across all hosts and ports.
+- **`tag:agent-host`** (`pp-ms1`): Outbound SSH (`22`) to `tag:router`, `tag:nas`, `tag:dev` (for `deploy-rs` and `rex -S ssh://`), HTTPS (`443`) to `tag:router`/`tag:nas`, DNS (`53`) to `tag:router`, and TCP `7297` to `100.64.0.4` (`extraAcls` for `hermes-worker` only) — never admitted to keyless `pperanich` Rex on other hosts.
+- **`tag:mobile`**: Can reach HTTPS (`443`) and Rex (`7297`/`7298`) on admin, agent-host, router, NAS, and dev hosts, plus DNS (`53`) on the router — **no SSH port 22**.
 - **`tag:dev`** (`pp-wsl1`, `pp-wd1`): Only DNS (`53`) and HTTPS (`443`) on `pp-router1`.
-- **`tag:router` -> `tag:nas`**: TCP `22` (Borg pull/push) and `443` (Caddy TLS re-proxy).
-- **`tag:nas` -> `100.64.0.4:7297`**: TCP `7297` only (`extraAcls`), allowing `pp-nas1` AI coordinators to reach `pp-wsl1` Rex worker accounts.
+- **`tag:router` -> `tag:nas` / `tag:agent-host`**: TCP `22` (Borg on NAS) and `443` (Caddy TLS re-proxy to `pp-nas1` and `pp-ms1`).
 
 :::note[Router `tailscale0` Firewall]
 On `pp-router1`, `tailscale0` is **not** in `networking.firewall.trustedInterfaces`. Only TCP `22`, `443`, `7297` and UDP/TCP `53` are accepted on `tailscale0`. Standard ICMP `ping` times out by design — verify connectivity with `tailscale ping <host>` instead.
@@ -70,13 +70,13 @@ Managed in `lib/default.nix` and `lib/ssh-host-keys.nix`:
 
 `modules/shell/rex.nix` runs `rex` login servers directly inside WireGuard (`tailnet://:<port>`, default `7297`) after `tailscale wait`, authenticating peers by Tailscale node tag (`principals`) instead of `tailscale serve` (Headscale 0.28 lacks `tailscale cert`).
 
-| Host         | Endpoint                       | Principals / Auth                                                                      | Notes                                                                          |
-| ------------ | ------------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `pp-router1` | `http://pp-router1.pp-ts:7297` | `tag:admin`, `tag:mobile`                                                              | Fallback `ssh://pp-router1.pp-ts`                                              |
-| `pp-nas1`    | `http://pp-nas1.pp-ts:7297`    | `tag:admin`, `tag:mobile`                                                              | Fallback `ssh://pp-nas1.pp-ts`                                                 |
-| `pp-wsl1`    | `http://pp-wsl1.pp-ts:7297`    | `pperanich`: `tag:admin`, `tag:mobile`; `hermes-worker` & `openclaw-worker`: `tag:nas` | Isolated worker accounts for AI agents                                         |
-| `pp-wd1`     | `http://pp-wd1.pp-ts:7298`     | Windows host                                                                           | Port `7298` avoids collision with `pp-wsl1:7297` under WSL mirrored networking |
-| `pp-ms1`     | `ssh://pp-ms1.pp-ts`           | Key-only `sshd` (`AllowUsers pperanich`)                                               | `darwin.rex` only links `/share/rexpick`                                       |
-| `pp-ml1`     | —                              | `sshd` disabled                                                                        | Awaits Headscale `0.30.0` (`tailscale cert` + `tailscale serve`)               |
+| Host         | Endpoint                       | Principals / Auth                                                         | Notes                                                                          |
+| ------------ | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `pp-router1` | `http://pp-router1.pp-ts:7297` | `tag:admin`, `tag:mobile`                                                 | Fallback `ssh://pp-router1.pp-ts`                                              |
+| `pp-nas1`    | `http://pp-nas1.pp-ts:7297`    | `tag:admin`, `tag:mobile`                                                 | Fallback `ssh://pp-nas1.pp-ts`                                                 |
+| `pp-wsl1`    | `http://pp-wsl1.pp-ts:7297`    | `pperanich`: `tag:admin`, `tag:mobile`; `hermes-worker`: `tag:agent-host` | Isolated Linux worker account for Hermes                                       |
+| `pp-wd1`     | `http://pp-wd1.pp-ts:7298`     | Windows host                                                              | Port `7298` avoids collision with `pp-wsl1:7297` under WSL mirrored networking |
+| `pp-ms1`     | `ssh://pp-ms1.pp-ts`           | Key-only `sshd` (`AllowUsers pperanich`)                                  | `darwin.rex` only links `/share/rexpick`                                       |
+| `pp-ml1`     | —                              | `sshd` disabled                                                           | Awaits Headscale `0.30.0` (`tailscale cert` + `tailscale serve`)               |
 
 Client configuration is Stow-managed in `home/.config/rex/init.lua` (which binds `cmd+shift+k` to `rex_project_picker`), and `homeManager.rex` sets `programs.rex.sshGuard = false` and runs `rex skill setup --session-naming=false` on activation.

@@ -47,7 +47,7 @@ flowchart LR
 
 ## 1. Private Split-Horizon (LAN and Tailnet)
 
-NAS-hosted services (`jellyfin`, `immich`, `nextcloud`, `hermes`, `openclaw`, etc.) are reachable under one `*.prestonperanich.com` name with TLS on every wire hop and zero LAN hairpinning through `pp-router1`.
+NAS-hosted services (`jellyfin`, `immich`, `nextcloud`, etc.) and `pp-ms1`'s `hermes` service are reachable under one `*.prestonperanich.com` name with TLS on every wire hop and zero LAN hairpinning through `pp-router1`.
 
 ### How DNS Splits by Client Location
 

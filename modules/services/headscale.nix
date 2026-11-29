@@ -21,6 +21,7 @@ _: {
 
         tagOwners = {
           "tag:admin" = [ "group:admin" ];
+          "tag:agent-host" = [ "group:admin" ];
           "tag:router" = [ "group:admin" ];
           "tag:nas" = [ "group:admin" ];
           "tag:server" = [ "group:admin" ];
@@ -37,12 +38,28 @@ _: {
             dst = [ "*:*" ];
           }
 
+          # Agent-hosting workstations: deploy SSH + HTTPS + DNS, no keyless pperanich Rex
+          {
+            action = "accept";
+            src = [ "tag:agent-host" ];
+            dst = [
+              "tag:router:22"
+              "tag:router:53"
+              "tag:router:443"
+              "tag:nas:22"
+              "tag:nas:443"
+              "tag:dev:22"
+            ];
+          }
+
           # Mobile devices: HTTPS apps, DNS and the Rex servers (no SSH to any host)
           {
             action = "accept";
             src = [ "tag:mobile" ];
             dst = [
               "tag:admin:7297"
+              "tag:agent-host:443"
+              "tag:agent-host:7297"
               "tag:router:53"
               "tag:router:443"
               "tag:router:7297"
@@ -73,7 +90,7 @@ _: {
             dst = [ "tag:router:53" ];
           }
 
-          # Server-to-server least privilege: router Borg pull SSH and Caddy HTTPS re-proxy on NAS
+          # Server-to-server least privilege: router Borg pull SSH and Caddy HTTPS re-proxy
           # (Loki :3100 and Prometheus exporters :9633/:9640 stay strictly on LAN br-main)
           {
             action = "accept";
@@ -82,6 +99,7 @@ _: {
             dst = [
               "tag:nas:22"
               "tag:nas:443"
+              "tag:agent-host:443"
             ];
           }
         ]

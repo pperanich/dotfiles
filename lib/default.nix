@@ -46,10 +46,9 @@ in
     rexWorker = {
       address = "100.64.0.4"; # pp-wsl1 on Headscale
       port = 7297;
-      # One isolated account per coordinator on the NAS, so their checkouts never mix.
+      # Isolated Linux coding worker account for the Hermes coordinator.
       users = {
         hermes = "hermes-worker";
-        openclaw = "openclaw-worker";
       };
     };
   };

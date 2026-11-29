@@ -234,7 +234,7 @@ On macOS, flush negative DNS cache entries if `*.pp-ts` fails immediately after 
 
 ### Choosing and Adding Tags
 
-`modules/services/headscale.nix` defines the base `defaultPolicy` (`tag:admin`, `tag:mobile`, `tag:dev`, `tag:iot`, `tag:server`, `tag:router`, `tag:nas`), including Rex login-server ports (`:7297`/`:7298`) for `tag:mobile`, while `machines/pp-router1/configuration.nix` appends host-specific rules via `my.headscale.extraAcls` (such as `tag:nas` -> `100.64.0.4:7297`).
+`modules/services/headscale.nix` defines the base `defaultPolicy` (`tag:admin`, `tag:agent-host`, `tag:mobile`, `tag:dev`, `tag:iot`, `tag:server`, `tag:router`, `tag:nas`), including Rex login-server ports (`:7297`/`:7298`) for `tag:mobile`, while `machines/pp-router1/configuration.nix` appends host-specific rules via `my.headscale.extraAcls` (such as `tag:agent-host` -> `100.64.0.4:7297`).
 
 Check the authoritative live policy in [Headscale ACL Policy](/reference/generated/fleet-inventory/#headscale-acl-policy). To retag an existing node: `sudo headscale nodes tag -i <id> -t tag:<tag>`.
 

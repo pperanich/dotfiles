@@ -45,3 +45,7 @@ Gains:
 - Per-tag access rules instead of one trusted interface.
 - MagicDNS under `pp-ts`, with no split DNS: `home.arpa` resolves only on the LAN.
 - Enrollment uses short-lived tagged pre-auth keys ([Adding a Machine](/guides/adding-a-machine/)) instead of per-peer WireGuard keys stored in `sops/secrets.yaml`.
+
+## Amendment (2026-11-29)
+
+Added `tag:agent-host` for workstations that also host autonomous AI coordinators (`pp-ms1`). Moving `pp-ms1` off `tag:admin` removes ambient keyless `pperanich` Rex admission on `pp-router1`, `pp-nas1`, and `pp-wsl1` while keeping SSH (`:22`) for `deploy-rs` and `rex -S ssh://` behind `pperanich`'s `0750`-protected SSH key, plus explicit `extraAcls` admission to `hermes-worker` on `pp-wsl1` (`100.64.0.4:7297`) and router Caddy TLS re-proxy (`tag:router` -> `tag:agent-host:443`).

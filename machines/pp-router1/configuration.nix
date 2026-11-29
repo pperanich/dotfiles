@@ -85,7 +85,7 @@ in
         {
           action = "accept";
           proto = "tcp";
-          src = [ "tag:nas" ];
+          src = [ "tag:agent-host" ];
           dst = [ "${lib.my.homelab.rexWorker.address}:${toString lib.my.homelab.rexWorker.port}" ];
         }
       ];
@@ -153,7 +153,6 @@ in
         "https://${mkSub "home"}"
         "https://${config.my.vaultwarden.domain}"
         "https://${mkSub "hermes"}/api/status"
-        "https://${mkSub "openclaw"}/healthz"
         # End-to-end probe of the public site through the Cloudflare tunnel
         "https://${publicDomain}"
         # Self-hosted Headscale control plane (:9443 TLS + /health)
@@ -349,11 +348,11 @@ in
           "scan"
           "paperless"
           "docuseal"
-          "hermes"
-          "openclaw"
           "dav"
           "hass"
         ]
+        # Split-horizon: LAN clients resolve pp-ms1 services directly to 10.0.0.50.
+        ++ [ "${mkSub "hermes"}. A 10.0.0.50" ]
         # Router-terminated vhosts: public DNS is AAAA-only (the tailnet ULA) so
         # off-net tailnet clients aren't poisoned by an unroutable A. LAN
         # clients need a v4 answer though — an AAAA-only name backed by a ULA is

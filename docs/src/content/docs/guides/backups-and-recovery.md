@@ -18,7 +18,7 @@ The Google Drive tier is configured in `modules/services/backup/restic-gdrive.ni
 ## Per-Host Coverage and Snapshots
 
 - **`pp-nas1`**: Backs up `/tank`, `/var/lib`, and `/home` (excluding Immich thumbnails/transcodes and large films/TV directories). Before running Restic, it takes an atomic `zfs snapshot` across `rpool/tank`, `rpool/tank/appdata`, `rpool/tank/backups`, `rpool/var`, and `rpool/home` and reads from those snapshots so multi-file state is point-in-time consistent. It refuses to start unless a finished, non-empty Postgres dump (`all.sql.*`) newer than **26 hours** exists.
-- **`pp-router1`**: Sends the same paths and excludes to Google Drive as its Borg job after `sqlite-snapshot` (`my.backup.autoDetectSqlite` + `my.backup.sqliteDatabases` using `pkgs/sqlite-snapshot`'s `sqlite3 ... "VACUUM INTO"`). Self-registering modules (including `hermesCoordinator` and `openclaw` on `pp-nas1`) also append to `my.backup.sqliteDatabases` when `autoDetectSqlite = true`.
+- **`pp-router1`**: Sends the same paths and excludes to Google Drive as its Borg job after `sqlite-snapshot` (`my.backup.autoDetectSqlite` + `my.backup.sqliteDatabases` using `pkgs/sqlite-snapshot`'s `sqlite3 ... "VACUUM INTO"`). Self-registering NixOS modules also append to `my.backup.sqliteDatabases` when `autoDetectSqlite = true`.
 - **`pp-wsl1`**: Backs up `/home/pperanich` (excluding caches and build outputs).
 - **`pp-rpi1`**: Imports the module; disabled until re-imaged.
 - **Darwin workstations (`pp-ml1`, `pp-ms1`)**: Not covered by this Linux tier (tracked separately in [Backlog](/reference/backlog/)).

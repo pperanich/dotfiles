@@ -3,7 +3,7 @@ title: pp-wsl1
 description: NixOS-WSL CI runner, sccache WebDAV cache, isolated AI worker accounts, and Windows keep-alive configuration on pp-wd1.
 ---
 
-`pp-wsl1` runs NixOS-WSL on the Windows desktop `pp-wd1` (`12C`/`24T`, `31 GiB` RAM), serving as the fleet's **Gitea Actions runner**, shared **`sccache` cache**, and **isolated Rex worker host** for NAS AI coordinators.
+`pp-wsl1` runs NixOS-WSL on the Windows desktop `pp-wd1` (`12C`/`24T`, `31 GiB` RAM), serving as the fleet's **Gitea Actions runner**, shared **`sccache` cache**, and **isolated Linux Rex worker host** for Hermes on `pp-ms1`.
 
 ## WSL and Networking Configuration
 
@@ -45,13 +45,12 @@ systemctl status sccache-webdav.service sccache-webdav-prune.timer
 
 `pp-wsl1` runs a Rex login server (`my.rex.loginServer`) on tailnet port `7297` (`100.64.0.4:7297`):
 
-| Linux Account     | Allowed Tailnet Principals | Isolation & Packages                                          |
-| ----------------- | -------------------------- | ------------------------------------------------------------- |
-| `pperanich`       | `tag:admin`, `tag:mobile`  | Interactive admin shell                                       |
-| `hermes-worker`   | `tag:nas`                  | `homeMode = "0700"`, `linger = true`, `[ codex git ripgrep ]` |
-| `openclaw-worker` | `tag:nas`                  | `homeMode = "0700"`, `linger = true`, `[ codex git ripgrep ]` |
+| Linux Account   | Allowed Tailnet Principals | Isolation & Packages                                                     |
+| --------------- | -------------------------- | ------------------------------------------------------------------------ |
+| `pperanich`     | `tag:admin`, `tag:mobile`  | Interactive admin shell                                                  |
+| `hermes-worker` | `tag:agent-host`           | `homeMode = "0700"`, `linger = true`, `[ codex git ripgrep ]`, `~/repos` |
 
-`systemd.tmpfiles.rules` applies POSIX ACL `u:<user>:---` on `/run/WSL` and `/mnt` for both worker accounts so AI agents cannot execute Windows `.exe` interop binaries or read Windows drives. See [AI Agents](/services/ai-agents/).
+`systemd.tmpfiles.rules` applies POSIX ACL `u:hermes-worker:---` on `/run/WSL` and `/mnt` so AI agents cannot execute Windows `.exe` interop binaries or read Windows drives, and provisions `/home/hermes-worker/repos` and `/home/hermes-worker/.gitconfig`. See [AI Agents](/services/ai-agents/).
 
 ## Offsite Backups and Windows Keep-Alive
 

@@ -377,6 +377,7 @@ def render_fleet_inventory(fleet: dict) -> str:
         subnet = seg.get("subnet", "")
         for res in seg.get("reservations", []):
             lan_ip_by_host[res["hostname"]] = f"{subnet}.{res['ip']}"
+    host_by_lan_ip: dict[str, str] = {ip: host for host, ip in lan_ip_by_host.items()}
 
     # 1. Hosts
     lines.extend([
@@ -489,8 +490,9 @@ def render_fleet_inventory(fleet: dict) -> str:
             exposure = "Public (Cloudflare Tunnel)"
         elif is_wan_headscale:
             exposure = "Public WAN :9443 + LAN"
-        elif lan_ip == "10.0.0.105":
-            exposure = "LAN + Tailnet (NAS split-horizon)"
+        elif lan_ip and lan_ip != f"{main_subnet}.1":
+            target_host = host_by_lan_ip.get(lan_ip, lan_ip)
+            exposure = f"LAN + Tailnet ({target_host} split-horizon)"
         elif is_aaaa or domain in caddy_vhosts:
             exposure = "LAN + Tailnet (Router Caddy)"
         else:

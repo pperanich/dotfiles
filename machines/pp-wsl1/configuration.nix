@@ -8,6 +8,13 @@
 let
   inherit (lib.my.homelab) rexWorker;
   workers = lib.attrValues rexWorker.users;
+  workerGitConfig = pkgs.writeText "rex-worker-gitconfig" ''
+    [user]
+      name = Preston Peranich
+      email = pperanich@gmail.com
+    [init]
+      defaultBranch = main
+  '';
 in
 {
   imports = [
@@ -74,14 +81,16 @@ in
     };
   users.groups.sccache = { };
   services.rex.loginServer.accounts = lib.genAttrs workers (_: {
-    principals = [ "tailscale:tag:nas" ];
+    principals = [ "tailscale:tag:agent-host" ];
   });
   # Interop sockets and drive mounts reach the Windows user; deny every worker both (docs/src/content/docs/services/ai-agents.md).
-  # Also provision the persistent host cache directory bind-mounted into CI containers.
+  # Also provision the worker ~/repos dir, git identity, and persistent CI cache dir.
   systemd.tmpfiles.rules =
     lib.concatMap (user: [
       "a+ /run/WSL - - - - u:${user}:---"
       "a+ /mnt - - - - u:${user}:---"
+      "d /home/${user}/repos 0700 ${user} users -"
+      "L+ /home/${user}/.gitconfig - - - - ${workerGitConfig}"
     ]) workers
     ++ [
       "d /var/cache/feedme-seed-corpus 0777 root root -"

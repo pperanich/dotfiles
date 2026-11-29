@@ -113,6 +113,7 @@ class System:
         if self.no_default_paths:
             return []
         return [
+            Path(f"/etc/profiles/per-user/{self.user}/bin"),
             Path("/run/current-system/sw/bin"),
             self.home / ".nix-profile" / "bin",
             Path("/nix/var/nix/profiles/default/bin"),
@@ -203,8 +204,14 @@ class System:
         env: dict[str, str] | None = None,
         cwd: Path | None = None,
         use_tty: bool = True,
+        set_home: bool = False,
     ) -> CommandResult:
-        cmd = list(argv) if self.is_root else ["sudo", *argv]
+        if self.is_root:
+            cmd = list(argv)
+        elif set_home:
+            cmd = ["sudo", "-H", *argv]
+        else:
+            cmd = ["sudo", *argv]
         return self.run(cmd, check=check, capture=capture, env=env, cwd=cwd, use_tty=use_tty)
 
     def sudo_preflight(self, ui: UI) -> None:
@@ -314,24 +321,36 @@ class System:
                 conflicts.append(rel)
         return conflicts
 
-    def darwin_ethernet_device(self) -> str:
-        if self.which("networksetup"):
-            res = self.run(["networksetup", "-listnetworkserviceorder"], capture=True)
-            if res.returncode == 0:
+    def darwin_ethernet_port(self) -> tuple[str, str] | None:
+        """Return (device, hardware_port) for the first enabled physical Ethernet port, skipping Apple virtual adapters."""
+        if not self.which("networksetup"):
+            return None
+        res = self.run(["networksetup", "-listnetworkserviceorder"], capture=True)
+        if res.returncode != 0:
+            return None
+        enabled = False
+        for line in res.stdout.splitlines():
+            if re.match(r"^\(\d+\) ", line):
+                enabled = True
+            elif line.startswith("(*) "):
                 enabled = False
-                for line in res.stdout.splitlines():
-                    if re.match(r"^\(\d+\) ", line):
-                        enabled = True
-                    elif line.startswith("(*) "):
-                        enabled = False
-                    elif enabled:
-                        m = re.match(
-                            r"^\(Hardware Port:.*Ethernet.*, Device: (en\d+)\)$",
-                            line,
-                        )
-                        if m:
-                            return m.group(1)
-        return "en0"
+            elif enabled:
+                m = re.match(r"^\(Hardware Port:\s*([^,]+),\s*Device:\s*(en\d+)\)$", line)
+                if not m:
+                    continue
+                port_name = m.group(1).strip()
+                dev = m.group(2)
+                # Ignore Apple Silicon internal virtual DFU/USB-C adapters ("Ethernet Adapter (en5)").
+                if re.match(r"^Ethernet Adapter \(en\d+\)$", port_name):
+                    continue
+                lowered = port_name.lower()
+                if "ethernet" in lowered or re.search(r"\blan\b", lowered):
+                    return dev, port_name
+        return None
+
+    def darwin_ethernet_device(self) -> str | None:
+        port = self.darwin_ethernet_port()
+        return port[0] if port is not None else None
 
     def darwin_ethernet_mac(self, dev: str) -> str | None:
         # Prefer networksetup -listallhardwareports: macOS masks unprivileged ifconfig MACs to 02:00:00:00:00:00.

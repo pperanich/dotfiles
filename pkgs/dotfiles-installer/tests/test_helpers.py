@@ -78,10 +78,13 @@ An asterisk (*) denotes that a network service is disabled.
 (*) Disabled Ethernet
 (Hardware Port: USB Ethernet, Device: en9)
 
-(1) Ethernet
+(1) Ethernet Adapter (en5)
+(Hardware Port: Ethernet Adapter (en5), Device: en5)
+
+(2) Ethernet
 (Hardware Port: Ethernet, Device: en0)
 
-(2) Wi-Fi
+(3) Wi-Fi
 (Hardware Port: Wi-Fi, Device: en1)
 EOF""",
             )
@@ -94,11 +97,31 @@ en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
 EOF""",
             )
             sys_obj = make_system(tmp, bin_dir=stub_bin)
+            self.assertEqual(sys_obj.darwin_ethernet_port(), ("en0", "Ethernet"))
             dev = sys_obj.darwin_ethernet_device()
             self.assertEqual(dev, "en0")
             self.assertEqual(sys_obj.darwin_ethernet_mac(dev), "aa:bb:cc:dd:ee:ff")
             # Placeholder MAC from both sources returns None
             self.assertIsNone(sys_obj.darwin_ethernet_mac("bridge0"))
+
+        # Wi-Fi-only MacBook with only Apple internal virtual Ethernet Adapter returns None
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            stub_bin = tmp / "bin"
+            write_stub(
+                stub_bin,
+                "networksetup",
+                """cat <<'EOF'
+(1) Ethernet Adapter (en5)
+(Hardware Port: Ethernet Adapter (en5), Device: en5)
+
+(2) Wi-Fi
+(Hardware Port: Wi-Fi, Device: en0)
+EOF""",
+            )
+            sys_obj = make_system(tmp, bin_dir=stub_bin)
+            self.assertIsNone(sys_obj.darwin_ethernet_port())
+            self.assertIsNone(sys_obj.darwin_ethernet_device())
 
 
 class UITest(unittest.TestCase):

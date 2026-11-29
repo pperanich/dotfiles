@@ -68,6 +68,9 @@ def _install_common_darwin_stubs(
 if [ "${{1:-}}" = "-n" ] || [ "${{1:-}}" = "-v" ]; then
   exit 0
 fi
+if [ "${{1:-}}" = "-H" ]; then
+  shift
+fi
 exec "$@" """,
     )
     write_stub(
@@ -254,6 +257,15 @@ class DarwinInstallTest(unittest.TestCase):
             sys_obj = make_system(tmp, bin_dir=stub_bin)
             sys_obj.rosetta_path.write_text("ok", encoding="utf-8")
 
+            # Seed .envrc + direnv stub + HTTPS git origin to verify post-switch automation & hints.
+            (flake_dir / ".envrc").write_text("use flake\n", encoding="utf-8")
+            write_stub(stub_bin, "direnv", f'echo "direnv $*" >> "{log_file}"')
+            write_stub(
+                stub_bin,
+                "git",
+                'echo "https://github.com/pperanich/dotfiles.git"',
+            )
+
             # Seed two /etc files: one managed by built_system (nix/nix.custom.conf) and one not (zshrc).
             (sys_obj.etc_dir / "nix").mkdir(parents=True)
             (sys_obj.etc_dir / "nix" / "nix.custom.conf").write_text("det\n", encoding="utf-8")
@@ -305,7 +317,8 @@ class DarwinInstallTest(unittest.TestCase):
             self.assertIn('hostname = "pp-md1";', (flake_dir / "machines" / "pp-router1" / "configuration.nix").read_text(encoding="utf-8"))
             self.assertIn('label = "pp-md1"', (flake_dir / "home" / ".config" / "rex" / "init.lua").read_text(encoding="utf-8"))
 
-            # Substituter flags passed to root nix build
+            # Substituter flags and sudo -H passed to root nix build
+            self.assertIn("sudo -H ", calls)
             self.assertIn("--option extra-substituters https://cache.numtide.com", calls)
             self.assertIn("--option extra-trusted-public-keys niks3.numtide.com-1:testkey", calls)
 
@@ -314,9 +327,11 @@ class DarwinInstallTest(unittest.TestCase):
             self.assertTrue((sys_obj.etc_dir / "nix" / "nix.custom.conf.before-nix-darwin").exists())
             self.assertTrue((sys_obj.etc_dir / "zshrc").exists())
 
-            # Bootstrapped darwin-rebuild switch called + post-switch reminders shown
+            # Bootstrapped darwin-rebuild switch + direnv allow + SSH remote hint shown
             self.assertIn(f"bootstrapped-darwin-rebuild switch --flake {flake_dir}#pp-md1", calls)
+            self.assertIn(f"direnv allow {flake_dir}", calls)
             self.assertIn("Post-switch follow-up:", out.getvalue())
+            self.assertIn("remote set-url origin git@github.com:pperanich/dotfiles.git", out.getvalue())
 
     def test_path2_personal_mac_without_yubikey_prints_facts_and_stops_before_build(self) -> None:
         with tempfile.TemporaryDirectory() as td:

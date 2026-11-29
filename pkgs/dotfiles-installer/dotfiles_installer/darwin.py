@@ -203,8 +203,9 @@ def enroll_personal_darwin_if_needed(
                 ui.info(f"added {host} SSH key to lib/default.nix")
 
     if keys.eth_mac and (flake_dir / "machines" / "pp-router1" / "configuration.nix").is_file():
+        port_desc = f"{keys.eth_dev} / {keys.eth_port}" if keys.eth_port else str(keys.eth_dev)
         if ui.ask_yes_no(
-            f"Add static Ethernet DHCP reservation for {host} ({keys.eth_mac}) on pp-router1?",
+            f"Add static Ethernet DHCP reservation for {host} ({keys.eth_mac} on {port_desc}) on pp-router1?",
             default=True,
             assume_yes_value=False,
         ):
@@ -229,6 +230,16 @@ def enroll_personal_darwin_if_needed(
     reminders.append(
         f"Upload {sys.home / '.ssh' / 'id_ed25519.pub'} to GitHub and Gitea before pushing."
     )
+    if sys.which("git"):
+        origin = sys.run(
+            ["git", "-C", str(flake_dir), "remote", "get-url", "origin"], capture=True
+        ).stdout.strip()
+        if origin.startswith("https://github.com/"):
+            ssh_origin = "git@github.com:" + origin.removeprefix("https://github.com/")
+            reminders.append(
+                f"Switch origin to SSH after uploading your key: `git -C {flake_dir} remote set-url origin {ssh_origin}` "
+                "(and add Gitea with `git@gitea.prestonperanich.com:pperanich/dotfiles.git`)."
+            )
     reminders.append(
         "Deploy fleet hosts (pp-router1, pp-nas1, pp-wsl1) from an existing admin Mac and enroll in Headscale (`sudo tailscale-headscale-up --auth-key <key>`)."
     )
@@ -331,11 +342,14 @@ def backup_darwin_etc_conflicts(sys: System, ui: UI, built_system: Path) -> None
 def switch_darwin(sys: System, ui: UI, flake_dir: Path, host: str) -> None:
     rebuild = sys.resolve_cmd("darwin-rebuild")
     if rebuild:
+        sys.sudo_preflight(ui)
         ui.step(f"Switching nix-darwin for {host}")
         sys.run_as_root([rebuild, "switch", "--flake", f"{flake_dir}#{host}"])
         return
 
     sys.bootstrapped = True
+    # Refresh sudo after Rosetta/Homebrew/YubiKey prompts so build/switch aren't interrupted.
+    sys.sudo_preflight(ui)
     ui.step(f"Bootstrapping nix-darwin for {host} (first run)")
     nix_bin = sys.nix_bin()
     nix_opts: list[str] = []
@@ -363,10 +377,12 @@ def switch_darwin(sys: System, ui: UI, flake_dir: Path, host: str) -> None:
                 str(out),
                 *nix_opts,
                 f"{flake_dir}#darwinConfigurations.{host}.system",
-            ]
+            ],
+            set_home=True,
         )
         try:
             backup_darwin_etc_conflicts(sys, ui, out)
+            sys.sudo_preflight(ui)
             sys.run_as_root(
                 [str(out / "sw" / "bin" / "darwin-rebuild"), "switch", "--flake", f"{flake_dir}#{host}"]
             )

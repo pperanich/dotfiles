@@ -287,7 +287,8 @@ class UI:
             raise InstallError("no terminal available for prompt; re-run with --yes")
         tty_in, tty_out, should_close = self._open_tty()
         try:
-            tty_out.write(f"{self.colors.bold}{question}{self.colors.reset} [{default}] ")
+            suffix = f" [{default}] " if default else " "
+            tty_out.write(f"{self.colors.bold}{question}{self.colors.reset}{suffix}")
             tty_out.flush()
             line = tty_in.readline()
         finally:

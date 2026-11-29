@@ -46,8 +46,9 @@ class DarwinKeys:
     host_age: str
     user_ssh_pub: str
     user_age: str
-    eth_dev: str
+    eth_dev: str | None
     eth_mac: str | None
+    eth_port: str | None = None
 
 
 def ensure_local_darwin_keys(sys: System, ui: UI, host: str) -> DarwinKeys:
@@ -125,8 +126,10 @@ def ensure_local_darwin_keys(sys: System, ui: UI, host: str) -> DarwinKeys:
     if res_user_age.returncode != 0 or not user_age.startswith("age1"):
         raise InstallError(f"could not derive a public age recipient from {age_key_file}")
 
-    eth_dev = sys.darwin_ethernet_device()
-    eth_mac = sys.darwin_ethernet_mac(eth_dev)
+    eth = sys.darwin_ethernet_port()
+    eth_dev = eth[0] if eth is not None else None
+    eth_port = eth[1] if eth is not None else None
+    eth_mac = sys.darwin_ethernet_mac(eth_dev) if eth_dev is not None else None
     return DarwinKeys(
         host_ssh_pub=host_ssh_pub,
         host_age=host_age,
@@ -134,6 +137,7 @@ def ensure_local_darwin_keys(sys: System, ui: UI, host: str) -> DarwinKeys:
         user_age=user_age,
         eth_dev=eth_dev,
         eth_mac=eth_mac,
+        eth_port=eth_port,
     )
 
 
@@ -190,7 +194,7 @@ def ensure_yubikey_identity_file(sys: System, ui: UI) -> Path | None:
             default=False,
             assume_yes_value=False,
         ):
-            ui.prompt_value("Swap in backup YubiKey and press Enter", "ready")
+            ui.prompt_value("Swap in backup YubiKey and press Enter", "")
             more = detect_yubikey_identities(sys)
             if more:
                 stored = write_yubikey_identities(yk_file, more)
@@ -533,11 +537,17 @@ def print_darwin_enrollment_facts(
     ui.println(f"  3. User SSH pubkey:  {keys.user_ssh_pub}")
     ui.println(f"  4. User age recip:   {keys.user_age}")
     if keys.eth_mac:
-        ui.println(f"  5. Ethernet MAC:     {keys.eth_mac} ({keys.eth_dev})")
-    else:
+        port_desc = f"{keys.eth_dev}, {keys.eth_port}" if keys.eth_port else str(keys.eth_dev)
+        ui.println(f"  5. Ethernet MAC:     {keys.eth_mac} ({port_desc})")
+    elif keys.eth_dev:
         ui.println(
             f"  5. Ethernet MAC:     (not detected on {keys.eth_dev} — "
-            "check networksetup -listnetworkserviceorder)"
+            "check networksetup -listallhardwareports)"
+        )
+    else:
+        ui.println(
+            "  5. Ethernet MAC:     (no physical Ethernet interface detected — "
+            "check networksetup -listallhardwareports)"
         )
     if show_next_steps:
         ui.println()

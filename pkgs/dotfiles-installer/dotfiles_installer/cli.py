@@ -338,6 +338,13 @@ def run_cli(
         else:
             switch_home_manager(sys, ui, flake_dir, host or sys.user)
 
+        if (flake_dir / ".envrc").is_file():
+            direnv = sys.resolve_cmd("direnv")
+            if direnv:
+                res = sys.run([direnv, "allow", str(flake_dir)], capture=True)
+                if res.returncode == 0:
+                    ui.info(f"allowed direnv in {flake_dir}")
+
         ui.println()
         ui.info("done")
         if sys.bootstrapped:

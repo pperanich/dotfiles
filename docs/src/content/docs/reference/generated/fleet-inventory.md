@@ -99,7 +99,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 
 | Hostname | Segment | IP Address | MAC Address |
 | --- | --- | --- | --- |
-| `pp-ms1` | `main` | `10.0.0.50` | `bc:89:c1:da:6a:84` |
+| `pp-ms1` | `main` | `10.0.0.50` | `36:a8:87:5a:40:38` |
 | `pp-nas1` | `main` | `10.0.0.105` | `b2:96:cc:f4:c8:bc` |
 | `pp-printer1` | `iot` | `10.0.20.50` | `f8:a2:6d:00:6c:b2` |
 | `pp-tv1` | `main` | `10.0.0.100` | `64:cb:e9:19:70:44` |

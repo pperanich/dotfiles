@@ -494,7 +494,8 @@ in
               }
               {
                 hostname = "pp-ms1";
-                mac = "bc:89:c1:da:6a:84";
+                # Wi-Fi en1 Fixed Private MAC (hardware en1: bc:89:c1:da:3c:f0, Ethernet en0: bc:89:c1:da:6a:84).
+                mac = "36:a8:87:5a:40:38";
                 ip = 50;
               }
             ];

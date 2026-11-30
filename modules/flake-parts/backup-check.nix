@@ -163,12 +163,21 @@ let
       ms1Eval.config.launchd.daemons.caddy
       ms1Eval.config.launchd.daemons.hermes-agent
       ms1Eval.config.launchd.daemons.hermes-pf
+      ms1Eval.config.launchd.daemons."org.nix-community.home.launchd-primer.pperanich"
       ms1Eval.config.launchd.user.agents.colima
       darwinEnabledEval.config.launchd.daemons.caddy
       darwinEnabledEval.config.launchd.daemons.hermes-agent
       darwinEnabledEval.config.launchd.daemons.hermes-pf
       darwinEnabledEval.config.launchd.daemons.git-token-broker
     ]) "RunAtLoad Darwin launchd jobs must wrap /nix/store binaries with /bin/wait4path /nix/store"
+    &&
+      lib.assertMsg
+        (
+          ms1Eval.config.home-manager.users.pperanich.launchd.agents.atuin-daemon.domain == "user"
+          && ms1Eval.config.home-manager.users.pperanich.launchd.agents.sops-nix.domain == "user"
+          && lib.hasInfix ''launchctl print "gui/$primary_uid"'' ms1Eval.config.system.activationScripts.userLaunchd.text
+        )
+        "Darwin background agents must use user/$uid domain and userLaunchd must guard Aqua loads when gui/$uid is inactive"
     && lib.assertMsg (
       ms1Eval.config.system.defaults.CustomSystemPreferences."/Library/Preferences/.GlobalPreferences".MultipleSessionEnabled
       == true

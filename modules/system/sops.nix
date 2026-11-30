@@ -103,13 +103,11 @@ in
         imports = [ inputs.sops-nix.homeManagerModules.sops ];
         home.packages = [ pkgs.sops ];
 
-        # TODO: Remove after sops-nix PR is merged that fixes empty PATH on Darwin
-        # https://github.com/Mic92/sops-nix/issues/899 (age plugin support regression)
-        # The home-manager module sets PATH = lib.makeBinPath cfg.age.plugins, which
-        # results in empty PATH when no plugins are configured, breaking LaunchAgent.
-        # We include age-plugin-yubikey in the PATH for YubiKey decryption support.
+        # Keep age-plugin-yubikey on PATH (sops-nix#899) and run in user/$uid so
+        # secrets decrypt at boot and on headless switches when gui/$uid is inactive.
         launchd.agents.sops-nix = pkgs.lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
           enable = true;
+          domain = "user";
           config = {
             EnvironmentVariables = {
               PATH = pkgs.lib.mkForce "${
@@ -118,6 +116,22 @@ in
             };
           };
         };
+
+        home.activation.sops-nix = pkgs.lib.mkIf pkgs.stdenv.hostPlatform.isDarwin (
+          pkgs.lib.mkForce (
+            lib.hm.dag.entryAfter [ "setupLaunchAgents" ] ''
+              if [[ ! -v DRY_RUN ]]; then
+                uid="$(/usr/bin/id -u ${pkgs.lib.escapeShellArg config.home.username})"
+                /bin/launchctl bootout "gui/$uid/org.nix-community.home.sops-nix" >/dev/null 2>&1 || true
+                if /bin/launchctl print "user/$uid/org.nix-community.home.sops-nix" >/dev/null 2>&1; then
+                  /bin/launchctl kickstart -k "user/$uid/org.nix-community.home.sops-nix"
+                else
+                  /bin/launchctl bootstrap "user/$uid" ${pkgs.lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents/org.nix-community.home.sops-nix.plist"}
+                fi
+              fi
+            ''
+          )
+        );
 
         sops = {
           package = pkgs.sops-install-secrets;

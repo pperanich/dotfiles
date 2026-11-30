@@ -131,6 +131,48 @@
         pkgs,
         ...
       }:
+      let
+        primaryUser = config.system.primaryUser;
+        primaryUserEsc = lib.escapeShellArg primaryUser;
+        primaryUserHome =
+          if
+            config.users.users ? ${primaryUser} && (config.users.users.${primaryUser}.home or null) != null
+          then
+            config.users.users.${primaryUser}.home
+          else
+            "/Users/${primaryUser}";
+        userLaunchAgents = lib.filter (f: f.enable) (lib.attrValues config.environment.userLaunchAgents);
+        userLaunchdVars = lib.mapAttrsToList (
+          name: value: "sudo --user=${primaryUserEsc} -- launchctl setenv ${name} '${value}'"
+        ) config.launchd.user.envVariables;
+        userLaunchdActivation =
+          target:
+          let
+            src = "${config.system.build.launchd}/user/Library/LaunchAgents/${target}";
+            dst = "${primaryUserHome}/Library/LaunchAgents/${target}";
+          in
+          ''
+            if ! diff ${lib.escapeShellArg src} ${lib.escapeShellArg dst} &> /dev/null; then
+              if test -f ${lib.escapeShellArg dst}; then
+                echo "reloading user service $(basename ${lib.escapeShellArg target} .plist)" >&2
+                if [[ "$gui_active" -eq 1 ]]; then
+                  launchctl asuser "$primary_uid" sudo --user=${primaryUserEsc} -- launchctl unload ${lib.escapeShellArg dst} || true
+                fi
+              else
+                echo "creating user service $(basename ${lib.escapeShellArg target} .plist)" >&2
+              fi
+              if test -L ${lib.escapeShellArg dst}; then
+                sudo --user=${primaryUserEsc} -- rm ${lib.escapeShellArg dst}
+              fi
+              sudo --user=${primaryUserEsc} -- cp -f ${lib.escapeShellArg src} ${lib.escapeShellArg dst}
+              if [[ "$gui_active" -eq 1 ]]; then
+                launchctl asuser "$primary_uid" sudo --user=${primaryUserEsc} -- launchctl load -w ${lib.escapeShellArg dst}
+              else
+                echo "gui/$primary_uid inactive; updated $(basename ${lib.escapeShellArg target} .plist) plist without loading" >&2
+              fi
+            fi
+          '';
+      in
       {
         imports = [
           inputs.home-manager.darwinModules.home-manager
@@ -183,9 +225,51 @@
             # via systemsetup, so use pmset directly): sleep on battery, stay
             # awake with wake-on-LAN on AC. Reasserted on every activation;
             # System Settings toggles can drift it between rebuilds.
-            activationScripts.extraActivation.text = ''
-              pmset -c sleep 0 womp 1
-            '';
+            activationScripts = {
+              extraActivation.text = ''
+                pmset -c sleep 0 womp 1
+              '';
+
+              # Guard Aqua LaunchAgent loads when gui/$uid is inactive (headless switch
+              # otherwise exits 134 trying to load Aqua plists into Background).
+              userLaunchd.text =
+                lib.mkIf
+                  (primaryUser != null && (config.launchd.user.envVariables != { } || userLaunchAgents != [ ]))
+                  (
+                    lib.mkForce ''
+                      # Set up user launchd services in ~/Library/LaunchAgents
+                      echo "setting up user launchd services..."
+
+                      primary_uid="$(id -u -- ${primaryUserEsc})"
+                      gui_active=0
+                      if /bin/launchctl print "gui/$primary_uid" >/dev/null 2>&1; then
+                        gui_active=1
+                      fi
+
+                      ${lib.concatStringsSep "\n" userLaunchdVars}
+
+                      ${lib.optionalString (userLaunchAgents != [ ]) ''
+                        sudo --user=${primaryUserEsc} -- mkdir -p ${lib.escapeShellArg "${primaryUserHome}/Library/LaunchAgents"}
+                      ''}
+                      ${lib.concatMapStringsSep "\n" (attr: userLaunchdActivation attr.target) userLaunchAgents}
+
+                      for f in /run/current-system/user/Library/LaunchAgents/*; do
+                        [[ -e "$f" ]] || break
+                        f=''${f#/run/current-system/user/Library/LaunchAgents/}
+
+                        if [[ ! -e "${config.system.build.launchd}/user/Library/LaunchAgents/$f" ]]; then
+                          echo "removing user service $(basename "$f" .plist)" >&2
+                          if [[ "$gui_active" -eq 1 ]]; then
+                            launchctl asuser "$primary_uid" sudo --user=${primaryUserEsc} -- launchctl unload ${lib.escapeShellArg "${primaryUserHome}/Library/LaunchAgents"}/"$f" || true
+                          fi
+                          if [[ -e ${lib.escapeShellArg "${primaryUserHome}/Library/LaunchAgents"}/"$f" ]]; then
+                            sudo --user=${primaryUserEsc} -- rm -f ${lib.escapeShellArg "${primaryUserHome}/Library/LaunchAgents"}/"$f"
+                          fi
+                        fi
+                      done
+                    ''
+                  );
+            };
 
             defaults = {
               spaces.spans-displays = false;
@@ -387,6 +471,13 @@
           nix-index-database.comma.enable = true;
           # vscode.enable = true;
         };
+
+        # Run Atuin daemon in user/$uid so it starts at boot and on headless switches.
+        launchd.agents.atuin-daemon =
+          lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && config.programs.atuin.daemon.enable)
+            {
+              domain = "user";
+            };
 
         # Configure user nixpkgs
         nixpkgs = {

@@ -4,7 +4,7 @@ hermes:
     web-password-hash: ENC[AES256_GCM,data:aMUOWxeOB3SXtYFSnvr/7M8Qp8XFY4XIaEGXvE8FsYdfOELA4rGqOeCJww1wPUHV8xoqUomX/b6qP+MvjEUNeOxEr4Uiy+PThJdlEqDPsx4OZBQdHaU=,iv:6H4HGv8HHRgVNRtpz+uOzE/bRjjuDFfnOjSd88WVxS0=,tag:Ze24vRpXn8X6/iBGlk/tGw==,type:str]
     web-signing-key: ENC[AES256_GCM,data:J1qQ+IxTZIQbzBkcScZJZlCHjI5mq8ul59s3MiSeBdjRSflOTXhfriTUsVj8xGJXTQDkljIDwTiLXi/dTmBmuQ==,iv:vcCoh6AbDTuOFjAthw/AGQ81lnp+zFrGuxHWaTrNn8Q=,tag:SrWHrgNZ3f3YS8sLG+IWcg==,type:str]
     macos-login-password: ENC[AES256_GCM,data:/pz+xcKr,iv:Mx6SF+kWKwJCGT31/IWkV9b2a52XZ4kNpO2imJpf24Q=,tag:ZWhDZA5j6U0GNX0ADnr0ew==,type:str]
-gitea-runner-token: ENC[AES256_GCM,data:Yd3f4IH0fSTB62BWzujbA1ZAqdsDNI4DNHKAePJGgaSkaLZ3eN9GhLekS3hJ1FHCXItdcegfkNF+JqXwBsqQA5LiiFvsZoLhXBeatlD8MrV6JZsRWafxqYGhfuGT0y7MAuncrmcbbCEdr1YN1hF10rAo0hAaerSUmRTOMzlg9d7dbw1fifUhIAPHPiOGsZFz/Q==,iv:MGHzWansFiAQvzvpCGF5KEYfLocF6+KxdeJeM5HhtIQ=,tag:ShEBHQ+0/YtD8vBI687Q6g==,type:str]
+gitea-runner-token: ENC[AES256_GCM,data:S7YyFG0ZiP8oIYoQjZoAQFI2wvKlE1xBJw/GCxkkqf4MAYOx96tXmA==,iv:FpTfATRdb52A9iOcNuJx4s7ROMaZcvB4sCmT8CRHgJU=,tag:zqmQ1T+Bpntan2mwZKN0NQ==,type:str]
 sops:
     age:
         - enc: |
@@ -45,7 +45,7 @@ sops:
             2yrICTZdaiuJrXGf99XF4pR5QtmOP5j2cfACS5BQ7lT1BO4BaTyrEg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1v9ykxe8vjhvd6mhl882h25m66etq8jyn6uzj39ya77fyfrxnxa6quw2c89
-    lastmodified: "2026-11-30T22:46:34Z"
-    mac: ENC[AES256_GCM,data:fobHFlJ5C/yXNYfPPiMoJZVjL9FAhiXttC8oE2rq2jdjDap2ODv8Uaayom37SUBbilKhF84LuqGv8KiZnLMCSv9HiZmFw9Q/x+Rev3SvrJ9xeoLKwv5MmOpnUgzGiSlfMcWtY2XmK3/CsSi4aPG5uFxqYeMvd042fmE5FVfTatM=,iv:dEc/1bsi/ksWqgi2tzk26LtHgg03/i1sOZrafhXuh9o=,tag:8n3mf0KetYq9abMRq/Dyjw==,type:str]
+    lastmodified: "2026-11-30T23:10:28Z"
+    mac: ENC[AES256_GCM,data:RjMTj5dr9AB4xPsYjPoJdKE621qRh/6MBP4xM/d+eeVHnOqmqBVyiVZOYoUpsl9QpIhwdF063YDstSMKdYCI7vdUhZ6i+wmPNVIcoAeioORsrsA2/ulKi1DI1Bb1eYCJzBLvGR/ruYJphpHibz+PZP14A2Ph0DBkpQCHCmjhUl4=,iv:Ieyj5WbRtkjF0sZ19T2cdbv1qfoY0RNxHTPsE2NpcBo=,tag:4wG8KRwJgLazVLl287BSOQ==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

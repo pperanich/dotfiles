@@ -216,6 +216,17 @@ in
               cp "$summaryPath" "$out"
             '';
 
+        git-pages-config-check =
+          let
+            toml =
+              (pkgs.formats.toml { }).generate "git-pages.toml"
+                routerBackupEval.config.system.services.git-pages.git-pages.settings;
+          in
+          pkgs.runCommand "git-pages-config-check" { } ''
+            ${lib.getExe pkgs.git-pages} -print-config -config ${toml} >/dev/null
+            touch "$out"
+          '';
+
         sqlite-snapshot-test =
           pkgs.runCommand "sqlite-snapshot-test"
             {

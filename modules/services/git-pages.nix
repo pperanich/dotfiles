@@ -137,7 +137,7 @@ _: {
                 log-format = "text";
                 server = {
                   pages = "tcp/${cfg.address}:${toString cfg.port}";
-                  caddy = if cfg.caddyPort == null then "-" else "tcp/${cfg.address}:${toString cfg.caddyPort}";
+                  proxy = if cfg.caddyPort == null then "-" else "tcp/${cfg.address}:${toString cfg.caddyPort}";
                   metrics = if cfg.metricsPort == null then "-" else "tcp/${cfg.address}:${toString cfg.metricsPort}";
                 };
                 storage = {

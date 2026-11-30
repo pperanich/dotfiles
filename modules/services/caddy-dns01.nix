@@ -18,9 +18,9 @@ let
       # caddy 2.11.9; on a bump, set lib.fakeHash and build to get the new hashes
       hash =
         if crowdsecBouncer then
-          "sha256-xxeXdWnwFkR9L2OZE16G9jSndUW3LumPBnGLSx/CNBI="
+          "sha256-pRaQvvbFbgHcZKf7z/X1oNheFG8wAFBeWdrtavaMWjM="
         else
-          "sha256-QSiwKqKvSxhksWBF4/MlBOpyXba5xOQ2sRwA0R7399E=";
+          "sha256-rpvV/CHi6aqTqJbMtoSDuOUIENkhOdXwbOiXtOkJEmw=";
     };
 in
 {

@@ -34,13 +34,6 @@
     import-tree = {
       url = "github:vic/import-tree";
     };
-    git-hooks = {
-      url = "github:cachix/git-hooks.nix";
-      inputs = {
-        nixpkgs.follows = "nixpkgs";
-        flake-compat.follows = "flake-compat";
-      };
-    };
 
     # System Management
     home-manager = {

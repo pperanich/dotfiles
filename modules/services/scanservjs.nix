@@ -11,27 +11,20 @@ _: {
     let
       cfg = config.my.scanservjs;
 
-      # Optional sane-airscan pin: builds a tiny "backend" derivation whose
-      # etc/sane.d/airscan.conf overrides the upstream default. mkSaneConfig
-      # processes extraBackends last and ln -sfn lets the last copy win.
-      airscanOverlay =
+      airscanConf =
         if cfg.scanner.url == null && cfg.scanner.discovery then
           null
         else
-          pkgs.writeTextFile {
-            name = "sane-airscan-pinned";
-            destination = "/etc/sane.d/airscan.conf";
-            text = ''
-              [options]
-              discovery = ${if cfg.scanner.discovery then "enable" else "disable"}
-              ws-discovery = ${if cfg.scanner.discovery then "fast" else "off"}
-            ''
-            + lib.optionalString (cfg.scanner.url != null) ''
+          ''
+            [options]
+            discovery = ${if cfg.scanner.discovery then "enable" else "disable"}
+            ws-discovery = ${if cfg.scanner.discovery then "fast" else "off"}
+          ''
+          + lib.optionalString (cfg.scanner.url != null) ''
 
-              [devices]
-              "${cfg.scanner.name}" = ${cfg.scanner.url}
-            '';
-          };
+            [devices]
+            "${cfg.scanner.name}" = ${cfg.scanner.url}
+          '';
     in
     {
       options.my.scanservjs = {
@@ -159,7 +152,11 @@ _: {
               openFirewall = false;
               netConf = lib.mkDefault "";
               disabledDefaultBackends = lib.mkIf (!cfg.scanner.discovery) [ "net" ];
-              extraBackends = [ pkgs.sane-airscan ] ++ lib.optional (airscanOverlay != null) airscanOverlay;
+              extraBackends = [ pkgs.sane-airscan ];
+            };
+
+            environment.etc."sane.d/airscan.conf" = lib.mkIf (airscanConf != null) {
+              text = airscanConf;
             };
 
             systemd.tmpfiles.settings."10-scanservjs" = {

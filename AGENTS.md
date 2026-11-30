@@ -288,11 +288,9 @@ Encrypting to the YubiKey recipient needs `age-plugin-yubikey` on `PATH`. Encryp
 
 Never commit plaintext secrets.
 
-## Pre-commit Hooks
+## Formatting Check
 
-Configured via git-hooks.nix:
-
-- `nix-fmt`: Auto-format on commit
+Enforced in `nix flake check` via `checks.<system>.treefmt` (`modules/flake-parts/fmt.nix`).
 
 ## Common Pitfalls
 
@@ -321,4 +319,4 @@ nvd diff /run/current-system result
 
 - Use conventional commits: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`
 - Test locally before committing
-- Run `nix fmt` before commit (enforced by pre-commit hook)
+- Run `nix fmt` before commit (verified by `checks.<system>.treefmt`)

@@ -5,7 +5,6 @@
 {
   imports = [
     inputs.treefmt-nix.flakeModule
-    inputs.git-hooks.flakeModule
   ];
 
   perSystem = _: {

@@ -86,6 +86,7 @@ in
       enable = true;
       guiUser = true;
       autoLockConsole = true;
+      writableConfig = true;
       homeManager.enable = true;
       uid = 502;
       gid = 502;
@@ -114,7 +115,7 @@ in
         memory = 4;
         disk = 40;
       };
-      model = "gpt-6-sol";
+      model = "gpt-6.2-sol";
       publicUrl = "https://${mkSub "hermes"}";
       username = "operator";
       passwordHashSecret = "hermes/web-password-hash";

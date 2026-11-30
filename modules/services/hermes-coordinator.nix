@@ -218,11 +218,7 @@ in
           DOCKER_HOST = "unix://${colimaSocket}";
         };
 
-        hermesConfig = (pkgs.formats.yaml { }).generate "hermes-config.yaml" {
-          model = {
-            provider = "openai-codex";
-            default = cfg.model;
-          };
+        managedPolicyAttrs = {
           auth.adopt_external_logins = false;
           security.allow_lazy_installs = false;
           browser.auto_local_for_private_urls = false;
@@ -234,6 +230,21 @@ in
             public_url = cfg.publicUrl;
           };
         };
+
+        hermesSeedAttrs = {
+          model = {
+            provider = "openai-codex";
+            default = cfg.model;
+          };
+        };
+
+        hermesConfig = (pkgs.formats.yaml { }).generate "hermes-config.yaml" (
+          hermesSeedAttrs // managedPolicyAttrs
+        );
+        managedPolicyConfig =
+          (pkgs.formats.yaml { }).generate "hermes-managed-config.yaml"
+            managedPolicyAttrs;
+        hermesSeedConfig = (pkgs.formats.yaml { }).generate "hermes-seed-config.yaml" hermesSeedAttrs;
 
         localToolsHint =
           if cfg.homeManager.enable then
@@ -412,7 +423,9 @@ in
         # Embeds config/AGENTS store paths so nix-darwin reloads launchd on config changes.
         hermesLaunch = pkgs.writeShellScript "hermes-coordinator-launch" ''
           set -euo pipefail
-          # config=${hermesConfig} agents=${agentsMd} gitconfig=${gitConfig}
+          # config=${
+            if cfg.writableConfig then managedPolicyConfig else hermesConfig
+          } agents=${agentsMd} gitconfig=${gitConfig}
           env_file=${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
           [ -r "$env_file" ] || exit 1
           # Read KEY=VALUE literally so `$` in scrypt password hashes is not shell-expanded.
@@ -516,9 +529,10 @@ in
           enable = lib.mkEnableOption "the Hermes coding coordinator";
           guiUser = lib.mkEnableOption "backing Hermes with an interactive macOS GUI account (created via sysadminctl)";
           autoLockConsole = lib.mkEnableOption "locking the physical console on GUI login when Hermes owns /dev/console";
+          writableConfig = lib.mkEnableOption "allowing the Hermes WebUI and CLI to persist config.yaml changes while keeping infrastructure and security settings locked in /etc/hermes/config.yaml";
           model = mkOption {
             type = types.str;
-            description = "Model ID for the ChatGPT subscription.";
+            description = "Default model ID for the ChatGPT subscription (initial seed value when writableConfig is enabled).";
           };
           publicUrl = mkOption {
             type = types.strMatching "https://[^/ ]+";
@@ -761,10 +775,6 @@ in
                     ${lib.escapeShellArg "${cfg.stateDir}/.local/state"} \
                     ${lib.escapeShellArg "${cfg.stateDir}/.local/state/rex"} \
                     ${lib.escapeShellArg "${cfg.stateDir}/.android"}
-                  /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                    ${hermesConfig} ${lib.escapeShellArg "${hermesHome}/config.yaml"}
-                  /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                    ${pkgs.writeText "hermes-managed" "nix-darwin"} ${lib.escapeShellArg "${hermesHome}/.managed"}
                   /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
                     ${gitConfig} ${lib.escapeShellArg "${cfg.stateDir}/.gitconfig"}
                   /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
@@ -773,6 +783,23 @@ in
                     ${shellProfile} ${lib.escapeShellArg "${cfg.stateDir}/.bashrc"}
                   /bin/ln -sfn ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
                 ''
+                + (
+                  if cfg.writableConfig then
+                    ''
+                      /bin/rm -f ${lib.escapeShellArg "${hermesHome}/.managed"}
+                      if [ ! -f ${lib.escapeShellArg "${hermesHome}/config.yaml"} ]; then
+                        /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                          ${hermesSeedConfig} ${lib.escapeShellArg "${hermesHome}/config.yaml"}
+                      fi
+                    ''
+                  else
+                    ''
+                      /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                        ${hermesConfig} ${lib.escapeShellArg "${hermesHome}/config.yaml"}
+                      /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                        ${pkgs.writeText "hermes-managed" "nix-darwin"} ${lib.escapeShellArg "${hermesHome}/.managed"}
+                    ''
+                )
                 + lib.optionalString cfg.colima.enable (
                   lib.optionalString (cfg.colima.profile != "default") ''
                     # Transition: remove pre-profile regular colima.yaml so stow can link default/colima.yaml; drop after all Darwin Hermes hosts switch.
@@ -807,10 +834,14 @@ in
                   ProcessType = "Background";
                   StandardOutPath = "${logDir}/gateway.stdout.log";
                   StandardErrorPath = "${logDir}/gateway.stderr.log";
-                  EnvironmentVariables = sharedEnv // {
-                    HERMES_MANAGED = "nix-darwin";
-                    HERMES_SUPERVISED_CHILD = "1";
-                  };
+                  EnvironmentVariables =
+                    sharedEnv
+                    // {
+                      HERMES_SUPERVISED_CHILD = "1";
+                    }
+                    // lib.optionalAttrs (!cfg.writableConfig) {
+                      HERMES_MANAGED = "nix-darwin";
+                    };
                 };
               };
 
@@ -821,6 +852,9 @@ in
                 fi
               '';
             }
+            (lib.mkIf cfg.writableConfig {
+              environment.etc."hermes/config.yaml".source = managedPolicyConfig;
+            })
             (lib.mkIf cfg.homeManager.enable (
               {
                 programs.zsh.enableGlobalCompInit = lib.mkDefault false;

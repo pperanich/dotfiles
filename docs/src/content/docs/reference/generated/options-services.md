@@ -3201,6 +3201,16 @@ Rex login-server address including the worker account.
 - **Type**: `string`
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.writableConfig`
+
+Whether to enable allowing the Hermes WebUI and CLI to persist config.yaml changes while keeping infrastructure and security settings locked in /etc/hermes/config.yaml.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 ### `my.hermesWorker`
 
 #### `my.hermesWorker.enable`

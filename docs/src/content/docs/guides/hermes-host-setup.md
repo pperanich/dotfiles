@@ -94,6 +94,7 @@ my.hermesCoordinator = {
   enable = true;
   guiUser = true;
   autoLockConsole = true;
+  writableConfig = true;
   homeManager.enable = true;
   uid = 502;
   gid = 502;
@@ -160,7 +161,7 @@ On activation, `nix-darwin` automatically:
 1. Verifies `hermes` has UID/GID `502` and belongs to neither `staff` nor `admin`.
 2. Syncs `hermes`'s OpenDirectory `UserShell` to `/run/current-system/sw/bin/zsh`.
 3. Activates Home Manager for `hermes`: clones `https://github.com/pperanich/dotfiles.git` into `~hermes/dotfiles`, runs `dotfiles-sync`, runs `stow --no-folding home`, and installs Rex's agent skill/hooks (`--session-naming=false`).
-4. Installs `~hermes/.hermes/config.yaml`, `~hermes/workspace/AGENTS.md`, `~hermes/.config/colima/hermes/colima.yaml`, and the Aqua `LaunchAgent` plists (`org.nixos.hermes-rex`, `org.nixos.hermes-screen-lock`, `org.nixos.hermes-colima`).
+4. Installs `/etc/hermes/config.yaml` (immutable security and webapp listener policy when `writableConfig = true`), seeds `~hermes/.hermes/config.yaml` if absent so WebUI/CLI edits persist, and installs `~hermes/workspace/AGENTS.md`, `~hermes/.config/colima/hermes/colima.yaml`, and the Aqua `LaunchAgent` plists (`org.nixos.hermes-rex`, `org.nixos.hermes-screen-lock`, `org.nixos.hermes-colima`).
 5. Enables macOS Fast User Switching (`MultipleSessionEnabled = true`) so you can click **Switch User** from the locked `hermes` screen to sign in as `pperanich` without logging `hermes` out and killing `gui/502`.
 6. Loads the `org.homelab.hermes-egress` `pf` anchor and starts `ai.hermes.gateway`.
 

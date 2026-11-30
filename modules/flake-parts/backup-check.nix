@@ -172,7 +172,22 @@ let
     && lib.assertMsg (
       ms1Eval.config.system.defaults.CustomSystemPreferences."/Library/Preferences/.GlobalPreferences".MultipleSessionEnabled
       == true
-    ) "pp-ms1 hermesCoordinator guiUser must enable Fast User Switching (MultipleSessionEnabled)";
+    ) "pp-ms1 hermesCoordinator guiUser must enable Fast User Switching (MultipleSessionEnabled)"
+    && lib.assertMsg (
+      ms1Eval.config.environment.etc ? "hermes/config.yaml"
+      && !(
+        ms1Eval.config.launchd.daemons.hermes-agent.serviceConfig.EnvironmentVariables ? HERMES_MANAGED
+      )
+    ) "pp-ms1 writableConfig must lock policy in /etc/hermes/config.yaml without HERMES_MANAGED"
+    &&
+      lib.assertMsg
+        (
+          !(darwinEnabledEval.config.environment.etc ? "hermes/config.yaml")
+          &&
+            darwinEnabledEval.config.launchd.daemons.hermes-agent.serviceConfig.EnvironmentVariables.HERMES_MANAGED
+            == "nix-darwin"
+        )
+        "darwin synthetic eval with writableConfig = false must keep HERMES_MANAGED and omit /etc/hermes/config.yaml";
 
   evalSummary = builtins.unsafeDiscardStringContext (
     builtins.toJSON {

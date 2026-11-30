@@ -87,6 +87,15 @@ let
 
   nasRepo = nasBackupEval.config.services.borgbackup.repos.pp-router1;
 
+  usesWait4Path =
+    job:
+    let
+      args = job.serviceConfig.ProgramArguments or [ ];
+    in
+    builtins.length args >= 3
+    && builtins.elemAt args 0 == "/bin/sh"
+    && lib.hasInfix "/bin/wait4path /nix/store" (builtins.elemAt args 2);
+
   assertionsPassed =
     lib.assertMsg (
       routerBackupEval.config.services.borgbackup.jobs ? remote
@@ -149,7 +158,17 @@ let
     && lib.assertMsg (
       wslEval.config.services.rex.loginServer.defaults."tailscale:tag:admin" == "pperanich"
       && wslEval.config.services.rex.loginServer.defaults."tailscale:tag:mobile" == "pperanich"
-    ) "pp-wsl1 rex loginServer must default admin and mobile principals to pperanich";
+    ) "pp-wsl1 rex loginServer must default admin and mobile principals to pperanich"
+    && lib.assertMsg (lib.all usesWait4Path [
+      ms1Eval.config.launchd.daemons.caddy
+      ms1Eval.config.launchd.daemons.hermes-agent
+      ms1Eval.config.launchd.daemons.hermes-pf
+      ms1Eval.config.launchd.user.agents.colima
+      darwinEnabledEval.config.launchd.daemons.caddy
+      darwinEnabledEval.config.launchd.daemons.hermes-agent
+      darwinEnabledEval.config.launchd.daemons.hermes-pf
+      darwinEnabledEval.config.launchd.daemons.git-token-broker
+    ]) "RunAtLoad Darwin launchd jobs must wrap /nix/store binaries with /bin/wait4path /nix/store";
 
   evalSummary = builtins.unsafeDiscardStringContext (
     builtins.toJSON {

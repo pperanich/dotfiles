@@ -227,9 +227,9 @@ in
               '';
 
               launchd.daemons.caddy = {
+                command = "${caddyLaunch}";
                 serviceConfig = {
                   Label = "org.nixos.caddy";
-                  ProgramArguments = [ "${caddyLaunch}" ];
                   RunAtLoad = true;
                   KeepAlive = true;
                   ThrottleInterval = 5;

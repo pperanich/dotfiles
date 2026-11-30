@@ -355,9 +355,9 @@ _: {
         '';
 
         launchd.daemons.git-token-broker = {
+          command = "${brokerLaunch}";
           serviceConfig = {
             Label = "org.nixos.git-token-broker";
-            ProgramArguments = [ "${brokerLaunch}" ];
             UserName = cfg.user;
             GroupName = cfg.group;
             WorkingDirectory = stateSubdir;

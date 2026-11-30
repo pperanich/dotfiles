@@ -315,44 +315,42 @@ _: {
                 };
 
                 launchd.daemons.tailscaled-autoconnect = {
+                  command = lib.getExe (
+                    pkgs.writeShellApplication {
+                      name = "tailscaled-autoconnect";
+                      runtimeInputs = [
+                        tailscalePkg
+                        pkgs.jq
+                        pkgs.coreutils
+                      ];
+                      text = ''
+                        keyFile=${
+                          lib.escapeShellArg (
+                            if cfg.authKeySecret != null then config.sops.secrets.${cfg.authKeySecret}.path else ""
+                          )
+                        }
+                        for _ in $(seq 1 30); do
+                          if state=$(tailscale status --json --peers=false 2>/dev/null | jq -r '.BackendState'); then
+                            case "$state" in
+                              NeedsLogin|NeedsMachineAuth|Stopped)
+                                if [ -r "$keyFile" ]; then
+                                  tailscale up --auth-key="file:$keyFile" ${lib.escapeShellArgs upFlags}
+                                fi
+                                ;;
+                              Running)
+                                tailscale set --accept-dns=${lib.boolToString cfg.acceptDns} || true
+                                exit 0
+                                ;;
+                            esac
+                          fi
+                          sleep 1
+                        done
+                      '';
+                    }
+                  );
                   serviceConfig = {
                     Label = "com.tailscale.tailscaled-autoconnect";
                     RunAtLoad = true;
-                    ProgramArguments = [
-                      (lib.getExe (
-                        pkgs.writeShellApplication {
-                          name = "tailscaled-autoconnect";
-                          runtimeInputs = [
-                            tailscalePkg
-                            pkgs.jq
-                            pkgs.coreutils
-                          ];
-                          text = ''
-                            keyFile=${
-                              lib.escapeShellArg (
-                                if cfg.authKeySecret != null then config.sops.secrets.${cfg.authKeySecret}.path else ""
-                              )
-                            }
-                            for _ in $(seq 1 30); do
-                              if state=$(tailscale status --json --peers=false 2>/dev/null | jq -r '.BackendState'); then
-                                case "$state" in
-                                  NeedsLogin|NeedsMachineAuth|Stopped)
-                                    if [ -r "$keyFile" ]; then
-                                      tailscale up --auth-key="file:$keyFile" ${lib.escapeShellArgs upFlags}
-                                    fi
-                                    ;;
-                                  Running)
-                                    tailscale set --accept-dns=${lib.boolToString cfg.acceptDns} || true
-                                    exit 0
-                                    ;;
-                                esac
-                              fi
-                              sleep 1
-                            done
-                          '';
-                        }
-                      ))
-                    ];
                   };
                 };
               })

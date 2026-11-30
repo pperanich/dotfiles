@@ -64,8 +64,8 @@ _: {
         environment.systemPackages = [ pkgs.colima ];
 
         launchd.user.agents.colima = {
+          command = "${colimaStart}";
           serviceConfig = {
-            ProgramArguments = [ "${colimaStart}" ];
             RunAtLoad = true;
             KeepAlive = {
               # Restart on unexpected failures, but allow a clean manual stop.

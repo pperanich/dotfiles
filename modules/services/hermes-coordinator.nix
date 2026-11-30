@@ -337,10 +337,16 @@ in
 
         mkPlist = name: attrs: pkgs.writeText name (lib.generators.toPlist { escape = true; } attrs);
 
+        wait4pathArgs = bin: [
+          "/bin/sh"
+          "-c"
+          "/bin/wait4path /nix/store && exec ${lib.escapeShellArg (toString bin)}"
+        ];
+
         rexAgentPlist = mkPlist "org.nixos.hermes-rex.plist" {
           Label = "org.nixos.hermes-rex";
           LimitLoadToSessionType = "Aqua";
-          ProgramArguments = [ "${hermesRexLaunch}" ];
+          ProgramArguments = wait4pathArgs hermesRexLaunch;
           WorkingDirectory = reposDir;
           RunAtLoad = true;
           KeepAlive = true;
@@ -354,7 +360,7 @@ in
         lockAgentPlist = mkPlist "org.nixos.hermes-screen-lock.plist" {
           Label = "org.nixos.hermes-screen-lock";
           LimitLoadToSessionType = "Aqua";
-          ProgramArguments = [ "${lib.getExe pkgs.macos-lock-screen}" ];
+          ProgramArguments = wait4pathArgs (lib.getExe pkgs.macos-lock-screen);
           RunAtLoad = true;
           KeepAlive = false;
           StandardErrorPath = "${logDir}/screen-lock.stderr.log";
@@ -363,7 +369,7 @@ in
         colimaAgentPlist = mkPlist "org.nixos.hermes-colima.plist" {
           Label = "org.nixos.hermes-colima";
           LimitLoadToSessionType = "Aqua";
-          ProgramArguments = [ "${hermesColimaLaunch}" ];
+          ProgramArguments = wait4pathArgs hermesColimaLaunch;
           WorkingDirectory = cfg.stateDir;
           RunAtLoad = true;
           KeepAlive.SuccessfulExit = false;
@@ -788,10 +794,10 @@ in
               );
 
               launchd.daemons.hermes-agent = {
+                command = "${hermesLaunch}";
                 serviceConfig = {
                   # Matches upstream macOS launchd label so Hermes's orphan reaper excludes it.
                   Label = "ai.hermes.gateway";
-                  ProgramArguments = [ "${hermesLaunch}" ];
                   UserName = cfg.user;
                   GroupName = cfg.group;
                   WorkingDirectory = workspaceDir;
@@ -807,6 +813,13 @@ in
                   };
                 };
               };
+
+              # Run after sops-install-secrets (mkAfter=1500) so rotated webapp secrets take effect on switch.
+              system.activationScripts.postActivation.text = lib.mkOrder 2000 ''
+                if /bin/launchctl print system/ai.hermes.gateway >/dev/null 2>&1; then
+                  /bin/launchctl kickstart -k system/ai.hermes.gateway >/dev/null 2>&1 || true
+                fi
+              '';
             }
             (lib.mkIf cfg.homeManager.enable (
               {
@@ -845,9 +858,9 @@ in
             ))
             (lib.mkIf (cfg.rex.enable && !cfg.guiUser) {
               launchd.daemons.hermes-rex = {
+                command = "${hermesRexLaunch}";
                 serviceConfig = {
                   Label = "org.nixos.hermes-rex";
-                  ProgramArguments = [ "${hermesRexLaunch}" ];
                   UserName = cfg.user;
                   GroupName = cfg.group;
                   WorkingDirectory = reposDir;
@@ -876,9 +889,9 @@ in
               environment.etc."pf.anchors/${pfAnchorName}".text = pfRules;
 
               launchd.daemons.hermes-pf = {
+                command = "${pfLoadScript}";
                 serviceConfig = {
                   Label = "org.nixos.hermes-pf";
-                  ProgramArguments = [ "${pfLoadScript}" ];
                   RunAtLoad = true;
                   KeepAlive = false;
                 };

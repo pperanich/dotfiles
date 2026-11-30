@@ -37,7 +37,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | `nextcloud.prestonperanich.com` | Nextcloud (File sync & collaboration) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://nextcloud.prestonperanich.com` |
 | `ntopng.prestonperanich.com` | ntopng (Network monitoring) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://ntopng.prestonperanich.com` |
 | `opencloud.prestonperanich.com` | OpenCloud (File sync) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://opencloud.prestonperanich.com` |
-| `pages.prestonperanich.com` | Pages (Static docs (git-pages)) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://pages.prestonperanich.com/.well-known/git-pages-health` |
+| `pages.prestonperanich.com` | - | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://pages.prestonperanich.com/.well-known/git-pages-health` |
 | `paperless.prestonperanich.com` | Paperless (Document archive & OCR) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://paperless.prestonperanich.com` |
 | `prestonperanich.com` | Personal site | Public + LAN (Tunnel + Caddy) | - | Tunnel -&gt; `http://localhost:8224` | `https://prestonperanich.com` |
 | `scan.prestonperanich.com` | Scan (Network scanner (Canon TR4500)) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://scan.prestonperanich.com (auth)` |

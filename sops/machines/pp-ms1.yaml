@@ -3,6 +3,7 @@ hermes:
     web-password-recovery: ENC[AES256_GCM,data:IAEBQAGopHIs97V0WlqZOrVQjlAF4lFEX5xysv/o0jJLltuEJr8u40IA+g==,iv:kpeOniSwLFsbRrGEu8FPKUFaO996Afas4jqWGe2VxBE=,tag:jQjlyIArWoR0QoIrsJc3+g==,type:str]
     web-password-hash: ENC[AES256_GCM,data:aMUOWxeOB3SXtYFSnvr/7M8Qp8XFY4XIaEGXvE8FsYdfOELA4rGqOeCJww1wPUHV8xoqUomX/b6qP+MvjEUNeOxEr4Uiy+PThJdlEqDPsx4OZBQdHaU=,iv:6H4HGv8HHRgVNRtpz+uOzE/bRjjuDFfnOjSd88WVxS0=,tag:Ze24vRpXn8X6/iBGlk/tGw==,type:str]
     web-signing-key: ENC[AES256_GCM,data:J1qQ+IxTZIQbzBkcScZJZlCHjI5mq8ul59s3MiSeBdjRSflOTXhfriTUsVj8xGJXTQDkljIDwTiLXi/dTmBmuQ==,iv:vcCoh6AbDTuOFjAthw/AGQ81lnp+zFrGuxHWaTrNn8Q=,tag:SrWHrgNZ3f3YS8sLG+IWcg==,type:str]
+    macos-login-password: ENC[AES256_GCM,data:/pz+xcKr,iv:Mx6SF+kWKwJCGT31/IWkV9b2a52XZ4kNpO2imJpf24Q=,tag:ZWhDZA5j6U0GNX0ADnr0ew==,type:str]
 sops:
     age:
         - enc: |
@@ -43,7 +44,7 @@ sops:
             2yrICTZdaiuJrXGf99XF4pR5QtmOP5j2cfACS5BQ7lT1BO4BaTyrEg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1v9ykxe8vjhvd6mhl882h25m66etq8jyn6uzj39ya77fyfrxnxa6quw2c89
-    lastmodified: "2026-11-29T19:34:33Z"
-    mac: ENC[AES256_GCM,data:SEya3IExJeew+W5klsdVqitWggUn1sXF89Niun1bcm/0E9+JXd9FLvdncu5HM9G4oKDON5UhXgUkJqGqT9WWh7upybhNkfmO2BLDWsmeF49ggzZY6UnslP051yB/sgU1p2ZwETLFZAiS7l8iZNTghied5bKYxaM9l9Bar5iUaog=,iv:ydq29uT/cTGn+fULWns50wTD8+kTR4Bv3RjH5TKJ2Uc=,tag:dcPq3CyhJs+uqdwaI9qzkQ==,type:str]
+    lastmodified: "2026-11-30T12:27:48Z"
+    mac: ENC[AES256_GCM,data:iMkaIwwWSL0cWls8b9Eoy8AUru0XMhXXtoz7qHT87a4MwDIKXfWSwq23Y+2awhar0Y0mkQ6L7NEV7ErjGVKGi84sAN6qAMZQ/4Uo3/CslNXE1u8OldZg+623lteotC97D80+EBmmYWm4Z+Nv26xCRkjUo1vohgSyPn1z+WXrvok=,iv:lx4MloVgO0wMNlcQaBGiEoqBg6SOOeJRunyc8i/TOrU=,tag:nPRqt55L7/F0IooJf/Rnrw==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

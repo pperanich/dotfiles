@@ -48,4 +48,4 @@ Gains:
 
 ## Amendment (2026-11-29)
 
-Added `tag:agent-host` for workstations that also host autonomous AI coordinators (`pp-ms1`). Moving `pp-ms1` off `tag:admin` removes ambient keyless `pperanich` Rex admission on `pp-router1`, `pp-nas1`, and `pp-wsl1` while keeping SSH (`:22`) for `deploy-rs` and `rex -S ssh://` behind `pperanich`'s `0750`-protected SSH key, plus explicit `extraAcls` admission to `hermes-worker` on `pp-wsl1` (`100.64.0.4:7297`) and router Caddy TLS re-proxy (`tag:router` -> `tag:agent-host:443`).
+Added `tag:agent-host` for workstations that also host autonomous AI coordinators (`pp-ms1`). Moving `pp-ms1` off `tag:admin` removes ambient keyless `pperanich` Rex admission on `pp-router1`, `pp-nas1`, and `pp-wsl1` while keeping SSH (`:22`) for `deploy-rs` and `rex -S ssh://` behind `pperanich`'s `0750`-protected SSH key, plus explicit `extraAcls` admission to `hermes` on `pp-wsl1` (`100.64.0.4:7297`) and router Caddy TLS re-proxy (`tag:router` -> `tag:agent-host:443`).

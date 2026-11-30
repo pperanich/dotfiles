@@ -141,6 +141,8 @@
         options.my.desktop.enable = lib.mkEnableOption "desktop workstation profile (GUI applications and roaming workstation defaults)";
 
         config = {
+          home-manager.backupFileExtension = "hm-back";
+
           # Determinate's NixOS module substitutes from here already; on darwin it is only
           # trusted, so Determinate Nix itself compiled locally. Its keys are already trusted.
           determinateNix.customSettings = {
@@ -409,7 +411,7 @@
           };
           enableNixpkgsReleaseCheck = false;
           stateVersion = "26.05";
-          homeDirectory = "/${homePrefix}/${config.home.username}";
+          homeDirectory = lib.mkDefault "/${homePrefix}/${config.home.username}";
 
           activation = {
             stowHome = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

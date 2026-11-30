@@ -8,13 +8,6 @@
 let
   inherit (lib.my.homelab) rexWorker;
   workers = lib.attrValues rexWorker.users;
-  workerGitConfig = pkgs.writeText "rex-worker-gitconfig" ''
-    [user]
-      name = Preston Peranich
-      email = pperanich@gmail.com
-    [init]
-      defaultBranch = main
-  '';
 in
 {
   imports = [
@@ -32,6 +25,9 @@ in
 
     # Development environment (minimal for WSL)
     rust
+
+    # Isolated Linux coding worker for the Hermes coordinator
+    hermesWorker
 
     # Offsite Google Drive Restic backup (docs/src/content/docs/guides/backups-and-recovery.md)
     backup
@@ -62,39 +58,22 @@ in
     ];
   };
 
-  users.users =
-    lib.genAttrs workers (_: {
-      isNormalUser = true;
-      homeMode = "0700";
-      linger = true;
-      packages = [
-        inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex
-        pkgs.git
-        pkgs.ripgrep
-      ];
-    })
-    // {
-      sccache = {
-        isSystemUser = true;
-        group = "sccache";
-      };
-    };
+  my.hermesWorker = {
+    enable = true;
+    users = workers;
+    wslConfinement = true;
+    gitUserName = "Preston Peranich";
+    gitUserEmail = "pperanich@gmail.com";
+  };
+
+  users.users.sccache = {
+    isSystemUser = true;
+    group = "sccache";
+  };
   users.groups.sccache = { };
-  services.rex.loginServer.accounts = lib.genAttrs workers (_: {
-    principals = [ "tailscale:tag:agent-host" ];
-  });
-  # Interop sockets and drive mounts reach the Windows user; deny every worker both (docs/src/content/docs/services/ai-agents.md).
-  # Also provision the worker ~/repos dir, git identity, and persistent CI cache dir.
-  systemd.tmpfiles.rules =
-    lib.concatMap (user: [
-      "a+ /run/WSL - - - - u:${user}:---"
-      "a+ /mnt - - - - u:${user}:---"
-      "d /home/${user}/repos 0700 ${user} users -"
-      "L+ /home/${user}/.gitconfig - - - - ${workerGitConfig}"
-    ]) workers
-    ++ [
-      "d /var/cache/feedme-seed-corpus 0777 root root -"
-    ];
+  systemd.tmpfiles.rules = [
+    "d /var/cache/feedme-seed-corpus 0777 root root -"
+  ];
 
   # No node exporter here, so Healthchecks.io is what notices a failed or missing run.
   my.backup.googleDrive = {

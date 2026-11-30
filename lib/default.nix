@@ -48,7 +48,7 @@ in
       port = 7297;
       # Isolated Linux coding worker account for the Hermes coordinator.
       users = {
-        hermes = "hermes-worker";
+        hermes = "hermes";
       };
     };
   };

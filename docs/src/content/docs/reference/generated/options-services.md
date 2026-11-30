@@ -2956,6 +2956,15 @@ Memory in GiB for Hermes's isolated Colima VM.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.colima.profile`
+
+Colima profile name for Hermes's isolated VM (kept separate from the stowed default profile).
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Default**: `"hermes"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.enable`
 
 Whether to enable the Hermes coding coordinator.
@@ -3029,6 +3038,16 @@ Dedicated macOS group for the Hermes coordinator (isolated from staff).
 #### `my.hermesCoordinator.guiUser`
 
 Whether to enable backing Hermes with an interactive macOS GUI account (created via sysadminctl).
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.homeManager.enable`
+
+Whether to enable managing the Hermes user's stowed dotfiles, zsh shell, dev tools, and AI CLI tools via Home Manager (`home-profiles/hermes`).
 
 - **Type**: `boolean`
 - **Default**: `false`
@@ -3181,6 +3200,89 @@ Rex login-server address including the worker account.
 
 - **Type**: `string`
 - **Declared in**: `modules/services/hermes-coordinator.nix`
+
+### `my.hermesWorker`
+
+#### `my.hermesWorker.enable`
+
+Whether to enable isolated Linux coding worker accounts for Hermes.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.gitUserEmail`
+
+Git user.email written to each worker account's .gitconfig.
+
+- **Type**: `string`
+- **Default**: `"pperanich@gmail.com"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.gitUserName`
+
+Git user.name written to each worker account's .gitconfig.
+
+- **Type**: `string`
+- **Default**: `"Preston Peranich"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.homeManager.enable`
+
+Manage each worker account's stowed dotfiles, zsh shell, dev tools, and AI CLI tools via Home Manager (`home-profiles/hermes`).
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.principals`
+
+Tailnet principals admitted by the Rex login server to each worker account.
+
+- **Type**: `list of string`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+**Default:**
+
+```nix
+[
+  "tailscale:tag:agent-host"
+  "tailscale:tag:admin"
+  "tailscale:tag:mobile"
+]
+```
+
+#### `my.hermesWorker.users`
+
+Dedicated unprivileged Linux worker account names.
+
+- **Type**: `list of string matching the pattern [a-z_][a-z0-9_-]*`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+**Default:**
+
+```nix
+[
+  "hermes"
+]
+```
+
+#### `my.hermesWorker.wslConfinement`
+
+Whether to enable WSL interop (/run/WSL) and Windows drive (/mnt) ACL denial for worker accounts.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
 
 ### `my.homeAssistant`
 

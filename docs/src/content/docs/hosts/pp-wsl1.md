@@ -45,12 +45,12 @@ systemctl status sccache-webdav.service sccache-webdav-prune.timer
 
 `pp-wsl1` runs a Rex login server (`my.rex.loginServer`) on tailnet port `7297` (`100.64.0.4:7297`):
 
-| Linux Account   | Allowed Tailnet Principals | Isolation & Packages                                                     |
-| --------------- | -------------------------- | ------------------------------------------------------------------------ |
-| `pperanich`     | `tag:admin`, `tag:mobile`  | Interactive admin shell                                                  |
-| `hermes-worker` | `tag:agent-host`           | `homeMode = "0700"`, `linger = true`, `[ codex git ripgrep ]`, `~/repos` |
+| Linux Account | Allowed Tailnet Principals                  | Isolation & Packages                                                                                                           |
+| ------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `pperanich`   | `tag:admin`, `tag:mobile`                   | Interactive admin shell                                                                                                        |
+| `hermes`      | `tag:agent-host`, `tag:admin`, `tag:mobile` | `homeMode = "0700"`, `linger = true`, `zsh` + `home-profiles/hermes` (`base`, `nvim`, `tools`, `rex`, `aiCliTools`), `~/repos` |
 
-`systemd.tmpfiles.rules` applies POSIX ACL `u:hermes-worker:---` on `/run/WSL` and `/mnt` so AI agents cannot execute Windows `.exe` interop binaries or read Windows drives, and provisions `/home/hermes-worker/repos` and `/home/hermes-worker/.gitconfig`. See [AI Agents](/services/ai-agents/).
+`modules/services/hermes-worker.nix` (`my.hermesWorker.wslConfinement = true`) applies POSIX ACL `u:hermes:---` on `/run/WSL` and `/mnt` via `systemd.tmpfiles.rules` so AI agents cannot execute Windows `.exe` interop binaries or read Windows drives, and provisions `/home/hermes/repos` and `/home/hermes/.gitconfig`. See [AI Agents](/services/ai-agents/) and [Hermes Host Setup](/guides/hermes-host-setup/).
 
 ## Offsite Backups and Windows Keep-Alive
 

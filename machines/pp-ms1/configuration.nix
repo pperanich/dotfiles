@@ -86,6 +86,7 @@ in
       enable = true;
       guiUser = true;
       autoLockConsole = true;
+      homeManager.enable = true;
       uid = 502;
       gid = 502;
       stateDir = "/Users/hermes";
@@ -96,8 +97,6 @@ in
       ];
       extraPackages = with pkgs; [
         mise
-        gh
-        jq
         sops
         age
         rustup

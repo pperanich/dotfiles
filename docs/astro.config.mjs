@@ -150,6 +150,7 @@ export default defineConfig({
               slug: "guides/operating-the-fleet",
             },
             { label: "Adding a Machine", slug: "guides/adding-a-machine" },
+            { label: "Hermes Host Setup", slug: "guides/hermes-host-setup" },
             { label: "Adding a Service", slug: "guides/adding-a-service" },
             { label: "Secrets & Key Management", slug: "guides/secrets" },
             {

@@ -109,6 +109,7 @@ Available via `lib.my.*` across modules and machines:
 ## Home Manager and GNU Stow
 
 - `home-profiles/pperanich/default.nix` imports `base`, `sops`, `nvim`, `tools`, `rex`, and (when `desktop = true`) `apiKeys`, `aiTools`, `fonts`, `applications`.
+- `home-profiles/hermes/default.nix` shares `base`, `nvim`, `tools`, `rex`, and `aiCliTools` (CLI coding agents only, without `apiKeys`, desktop apps, or the Atuin daemon) across both Darwin and Linux `hermes` accounts.
 - `home-profiles/generic/default.nix` provides a minimal non-personal profile (`base`, `nvim`, `tools`, `fonts`, `rust`).
 - On activation, `home.activation.stowHome` (`modules/system/base.nix`) runs `dotfiles-sync` to fast-forward `~/dotfiles` to the active clean flake revision (cloning if absent), runs `stow --no-folding home` so app state never writes back into tracked repo directories, and prunes dangling symlinks inside Stow-managed paths.
 

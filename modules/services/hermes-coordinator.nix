@@ -131,6 +131,7 @@ in
       {
         config,
         lib,
+        modules,
         options,
         pkgs,
         ...
@@ -168,8 +169,8 @@ in
         logDir = "${cfg.stateDir}/logs";
         launchAgentsDir = "${cfg.stateDir}/Library/LaunchAgents";
         colimaSharedDir = "${cfg.stateDir}/colima-shared";
-        colimaConfigDir = "${cfg.stateDir}/.config/colima/default";
-        colimaSocket = "${cfg.stateDir}/.colima/default/docker.sock";
+        colimaConfigDir = "${cfg.stateDir}/.config/colima/${cfg.colima.profile}";
+        colimaSocket = "${cfg.stateDir}/.colima/${cfg.colima.profile}/docker.sock";
 
         colimaPackages = lib.optionals cfg.colima.enable [
           pkgs.colima
@@ -178,27 +179,34 @@ in
           pkgs.docker-credential-helpers
         ];
 
+        baseBinPkgs = [
+          hermesPkg
+        ]
+        ++ lib.optionals (!cfg.homeManager.enable) [
+          codexPkg
+          rexPkg
+          pkgs.git
+          pkgs.ripgrep
+          pkgs.bash
+          pkgs.coreutils
+        ]
+        ++ colimaPackages
+        ++ cfg.extraPackages;
+
         runtimePath =
-          lib.makeBinPath (
-            [
-              hermesPkg
-              codexPkg
-              rexPkg
-              pkgs.git
-              pkgs.ripgrep
-              pkgs.bash
-              pkgs.coreutils
-            ]
-            ++ colimaPackages
-            ++ cfg.extraPackages
-          )
+          lib.makeBinPath baseBinPkgs
+          + lib.optionalString cfg.homeManager.enable ":/etc/profiles/per-user/${cfg.user}/bin"
           + lib.optionalString (cfg.extraPathDirs != [ ]) (":" + lib.concatStringsSep ":" cfg.extraPathDirs)
-          + ":/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+          + ":/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
         sharedEnv = {
           HOME = cfg.stateDir;
+          USER = cfg.user;
+          LOGNAME = cfg.user;
           HERMES_HOME = hermesHome;
           PATH = runtimePath;
+          SHELL =
+            if cfg.homeManager.enable then "/run/current-system/sw/bin/zsh" else "${pkgs.bash}/bin/bash";
         }
         // lib.optionalAttrs (cfg.androidSdkDir != null) {
           ANDROID_HOME = cfg.androidSdkDir;
@@ -206,6 +214,7 @@ in
           ANDROID_USER_HOME = "${cfg.stateDir}/.android";
         }
         // lib.optionalAttrs cfg.colima.enable {
+          COLIMA_PROFILE = cfg.colima.profile;
           DOCKER_HOST = "unix://${colimaSocket}";
         };
 
@@ -226,18 +235,23 @@ in
           };
         };
 
+        localToolsHint =
+          if cfg.homeManager.enable then
+            "`codex`, `claude`, `opencode`, `pi`, `nvim`, `git`, and `ripgrep` are installed locally"
+          else
+            "`codex`, `git`, and `ripgrep` are installed locally";
+
         agentsMd = pkgs.writeText "hermes-AGENTS.md" (
           (
             if cfg.rex.enable then
               ''
                 For macOS, Apple Silicon, or general coding tasks, use the terminal tool to run
-                `rex --autostart=false` in a dedicated local worker pane in ~/repos (`codex`, `git`,
-                and `ripgrep` are installed locally).
+                `rex --autostart=false` in a dedicated local worker pane in ~/repos (${localToolsHint}).
               ''
             else
               ''
                 For macOS, Apple Silicon, or general coding tasks, work locally in ~/repos.
-                `codex`, `git`, and `ripgrep` are installed locally.
+                ${localToolsHint}.
               ''
           )
           + lib.optionalString (cfg.workerEndpoint != null) ''
@@ -318,7 +332,7 @@ in
         hermesColimaLaunch = pkgs.writeShellScript "hermes-colima-launch" ''
           set -euo pipefail
           [ -f ${lib.escapeShellArg "${colimaConfigDir}/colima.yaml"} ] || exit 1
-          exec ${pkgs.colima}/bin/colima start --foreground --save-config=false --ssh-config=false
+          exec ${pkgs.colima}/bin/colima start --profile ${lib.escapeShellArg cfg.colima.profile} --foreground --save-config=false --ssh-config=false
         '';
 
         mkPlist = name: attrs: pkgs.writeText name (lib.generators.toPlist { escape = true; } attrs);
@@ -371,6 +385,7 @@ in
             export ANDROID_USER_HOME=${lib.escapeShellArg "${cfg.stateDir}/.android"}
           ''
           + lib.optionalString cfg.colima.enable ''
+            export COLIMA_PROFILE=${lib.escapeShellArg cfg.colima.profile}
             export DOCKER_HOST=${lib.escapeShellArg "unix://${colimaSocket}"}
           ''
           + ''
@@ -573,8 +588,14 @@ in
             default = [ ];
             description = "Extra Nix packages exposed on the Hermes user's PATH.";
           };
+          homeManager.enable = lib.mkEnableOption "managing the Hermes user's stowed dotfiles, zsh shell, dev tools, and AI CLI tools via Home Manager (`home-profiles/hermes`)";
           colima = {
             enable = lib.mkEnableOption "isolated Colima Docker VM under the Hermes user (gvproxy user-mode networking)";
+            profile = mkOption {
+              type = types.strMatching "[A-Za-z0-9._-]+";
+              default = "hermes";
+              description = "Colima profile name for Hermes's isolated VM (kept separate from the stowed default profile).";
+            };
             cpus = mkOption {
               type = types.ints.positive;
               default = 4;
@@ -647,6 +668,10 @@ in
                   assertion = (!cfg.colima.enable) || cfg.guiUser;
                   message = "my.hermesCoordinator.colima.enable requires guiUser = true (Aqua LaunchAgent).";
                 }
+                {
+                  assertion = (!cfg.homeManager.enable) || (options ? home-manager);
+                  message = "my.hermesCoordinator.homeManager.enable requires the nix-darwin home-manager module (modules.darwin.base).";
+                }
               ];
 
               users = {
@@ -655,7 +680,7 @@ in
                 knownUsers = lib.optionals (!cfg.guiUser) [ cfg.user ];
                 users.${cfg.user} = {
                   home = cfg.stateDir;
-                  shell = "${pkgs.bash}/bin/bash";
+                  shell = if cfg.homeManager.enable then pkgs.zsh else "${pkgs.bash}/bin/bash";
                 }
                 // lib.optionalAttrs (!cfg.guiUser) {
                   inherit (cfg) uid gid;
@@ -701,6 +726,9 @@ in
                     exit 1
                   fi
                 ''
+                + lib.optionalString (cfg.guiUser && cfg.homeManager.enable) ''
+                  /usr/bin/dscl . -create /Users/${lib.escapeShellArg cfg.user} UserShell /run/current-system/sw/bin/zsh
+                ''
                 + ''
                   /usr/bin/install -d -m 0755 /var/lib
                   /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
@@ -734,15 +762,24 @@ in
                     ${shellProfile} ${lib.escapeShellArg "${cfg.stateDir}/.bashrc"}
                   /bin/ln -sfn ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
                 ''
-                + lib.optionalString cfg.colima.enable ''
-                  /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                    ${lib.escapeShellArg colimaSharedDir} \
-                    ${lib.escapeShellArg "${cfg.stateDir}/.config"} \
-                    ${lib.escapeShellArg "${cfg.stateDir}/.config/colima"} \
-                    ${lib.escapeShellArg colimaConfigDir}
-                  /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                    ${colimaYaml} ${lib.escapeShellArg "${colimaConfigDir}/colima.yaml"}
-                ''
+                + lib.optionalString cfg.colima.enable (
+                  lib.optionalString (cfg.colima.profile != "default") ''
+                    # Transition: remove pre-profile regular colima.yaml so stow can link default/colima.yaml; drop after all Darwin Hermes hosts switch.
+                    if [ -f ${lib.escapeShellArg "${cfg.stateDir}/.config/colima/default/colima.yaml"} ] \
+                      && [ ! -L ${lib.escapeShellArg "${cfg.stateDir}/.config/colima/default/colima.yaml"} ]; then
+                      /bin/rm -f ${lib.escapeShellArg "${cfg.stateDir}/.config/colima/default/colima.yaml"}
+                    fi
+                  ''
+                  + ''
+                    /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                      ${lib.escapeShellArg colimaSharedDir} \
+                      ${lib.escapeShellArg "${cfg.stateDir}/.config"} \
+                      ${lib.escapeShellArg "${cfg.stateDir}/.config/colima"} \
+                      ${lib.escapeShellArg colimaConfigDir}
+                    /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                      ${colimaYaml} ${lib.escapeShellArg "${colimaConfigDir}/colima.yaml"}
+                  ''
+                )
               );
 
               launchd.daemons.hermes-agent = {
@@ -766,6 +803,41 @@ in
                 };
               };
             }
+            (lib.mkIf cfg.homeManager.enable (
+              {
+                programs.zsh.enableGlobalCompInit = lib.mkDefault false;
+                environment.pathsToLink = [ "/share/rexpick" ];
+              }
+              // lib.optionalAttrs (options ? home-manager) {
+                home-manager = {
+                  useUserPackages = lib.mkDefault true;
+                  extraSpecialArgs.pkgs = lib.mkDefault pkgs;
+                  users.${cfg.user} = {
+                    imports = [
+                      (
+                        { config, lib, ... }:
+                        import (lib.my.relativeToRoot "home-profiles/hermes") {
+                          inherit (modules) homeManager;
+                          inherit config lib;
+                        }
+                      )
+                    ];
+                    home.sessionVariables = {
+                      HERMES_HOME = hermesHome;
+                    }
+                    // lib.optionalAttrs (cfg.androidSdkDir != null) {
+                      ANDROID_HOME = cfg.androidSdkDir;
+                      ANDROID_SDK_ROOT = cfg.androidSdkDir;
+                      ANDROID_USER_HOME = "${cfg.stateDir}/.android";
+                    }
+                    // lib.optionalAttrs cfg.colima.enable {
+                      COLIMA_PROFILE = cfg.colima.profile;
+                      DOCKER_HOST = "unix://${colimaSocket}";
+                    };
+                  };
+                };
+              }
+            ))
             (lib.mkIf (cfg.rex.enable && !cfg.guiUser) {
               launchd.daemons.hermes-rex = {
                 serviceConfig = {

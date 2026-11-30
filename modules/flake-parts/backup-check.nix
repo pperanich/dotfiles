@@ -8,6 +8,7 @@
 let
   routerBackupEval = config.flake.nixosConfigurations.pp-router1;
   nasBackupEval = config.flake.nixosConfigurations.pp-nas1;
+  wslEval = config.flake.nixosConfigurations.pp-wsl1;
   ms1Eval = config.flake.darwinConfigurations.pp-ms1;
 
   # Synthetic Darwin eval exercising backup, gitTokenBroker, and caddyDns01 with enable = true.
@@ -122,13 +123,36 @@ let
     ) "darwin caddyDns01 placeholder mismatch"
     && lib.assertMsg (
       darwinEnabledEval.config.launchd.daemons ? restic-gdrive
-    ) "darwin synthetic eval missing restic-gdrive daemon";
+    ) "darwin synthetic eval missing restic-gdrive daemon"
+    && lib.assertMsg (
+      ms1Eval.config.home-manager.users ? hermes
+    ) "pp-ms1 missing Home Manager configuration for hermes"
+    && lib.assertMsg (
+      ms1Eval.config.home-manager.users.hermes.launchd.agents == { }
+    ) "pp-ms1 hermes Home Manager must define no LaunchAgents (gui/502 may be inactive during switch)"
+    && lib.assertMsg (
+      ms1Eval.config.my.hermesCoordinator.colima.profile == "hermes"
+    ) "pp-ms1 hermes Colima must use a non-default profile to avoid colliding with stowed colima.yaml"
+    && lib.assertMsg (
+      wslEval.config.home-manager.users ? hermes
+    ) "pp-wsl1 missing Home Manager configuration for hermes"
+    && lib.assertMsg (
+      wslEval.config.users.users.hermes.homeMode == "0700"
+    ) "pp-wsl1 hermes homeMode must remain 0700"
+    && lib.assertMsg (
+      !wslEval.config.home-manager.users.hermes.programs.atuin.daemon.enable
+    ) "pp-wsl1 hermes must keep atuin daemon disabled"
+    && lib.assertMsg (
+      builtins.elem "a+ /run/WSL - - - - u:hermes:---" wslEval.config.systemd.tmpfiles.rules
+      && builtins.elem "a+ /mnt - - - - u:hermes:---" wslEval.config.systemd.tmpfiles.rules
+    ) "pp-wsl1 hermes missing WSL /run/WSL or /mnt ACL confinement";
 
   evalSummary = builtins.unsafeDiscardStringContext (
     builtins.toJSON {
       inherit assertionsPassed;
       routerToplevel = routerBackupEval.config.system.build.toplevel.drvPath;
       nasToplevel = nasBackupEval.config.system.build.toplevel.drvPath;
+      wslToplevel = wslEval.config.system.build.toplevel.drvPath;
       ms1Toplevel = ms1Eval.config.system.build.toplevel.drvPath;
       darwinSyntheticToplevel = darwinEnabledEval.config.system.build.toplevel.drvPath;
     }

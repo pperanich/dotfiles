@@ -517,8 +517,24 @@ in
           ${lib.optionalString reload ''
             if /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1; then
               if [ "$changed" -eq 1 ] || ! /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1; then
-                /bin/launchctl bootout gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || true
-                /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst"
+                if /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1; then
+                  /bin/launchctl bootout gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || true
+                  for _ in $(/usr/bin/seq 1 40); do
+                    /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || break
+                    /bin/sleep 0.5
+                  done
+                fi
+                bootstrapped=0
+                for _ in $(/usr/bin/seq 1 10); do
+                  if /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst" >/dev/null 2>&1; then
+                    bootstrapped=1
+                    break
+                  fi
+                  /bin/sleep 0.5
+                done
+                if [ "$bootstrapped" -ne 1 ]; then
+                  /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst"
+                fi
               fi
             fi
           ''}

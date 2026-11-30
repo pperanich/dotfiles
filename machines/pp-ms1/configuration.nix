@@ -28,11 +28,12 @@ in
     # Container runtime
     colima
 
-    # Local split-horizon TLS + isolated Hermes coordinator + token broker + backups
+    # Local split-horizon TLS + isolated Hermes coordinator + token broker + CI runner + backups
     cloudflareCredentials
     caddyDns01
     hermesCoordinator
     gitTokenBroker
+    giteaRunner
     backup
   ];
 
@@ -173,6 +174,31 @@ in
           "pperanich/dotfiles"
         ];
       };
+    };
+
+    giteaRunner = {
+      enable = true;
+      url = "https://${mkSub "gitea"}";
+      tokenSecret = "gitea-runner-token";
+      # Keep capacity at 1 because Xcode/Simulator workflows share DerivedData and named simulators.
+      capacity = 1;
+      androidSdkDir = "/Library/Android/sdk";
+      extraPathDirs = [
+        "/opt/homebrew/bin"
+        "/opt/homebrew/sbin"
+      ];
+      extraPackages = with pkgs; [
+        bun
+        jq
+        mise
+        ripgrep
+        rustup
+      ];
+      envs = {
+        CARGO_BUILD_JOBS = "6";
+        RUST_MIN_STACK = "16777216";
+      };
+      sccacheWebdav.enable = true;
     };
 
     # Flip enable = true after enrolling restic-gdrive-password and rclone-gdrive-conf

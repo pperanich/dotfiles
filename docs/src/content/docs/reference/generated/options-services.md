@@ -2795,13 +2795,21 @@ System user/group Gitea runs as. Doubles as the SSH login (git@host).
 
 ### `my.giteaRunner`
 
+#### `my.giteaRunner.androidSdkDir`
+
+Optional shared read-only Android SDK root exported via ANDROID_HOME and ANDROID_SDK_ROOT.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
 #### `my.giteaRunner.capacity`
 
 Maximum number of concurrent jobs the runner will execute.
 
 - **Type**: `positive integer, meaning >0`
 - **Default**: `1`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.containerOptions`
@@ -2824,6 +2832,15 @@ Whether to enable privileged mode for Docker job containers (needed for --device
 - **Platform**: NixOS
 - **Declared in**: `modules/services/gitea-runner.nix`
 
+#### `my.giteaRunner.developerGroup`
+
+Add the runner user to Apple's _developer group for xcodebuild test and lldb.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
 #### `my.giteaRunner.enable`
 
 Whether to enable Gitea Actions runner.
@@ -2831,7 +2848,6 @@ Whether to enable Gitea Actions runner.
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.envs`
@@ -2840,7 +2856,42 @@ Extra environment variables injected into every job.
 
 - **Type**: `attribute set of string`
 - **Default**: `{ }`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.extraPackages`
+
+Extra Nix packages exposed on the runner's PATH.
+
+- **Type**: `list of package`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.extraPathDirs`
+
+Additional binary directories appended to the runner PATH (e.g. /opt/homebrew/bin).
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.gid`
+
+GID for the dedicated runner group.
+
+- **Type**: `signed integer`
+- **Default**: `503`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.group`
+
+Dedicated macOS group for the Gitea runner user (isolated from staff/admin).
+
+- **Type**: `string`
+- **Default**: `"_gitea-runner"`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.labels`
@@ -2849,7 +2900,6 @@ Runner labels mapping `runs-on` values to an execution environment.
 Changing them makes the runner re-register on next start.
 
 - **Type**: `list of string`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 **Default:**
@@ -2862,6 +2912,52 @@ Changing them makes the runner re-register on next start.
 ]
 ```
 
+#### `my.giteaRunner.sccacheWebdav.enable`
+
+Whether to enable local loopback WebDAV server for sccache across CI jobs.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.sccacheWebdav.maxSizeGiB`
+
+High-water mark in GiB that triggers daily sccache pruning.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `20`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.sccacheWebdav.port`
+
+Loopback TCP port for the local sccache WebDAV server.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `4227`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.sccacheWebdav.targetSizeGiB`
+
+Low-water mark in GiB pruned down to once maxSizeGiB is exceeded.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `15`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.stateDir`
+
+Private 0700 home, workdir, and cache root for the runner user.
+
+- **Type**: `string`
+- **Default**: `"/var/lib/gitea-runner"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
 #### `my.giteaRunner.tokenSecret`
 
 sops key holding the runner registration token.
@@ -2869,7 +2965,15 @@ sops key holding the runner registration token.
 - **Type**: `null or string`
 - **Default**: `null`
 - **Example**: `"gitea-runner-token"`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.uid`
+
+UID for the hidden runner account (&gt;= 501 for a standard user/&lt;uid&gt; launchd domain).
+
+- **Type**: `signed integer`
+- **Default**: `503`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.url`
@@ -2878,7 +2982,15 @@ Base URL of the Gitea instance the runner registers with.
 
 - **Type**: `string`
 - **Example**: `"https://gitea.example.com"`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.user`
+
+Dedicated isolated macOS user running Gitea Actions jobs.
+
+- **Type**: `string`
+- **Default**: `"_gitea-runner"`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.validVolumes`

@@ -24,6 +24,7 @@ let
       config.flake.modules.darwin.caddyDns01
       config.flake.modules.darwin.hermesCoordinator
       config.flake.modules.darwin.gitTokenBroker
+      config.flake.modules.darwin.giteaRunner
       config.flake.modules.darwin.backup
       {
         networking.hostName = "darwin-check";
@@ -70,6 +71,12 @@ let
               privateKeySecret = "git-broker/github-private-key";
               allowedRepos = [ "owner/repo" ];
             };
+          };
+          giteaRunner = {
+            enable = true;
+            url = "https://gitea.example.test";
+            tokenSecret = "gitea-runner-token";
+            sccacheWebdav.enable = true;
           };
           backup.googleDrive = {
             enable = true;
@@ -163,13 +170,32 @@ let
       ms1Eval.config.launchd.daemons.caddy
       ms1Eval.config.launchd.daemons.hermes-agent
       ms1Eval.config.launchd.daemons.hermes-pf
+      ms1Eval.config.launchd.daemons.gitea-runner-primer
+      ms1Eval.config.launchd.daemons.gitea-runner-sccache-webdav
       ms1Eval.config.launchd.daemons."org.nix-community.home.launchd-primer.pperanich"
       ms1Eval.config.launchd.user.agents.colima
       darwinEnabledEval.config.launchd.daemons.caddy
       darwinEnabledEval.config.launchd.daemons.hermes-agent
       darwinEnabledEval.config.launchd.daemons.hermes-pf
       darwinEnabledEval.config.launchd.daemons.git-token-broker
+      darwinEnabledEval.config.launchd.daemons.gitea-runner-primer
+      darwinEnabledEval.config.launchd.daemons.gitea-runner-sccache-webdav
     ]) "RunAtLoad Darwin launchd jobs must wrap /nix/store binaries with /bin/wait4path /nix/store"
+    &&
+      lib.assertMsg
+        (
+          darwinEnabledEval.config.users.users._gitea-runner.uid == 503
+          && darwinEnabledEval.config.users.users._gitea-runner.isHidden == true
+          && ms1Eval.config.my.giteaRunner.capacity == 1
+          && ms1Eval.config.my.giteaRunner.sccacheWebdav.enable == true
+          &&
+            ms1Eval.config.my.giteaRunner.labels == [
+              "macos-arm64:host"
+              "macos-latest:host"
+              "darwin:host"
+            ]
+        )
+        "Darwin giteaRunner must isolate hidden UID 503 and pp-ms1 must keep capacity=1, macOS host labels, and sccacheWebdav"
     &&
       lib.assertMsg
         (

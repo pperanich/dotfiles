@@ -1,9 +1,9 @@
 ---
 title: Gitea, CI, and Git Pages
-description: Self-hosted Gitea on pp-router1, pp-wsl1 Actions runners with KVM and sccache WebDAV, and publishing static sites to pages.prestonperanich.com.
+description: Self-hosted Gitea on pp-router1, multi-OS Actions runners across pp-wsl1 (Linux), pp-ms1 (macOS), and pp-wd1 (Windows), and publishing static sites to pages.prestonperanich.com.
 ---
 
-Code hosting, CI runners, and static documentation hosting span two nodes: `pp-router1` runs Gitea (`modules/services/gitea.nix`) and `git-pages` (`modules/services/git-pages.nix`), while `pp-wsl1` executes Gitea Actions jobs (`modules/services/gitea-runner.nix`) with KVM virtualization and a shared `sccache` WebDAV cache.
+Code hosting, CI runners, and static documentation hosting span the fleet: `pp-router1` runs Gitea (`modules/services/gitea.nix`) and `git-pages` (`modules/services/git-pages.nix`), while `pp-wsl1` (Linux/Docker/KVM), `pp-ms1` (macOS Apple Silicon), and `pp-wd1` (Windows) execute Gitea Actions jobs.
 
 Both Gitea and `git-pages` are private to LAN and Tailnet (`pp-ts`); neither is exposed through the Cloudflare Tunnel. See [Service and System Options](/reference/generated/options-services/) for all module options.
 
@@ -17,7 +17,15 @@ Configured on `pp-router1` via `my.gitea`:
 - **Mail**: Relays via local Stalwart (`127.0.0.1:25`) with `FROM = "Gitea <gitea@prestonperanich.com>"`.
 - **Declarative Admin Bootstrap**: `gitea-admin-bootstrap.service` reads `gitea-admin-password` via `LoadCredential` (`password:/run/secrets/...`), creates `pperanich` on first boot, and idempotently resets the password to match the sops secret on subsequent boots.
 
-## Gitea Actions Runner (`pp-wsl1`)
+## Gitea Actions Runners
+
+| Host      | OS / Arch            | Isolation & Service Model                                                                         | Labels                                                      | Capacity |
+| --------- | -------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------- |
+| `pp-wsl1` | NixOS `x86_64-linux` | `gitea-runner` (`DynamicUser`, `/var/lib/private/gitea-runner/pp-wsl1`, systemd)                  | `ubuntu-latest`, `ubuntu-24.04` (Docker+KVM), `native:host` | `4`      |
+| `pp-ms1`  | macOS `aarch64`      | `_gitea-runner` (UID/GID `503`, hidden, `_developer`, `0700 /var/lib/gitea-runner`, `user/503`)   | `macos-arm64:host`, `macos-latest:host`, `darwin:host`      | `1`      |
+| `pp-wd1`  | Windows `x86_64`     | `.\gitea-runner` (non-admin local user, exclusive ACL on `C:\gitea-runner`, NSSM Windows Service) | `windows-x64:host`, `windows-latest:host`                   | `1`      |
+
+### Linux Runner (`pp-wsl1`)
 
 `pp-wsl1` configures `my.giteaRunner` (`modules/services/gitea-runner.nix`, wrapping `services.gitea-actions-runner`) against `https://gitea.prestonperanich.com` via `tokenSecret = "gitea-runner-token"`:
 
@@ -31,9 +39,44 @@ Configured on `pp-router1` via `my.gitea`:
 | `containerOptions`        | `--device /dev/kvm --volume /var/cache/feedme-seed-corpus:/cache/feedme-seed-corpus`                           | Passes KVM and pre-seeded corpus (~740 MB) into job containers                  |
 | `validVolumes`            | `[ "/var/cache/feedme-seed-corpus" ]`                                                                          | Whitelists host mount (`0777` via `systemd.tmpfiles.rules`)                     |
 
+### macOS Runner (`pp-ms1`)
+
+`pp-ms1` uses `flake.modules.darwin.giteaRunner` (`modules/services/gitea-runner.nix`):
+
+- **Dedicated hidden user (`_gitea-runner`, UID/GID `503`)**: Excluded from `staff` and `admin`, added only to Apple's `_developer` group, with private `0700 /var/lib/gitea-runner`. Isolated from both `pperanich` (`~/.ssh`, SOPS keys, Apple signing Keychain) and `hermes` (`~hermes/.hermes`, OAuth tokens), and unaffected by `hermes`'s `pf` egress rules so it reaches `https://gitea.prestonperanich.com` directly.
+- **`user/503` Background launchd domain**: Bootstrapped at boot by `org.nixos.gitea-runner-primer` into `user/503` (`LimitLoadToSessionType = "Background"`). Running in a per-user `Background` domain gives jobs access to headless `CoreSimulatorService` (`xcrun simctl`) without needing a second macOS auto-login session. `capacity` stays at `1` so concurrent Xcode jobs never collide on shared DerivedData or named simulator devices.
+- **Shared toolchains & local `sccache` WebDAV**: Shares read-only `/Applications/Xcode.app`, `/opt/homebrew/bin`, and `/Library/Android/sdk`, plus Nix packages (`bun`, `jq`, `mise`, `ripgrep`, `rustup`, `sccache`, `git-pages-cli`). `sccacheWebdav.enable = true` runs `dufs` on `127.0.0.1:4227` (`SCCACHE_WEBDAV_ENDPOINT = "http://127.0.0.1:4227/"`) with daily pruning (`20 GiB` -> `15 GiB`).
+
+Enrollment on `pp-ms1`:
+
+1. Copy a runner registration token from Gitea (**Site Administration -> Actions -> Runners**) and store it in `sops/machines/pp-ms1.yaml` from the clipboard:
+   ```bash
+   tok=$(pbpaste)
+   sops --config sops/.sops.yaml set sops/machines/pp-ms1.yaml \
+     '["gitea-runner-token"]' "$(jq -Rn --arg v "$tok" '$v')"
+   unset tok
+   ```
+2. Set `my.giteaRunner.enable = true;` in `machines/pp-ms1/configuration.nix` and switch (`nh darwin switch . -H pp-ms1`).
+3. Verify `sudo launchctl print user/503/org.nixos.gitea-runner` (`state = running`) and confirm isolation (`sudo -u _gitea-runner ls "$HOME"` returns `Permission denied`).
+
+### Windows Runner (`pp-wd1`)
+
+`pp-wd1` runs a native Windows host runner managed by [bin/install-windows-gitea-runner.ps1](/tooling/scripts-and-packages/):
+
+- **Dedicated non-admin local user (`.\gitea-runner`)**: Created with a random 32-character password and `SeServiceLogonRight`, excluded from `Administrators`, with exclusive NTFS ACLs on `C:\gitea-runner` so jobs cannot read your personal Windows profile.
+- **NSSM Windows Service (`GiteaRunner`)**: Wraps SHA-256-verified `gitea-runner.exe` (`v6.0.0`) with auto-start at boot, `10 MiB` online log rotation under `C:\gitea-runner\logs\`, local disk `sccache` (`C:\gitea-runner\cache\sccache`, `20G`), and `capacity = 1` (conservative default since `pp-wd1` shares CPU/RAM with `pp-wsl1` and Sunshine).
+- **Workflow shell tip**: Pin `defaults.run.shell: pwsh` in Windows jobs (Git Bash is also exposed on the service `PATH` for POSIX steps).
+
+Run once elevated on `pp-wd1` with the Gitea registration token copied to the clipboard (ensure `bin/wsl-keepalive.ps1` has also disabled AC sleep):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\bin\install-windows-gitea-runner.ps1 -InstallToolchains -FromClipboard
+```
+
 ### `sccache` WebDAV Cache
 
-`sccache-webdav.service` on `pp-wsl1` runs `dufs` as system user `sccache` bound strictly to `docker0` (`172.17.0.1:4227`, `--allow-all /var/cache/feedme-sccache`, ordered after `docker.service`).
+- **`pp-wsl1`**: `sccache-webdav.service` runs `dufs` as system user `sccache` bound strictly to `docker0` (`172.17.0.1:4227`, `--allow-all /var/cache/feedme-sccache`), pruned daily (`30 GiB` -> `25 GiB`).
+- **`pp-ms1`**: `org.nixos.gitea-runner-sccache-webdav` runs `dufs` as `_gitea-runner` bound to `127.0.0.1:4227`, pruned daily (`20 GiB` -> `15 GiB`).
 
 Jobs opt in explicitly by setting `RUSTC_WRAPPER: sccache` (leaving `SCCACHE_WEBDAV_ENDPOINT` inherited from the runner):
 
@@ -42,7 +85,7 @@ env:
   RUSTC_WRAPPER: sccache
 ```
 
-A daily `sccache-webdav-prune` timer checks `/var/cache/feedme-sccache`; when usage exceeds `30 GiB`, it deletes oldest-atime files until usage drops to `25 GiB` and cleans empty directories. See [pp-wsl1](/hosts/pp-wsl1/) for WSL networking and runner isolation details.
+See [pp-wsl1](/hosts/pp-wsl1/) for WSL networking and runner isolation details.
 
 ## Git Pages (`pages.prestonperanich.com`)
 

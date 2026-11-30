@@ -130,4 +130,435 @@ _: {
         };
       };
     };
+
+  flake.modules.darwin.giteaRunner =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      cfg = config.my.giteaRunner;
+      instanceName = config.networking.hostName;
+      runnerPkg = pkgs.gitea-actions-runner;
+      yamlFormat = pkgs.formats.yaml { };
+
+      agentLabel = "org.nixos.gitea-runner";
+      launchAgentsDir = "${cfg.stateDir}/Library/LaunchAgents";
+      agentPlistDst = "${launchAgentsDir}/${agentLabel}.plist";
+      workDir = "${cfg.stateDir}/work";
+      cacheDir = "${cfg.stateDir}/cache";
+      sccacheDir = "${cacheDir}/sccache";
+      logDir = "${cfg.stateDir}/logs";
+
+      effectiveEnvs =
+        lib.optionalAttrs cfg.sccacheWebdav.enable {
+          SCCACHE_WEBDAV_ENDPOINT = "http://127.0.0.1:${toString cfg.sccacheWebdav.port}/";
+        }
+        // cfg.envs;
+
+      runnerConfig = yamlFormat.generate "gitea-runner-config.yaml" {
+        runner = {
+          file = "${cfg.stateDir}/.runner";
+          inherit (cfg) capacity labels;
+        }
+        // lib.optionalAttrs (effectiveEnvs != { }) {
+          envs = effectiveEnvs;
+        };
+        cache = {
+          enabled = true;
+          dir = "${cacheDir}/actcache";
+          v2 = true;
+        };
+        host.workdir_parent = workDir;
+      };
+
+      hostPackages =
+        (with pkgs; [
+          runnerPkg
+          bash
+          coreutils
+          curl
+          gawk
+          git-pages-cli
+          gitMinimal
+          gnused
+          nodejs
+          wget
+        ])
+        ++ lib.optionals cfg.sccacheWebdav.enable [ pkgs.sccache ]
+        ++ cfg.extraPackages;
+
+      runtimePath =
+        "${cfg.stateDir}/.cargo/bin:"
+        + lib.makeBinPath hostPackages
+        + lib.optionalString (cfg.extraPathDirs != [ ]) (":" + lib.concatStringsSep ":" cfg.extraPathDirs)
+        + ":/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+      tokenPath =
+        if cfg.tokenSecret != null then config.sops.secrets.${cfg.tokenSecret}.path else "/dev/null";
+      labelsCsv = lib.concatStringsSep "," cfg.labels;
+      labelsSorted = lib.concatStringsSep "\n" (lib.sort (a: b: a < b) cfg.labels);
+
+      runnerLaunch = pkgs.writeShellScript "gitea-runner-darwin-launch" ''
+        set -euo pipefail
+        state_dir=${lib.escapeShellArg cfg.stateDir}
+        token_file=${lib.escapeShellArg tokenPath}
+        [ -r "$token_file" ] || exit 1
+
+        token_hash=$(/usr/bin/shasum -a 256 "$token_file" | /usr/bin/awk '{print $1}')
+        stored_hash=$(/bin/cat "$state_dir/.token-hash" 2>/dev/null || true)
+        labels_wanted=${lib.escapeShellArg labelsSorted}
+        labels_current=$(/bin/cat "$state_dir/.labels" 2>/dev/null || true)
+
+        if [ ! -e "$state_dir/.runner" ] || [ "$labels_wanted" != "$labels_current" ] || [ "$token_hash" != "$stored_hash" ]; then
+          /bin/rm -f "$state_dir/.runner"
+          ${lib.getExe runnerPkg} register --no-interactive \
+            --instance ${lib.escapeShellArg cfg.url} \
+            --token-file "$token_file" \
+            --name ${lib.escapeShellArg instanceName} \
+            --labels ${lib.escapeShellArg labelsCsv} \
+            --config ${runnerConfig}
+          printf '%s' "$token_hash" > "$state_dir/.token-hash"
+          printf '%s' "$labels_wanted" > "$state_dir/.labels"
+        fi
+
+        exec ${lib.getExe runnerPkg} daemon --config ${runnerConfig}
+      '';
+
+      agentEnv = {
+        HOME = cfg.stateDir;
+        USER = cfg.user;
+        LOGNAME = cfg.user;
+        PATH = runtimePath;
+        SHELL = "${pkgs.bash}/bin/bash";
+        CARGO_HOME = "${cfg.stateDir}/.cargo";
+        RUSTUP_HOME = "${cfg.stateDir}/.rustup";
+      }
+      // lib.optionalAttrs (cfg.androidSdkDir != null) {
+        ANDROID_HOME = cfg.androidSdkDir;
+        ANDROID_SDK_ROOT = cfg.androidSdkDir;
+        ANDROID_USER_HOME = "${cfg.stateDir}/.android";
+      };
+
+      agentPlist = pkgs.writeText "${agentLabel}.plist" (
+        lib.generators.toPlist { escape = true; } {
+          Label = agentLabel;
+          LimitLoadToSessionType = "Background";
+          ProgramArguments = [
+            "/bin/sh"
+            "-c"
+            "/bin/wait4path /nix/store && exec ${lib.escapeShellArg (toString runnerLaunch)}"
+          ];
+          WorkingDirectory = cfg.stateDir;
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 10;
+          ProcessType = "Background";
+          StandardOutPath = "${logDir}/runner.stdout.log";
+          StandardErrorPath = "${logDir}/runner.stderr.log";
+          EnvironmentVariables = agentEnv;
+        }
+      );
+
+      primerScript = pkgs.writeShellScript "gitea-runner-primer" ''
+        set -euo pipefail
+        domain="user/${toString cfg.uid}"
+        if ! /bin/launchctl print "$domain/${agentLabel}" >/dev/null 2>&1; then
+          /bin/launchctl bootstrap "$domain" ${lib.escapeShellArg agentPlistDst}
+        fi
+      '';
+
+      sccachePruneScript = pkgs.writeShellScript "gitea-runner-sccache-prune" ''
+        set -euo pipefail
+        dir=${lib.escapeShellArg sccacheDir}
+        [ -d "$dir" ] || exit 0
+        max_bytes=$((${toString cfg.sccacheWebdav.maxSizeGiB} * 1024 * 1024 * 1024))
+        target_bytes=$((${toString cfg.sccacheWebdav.targetSizeGiB} * 1024 * 1024 * 1024))
+        total=$(${pkgs.coreutils}/bin/du -sb "$dir" | ${pkgs.coreutils}/bin/cut -f1)
+        [ "$total" -le "$max_bytes" ] && exit 0
+        while IFS=$'\t' read -r _atime size path; do
+          [ -n "$path" ] || continue
+          /bin/rm -f -- "$path"
+          total=$((total - size))
+          [ "$total" -le "$target_bytes" ] && break
+        done < <(${pkgs.findutils}/bin/find "$dir" -type f -printf '%A@\t%s\t%p\n' | ${pkgs.coreutils}/bin/sort -n)
+        ${pkgs.findutils}/bin/find "$dir" -mindepth 1 -type d -empty -delete
+      '';
+    in
+    {
+      options.my.giteaRunner = {
+        enable = lib.mkEnableOption "Gitea Actions runner (isolated macOS Background user domain)";
+
+        url = lib.mkOption {
+          type = lib.types.str;
+          example = "https://gitea.example.com";
+          description = "Base URL of the Gitea instance the runner registers with.";
+        };
+
+        tokenSecret = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "gitea-runner-token";
+          description = "sops key holding the raw runner registration token.";
+        };
+
+        labels = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [
+            "macos-arm64:host"
+            "macos-latest:host"
+            "darwin:host"
+          ];
+          description = "Runner labels mapping `runs-on` values to host execution; changes trigger re-registration.";
+        };
+
+        capacity = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 1;
+          description = "Maximum number of concurrent jobs the runner will execute.";
+        };
+
+        envs = lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          default = { };
+          description = "Extra environment variables injected into every job.";
+        };
+
+        user = lib.mkOption {
+          type = lib.types.str;
+          default = "_gitea-runner";
+          description = "Dedicated isolated macOS user running Gitea Actions jobs.";
+        };
+
+        group = lib.mkOption {
+          type = lib.types.str;
+          default = "_gitea-runner";
+          description = "Dedicated macOS group for the Gitea runner user (isolated from staff/admin).";
+        };
+
+        uid = lib.mkOption {
+          type = lib.types.int;
+          default = 503;
+          description = "UID for the hidden runner account (>= 501 for a standard user/<uid> launchd domain).";
+        };
+
+        gid = lib.mkOption {
+          type = lib.types.int;
+          default = 503;
+          description = "GID for the dedicated runner group.";
+        };
+
+        stateDir = lib.mkOption {
+          type = lib.types.str;
+          default = "/var/lib/gitea-runner";
+          description = "Private 0700 home, workdir, and cache root for the runner user.";
+        };
+
+        developerGroup = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Add the runner user to Apple's _developer group for xcodebuild test and lldb.";
+        };
+
+        androidSdkDir = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Optional shared read-only Android SDK root exported via ANDROID_HOME and ANDROID_SDK_ROOT.";
+        };
+
+        extraPackages = lib.mkOption {
+          type = lib.types.listOf lib.types.package;
+          default = [ ];
+          description = "Extra Nix packages exposed on the runner's PATH.";
+        };
+
+        extraPathDirs = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          description = "Additional binary directories appended to the runner PATH (e.g. /opt/homebrew/bin).";
+        };
+
+        sccacheWebdav = {
+          enable = lib.mkEnableOption "local loopback WebDAV server for sccache across CI jobs";
+
+          port = lib.mkOption {
+            type = lib.types.port;
+            default = 4227;
+            description = "Loopback TCP port for the local sccache WebDAV server.";
+          };
+
+          maxSizeGiB = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 20;
+            description = "High-water mark in GiB that triggers daily sccache pruning.";
+          };
+
+          targetSizeGiB = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 15;
+            description = "Low-water mark in GiB pruned down to once maxSizeGiB is exceeded.";
+          };
+        };
+      };
+
+      config = lib.mkIf cfg.enable (
+        lib.mkMerge [
+          {
+            assertions = [
+              {
+                assertion = cfg.tokenSecret != null;
+                message = "my.giteaRunner.tokenSecret is unset; the runner cannot register with Gitea.";
+              }
+              {
+                assertion =
+                  (!cfg.sccacheWebdav.enable) || (cfg.sccacheWebdav.targetSizeGiB < cfg.sccacheWebdav.maxSizeGiB);
+                message = "my.giteaRunner.sccacheWebdav.targetSizeGiB must be strictly less than maxSizeGiB.";
+              }
+            ];
+
+            users = {
+              knownGroups = [ cfg.group ];
+              groups.${cfg.group}.gid = cfg.gid;
+              knownUsers = [ cfg.user ];
+              users.${cfg.user} = {
+                inherit (cfg) uid gid;
+                home = cfg.stateDir;
+                createHome = false;
+                isHidden = true;
+                shell = "${pkgs.bash}/bin/bash";
+                description = "Gitea Actions Runner";
+              };
+            };
+
+            sops.secrets = lib.optionalAttrs (cfg.tokenSecret != null) {
+              ${cfg.tokenSecret} = {
+                owner = cfg.user;
+                inherit (cfg) group;
+                mode = "0400";
+              };
+            };
+
+            system.activationScripts.users.text = lib.mkAfter (
+              ''
+                if /usr/sbin/dseditgroup -o checkmember -m ${lib.escapeShellArg cfg.user} staff >/dev/null 2>&1 \
+                  || /usr/sbin/dseditgroup -o checkmember -m ${lib.escapeShellArg cfg.user} admin >/dev/null 2>&1; then
+                  echo "giteaRunner: '${cfg.user}' must not belong to staff or admin." >&2
+                  exit 1
+                fi
+              ''
+              + lib.optionalString cfg.developerGroup ''
+                /usr/sbin/dseditgroup -o edit -a ${lib.escapeShellArg cfg.user} -t user _developer
+              ''
+              + ''
+                /usr/bin/install -d -m 0755 /var/lib
+                /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                  ${lib.escapeShellArg cfg.stateDir} \
+                  ${lib.escapeShellArg workDir} \
+                  ${lib.escapeShellArg cacheDir} \
+                  ${lib.escapeShellArg "${cacheDir}/actcache"} \
+                  ${lib.escapeShellArg logDir} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/Library"} \
+                  ${lib.escapeShellArg launchAgentsDir} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/.android"} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/.cargo"} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/.rustup"}
+              ''
+              + lib.optionalString cfg.sccacheWebdav.enable ''
+                /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                  ${lib.escapeShellArg sccacheDir}
+              ''
+            );
+
+            # Bootstrap the runner into user/<uid> (Background domain) at boot so
+            # CoreSimulatorService works without an Aqua login session.
+            launchd.daemons.gitea-runner-primer = {
+              command = "${primerScript}";
+              serviceConfig = {
+                Label = "org.nixos.gitea-runner-primer";
+                RunAtLoad = true;
+                KeepAlive = false;
+                StandardOutPath = "${logDir}/primer.log";
+                StandardErrorPath = "${logDir}/primer.log";
+              };
+            };
+
+            # Run after sops-install-secrets (mkAfter=1500) so token rotations take effect on switch.
+            system.activationScripts.postActivation.text = lib.mkOrder 2000 ''
+              dst=${lib.escapeShellArg agentPlistDst}
+              domain="user/${toString cfg.uid}"
+              changed=0
+              if [ ! -f "$dst" ] || ! /usr/bin/cmp -s ${agentPlist} "$dst"; then
+                /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                  ${agentPlist} "$dst"
+                changed=1
+              fi
+              token_changed=0
+              if [ -r ${lib.escapeShellArg tokenPath} ]; then
+                cur_hash=$(/usr/bin/shasum -a 256 ${lib.escapeShellArg tokenPath} | /usr/bin/awk '{print $1}')
+                old_hash=$(/bin/cat ${lib.escapeShellArg "${cfg.stateDir}/.token-hash"} 2>/dev/null || true)
+                [ "$cur_hash" != "$old_hash" ] && token_changed=1
+              fi
+              if [ "$changed" -eq 1 ] || [ "$token_changed" -eq 1 ] || ! /bin/launchctl print "$domain/${agentLabel}" >/dev/null 2>&1; then
+                if /bin/launchctl print "$domain/${agentLabel}" >/dev/null 2>&1; then
+                  /bin/launchctl bootout "$domain/${agentLabel}" >/dev/null 2>&1 || true
+                  for _ in $(/usr/bin/seq 1 40); do
+                    /bin/launchctl print "$domain/${agentLabel}" >/dev/null 2>&1 || break
+                    /bin/sleep 0.5
+                  done
+                fi
+                bootstrapped=0
+                for _ in $(/usr/bin/seq 1 10); do
+                  if /bin/launchctl bootstrap "$domain" "$dst" >/dev/null 2>&1; then
+                    bootstrapped=1
+                    break
+                  fi
+                  /bin/sleep 0.5
+                done
+                if [ "$bootstrapped" -ne 1 ]; then
+                  /bin/launchctl bootstrap "$domain" "$dst"
+                fi
+              fi
+            '';
+          }
+          (lib.mkIf cfg.sccacheWebdav.enable {
+            launchd.daemons.gitea-runner-sccache-webdav = {
+              command = "${pkgs.dufs}/bin/dufs --bind 127.0.0.1 --port ${toString cfg.sccacheWebdav.port} --allow-all ${lib.escapeShellArg sccacheDir}";
+              serviceConfig = {
+                Label = "org.nixos.gitea-runner-sccache-webdav";
+                UserName = cfg.user;
+                GroupName = cfg.group;
+                RunAtLoad = true;
+                KeepAlive = true;
+                ThrottleInterval = 5;
+                ProcessType = "Background";
+                StandardOutPath = "${logDir}/sccache-webdav.stdout.log";
+                StandardErrorPath = "${logDir}/sccache-webdav.stderr.log";
+              };
+            };
+
+            launchd.daemons.gitea-runner-sccache-prune = {
+              command = "${sccachePruneScript}";
+              serviceConfig = {
+                Label = "org.nixos.gitea-runner-sccache-prune";
+                UserName = cfg.user;
+                GroupName = cfg.group;
+                RunAtLoad = false;
+                StartCalendarInterval = [
+                  {
+                    Hour = 4;
+                    Minute = 15;
+                  }
+                ];
+                LowPriorityIO = true;
+                ProcessType = "Background";
+                StandardOutPath = "${logDir}/sccache-prune.log";
+                StandardErrorPath = "${logDir}/sccache-prune.log";
+              };
+            };
+          })
+        ]
+      );
+    };
 }

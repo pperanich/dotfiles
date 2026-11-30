@@ -67,10 +67,10 @@ Enrollment on `pp-ms1`:
 - **NSSM Windows Service (`GiteaRunner`)**: Wraps SHA-256-verified `gitea-runner.exe` (`v6.0.0`) with auto-start at boot, `10 MiB` online log rotation under `C:\gitea-runner\logs\`, local disk `sccache` (`C:\gitea-runner\cache\sccache`, `20G`), and `capacity = 1` (conservative default since `pp-wd1` shares CPU/RAM with `pp-wsl1` and Sunshine).
 - **Workflow shell tip**: Pin `defaults.run.shell: pwsh` in Windows jobs (Git Bash is also exposed on the service `PATH` for POSIX steps).
 
-Run once elevated on `pp-wd1` with the Gitea registration token copied to the clipboard (ensure `bin/wsl-keepalive.ps1` has also disabled AC sleep):
+Run once elevated on `pp-wd1` (paste the 40-character Gitea registration token at the hidden prompt, or pass `-FromClipboard`; ensure `bin/wsl-keepalive.ps1` has also disabled AC sleep):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\bin\install-windows-gitea-runner.ps1 -InstallToolchains -FromClipboard
+powershell -ExecutionPolicy Bypass -File .\bin\install-windows-gitea-runner.ps1 -InstallToolchains
 ```
 
 ### `sccache` WebDAV Cache

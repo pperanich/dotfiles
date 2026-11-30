@@ -14,7 +14,7 @@ Features:
   7. Installs/updates an auto-start NSSM Windows Service with 10 MiB log rotation.
 
 Run once in an elevated PowerShell:
-  powershell -ExecutionPolicy Bypass -File .\bin\install-windows-gitea-runner.ps1 -InstallToolchains -FromClipboard
+  powershell -ExecutionPolicy Bypass -File .\bin\install-windows-gitea-runner.ps1 -InstallToolchains
 
 Re-run to upgrade RunnerVersion or update config/labels without re-registering (unless labels
 changed or -ForceRegister is passed).
@@ -83,21 +83,36 @@ function Find-Nssm {
 
 function Copy-ToolBinary([string]$ExeName, [string]$DestDir) {
   $src = $null
-  $cmd = Get-Command $ExeName -ErrorAction SilentlyContinue
-  if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
-    $src = $cmd.Source
-  }
+  $pkg = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages") -Filter $ExeName -Recurse -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($pkg) { $src = $pkg.FullName }
   if (-not $src) {
-    $pkg = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages") -Filter $ExeName -Recurse -ErrorAction SilentlyContinue |
-      Select-Object -First 1
-    if ($pkg) { $src = $pkg.FullName }
+    $cmd = Get-Command $ExeName -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+      $src = $cmd.Source
+    }
   }
   if (-not $src) { return }
   # Only stage user-profile binaries; machine-wide Program Files installs are already readable.
   if ($src -like "$env:USERPROFILE*") {
     $dest = Join-Path $DestDir $ExeName
+    if (Test-Path $dest) {
+      $srcHash = (Get-FileHash -Path $src -Algorithm SHA256).Hash
+      $dstHash = (Get-FileHash -Path $dest -Algorithm SHA256).Hash
+      if ($srcHash -eq $dstHash) { return }
+    }
     Copy-Item -Path $src -Destination $dest -Force
     Write-Host "  Staged $ExeName into $dest"
+  }
+}
+
+function Set-RunnerDirectoryAcl([string]$Path, [string]$AccountName) {
+  # Apply (OI)(CI) only to the root folder; reset children so files inherit cleanly instead of getting empty DACLs.
+  & icacls $Path /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "$env:COMPUTERNAME\${AccountName}:(OI)(CI)F" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls on $Path failed with exit code $LASTEXITCODE" }
+  if (Get-ChildItem -Path $Path -Force -ErrorAction SilentlyContinue) {
+    & icacls "$Path\*" /reset /T /C | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls /reset on $Path failed with exit code $LASTEXITCODE" }
   }
 }
 
@@ -163,19 +178,22 @@ function Grant-LogonAsService([string]$AccountName) {
 function Read-RegistrationToken {
   if ($FromClipboard) {
     $raw = Get-Clipboard -Raw
-    $clip = if ($null -ne $raw) { $raw.Trim() } else { "" }
-    if (-not $clip) { throw "Clipboard is empty; copy the Gitea runner registration token first." }
-    return $clip
+    $token = if ($null -ne $raw) { $raw.Trim() } else { "" }
+    if (-not $token) { throw "Clipboard is empty; copy the Gitea runner registration token first." }
+  } else {
+    $sec = Read-Host -Prompt "Enter Gitea runner registration token" -AsSecureString
+    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try {
+      $token = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr).Trim()
+    } finally {
+      [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+    if (-not $token) { throw "Registration token cannot be empty." }
   }
-  $sec = Read-Host -Prompt "Enter Gitea runner registration token" -AsSecureString
-  $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
-  try {
-    $plain = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr).Trim()
-  } finally {
-    [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+  if ($token -notmatch '^[A-Za-z0-9_-]{32,128}$') {
+    throw "Registration token looks invalid (length $($token.Length)); copy the raw 40-character token from Gitea and retry."
   }
-  if (-not $plain) { throw "Registration token cannot be empty." }
-  return $plain
+  return $token
 }
 
 # 1. Optional machine-wide toolchains
@@ -226,7 +244,7 @@ $existingUser = Get-LocalUser -Name $RunnerUser -ErrorAction SilentlyContinue
 if (-not $existingUser) {
   New-LocalUser -Name $RunnerUser -Password $passwordSecure `
     -FullName "Gitea Actions Runner" `
-    -Description "Isolated service account for Gitea Actions runner" `
+    -Description "Isolated Gitea Actions runner service account" `
     -PasswordNeverExpires -UserMayNotChangePassword | Out-Null
   Write-Host "  Created local user .\$RunnerUser"
 } else {
@@ -263,6 +281,7 @@ $dirs = @(
 foreach ($d in $dirs) {
   New-Item -ItemType Directory -Path $d -Force | Out-Null
 }
+Set-RunnerDirectoryAcl -Path $InstallDir -AccountName $RunnerUser
 
 # Stage nssm.exe inside $InstallDir so SCM never depends on an admin user's profile directory.
 $nssmExe = Join-Path $InstallDir "nssm.exe"
@@ -286,37 +305,41 @@ if ($needsNssmCopy) {
 Copy-ToolBinary -ExeName "bun.exe" -DestDir $toolchainBinDir
 Copy-ToolBinary -ExeName "sccache.exe" -DestDir $toolchainBinDir
 $runnerRustupExe = Join-Path $cargoHome "bin\rustup.exe"
-if ($InstallToolchains -and -not (Test-Path $runnerRustupExe)) {
-  Write-Step "Initializing runner-private Rust toolchain in $InstallDir\toolchains"
-  $rustupInit = Get-Command rustup-init.exe -ErrorAction SilentlyContinue
-  $rustupInitPath = if ($rustupInit) { $rustupInit.Source } else { $null }
-  $downloadedInit = $null
+if (-not (Test-Path $runnerRustupExe)) {
+  $rustupInitPath = $null
+  $pkgInit = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages") -Filter "rustup-init.exe" -Recurse -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($pkgInit) { $rustupInitPath = $pkgInit.FullName }
   if (-not $rustupInitPath) {
-    $pkgInit = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages") -Filter "rustup-init.exe" -Recurse -ErrorAction SilentlyContinue |
-      Select-Object -First 1
-    if ($pkgInit) { $rustupInitPath = $pkgInit.FullName }
+    $rustupInit = Get-Command rustup-init.exe -ErrorAction SilentlyContinue
+    if ($rustupInit) { $rustupInitPath = $rustupInit.Source }
   }
-  if (-not $rustupInitPath) {
-    $downloadedInit = Join-Path $env:TEMP "gitea-runner-rustup-init.exe"
-    Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile $downloadedInit -UseBasicParsing
-    $rustupInitPath = $downloadedInit
-  }
-  $prevRustup = $env:RUSTUP_HOME
-  $prevCargo = $env:CARGO_HOME
-  try {
-    $env:RUSTUP_HOME = $rustupHome
-    $env:CARGO_HOME = $cargoHome
-    & $rustupInitPath -y --no-modify-path --default-toolchain stable
-    if ($LASTEXITCODE -ne 0) { throw "rustup-init failed with exit code $LASTEXITCODE" }
-  } finally {
-    $env:RUSTUP_HOME = $prevRustup
-    $env:CARGO_HOME = $prevCargo
-    if ($downloadedInit) { Remove-Item -Path $downloadedInit -Force -ErrorAction SilentlyContinue }
+  $hostRustup = Get-Command rustup.exe -ErrorAction SilentlyContinue
+  $hasProfileRustup = $hostRustup -and ($hostRustup.Source -like "$env:USERPROFILE*")
+  if ($InstallToolchains -or $rustupInitPath -or $hasProfileRustup) {
+    Write-Step "Initializing runner-private Rust toolchain in $InstallDir\toolchains"
+    $downloadedInit = $null
+    if (-not $rustupInitPath) {
+      $downloadedInit = Join-Path $env:TEMP "gitea-runner-rustup-init.exe"
+      Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile $downloadedInit -UseBasicParsing
+      $rustupInitPath = $downloadedInit
+    }
+    $prevRustup = $env:RUSTUP_HOME
+    $prevCargo = $env:CARGO_HOME
+    try {
+      $env:RUSTUP_HOME = $rustupHome
+      $env:CARGO_HOME = $cargoHome
+      & $rustupInitPath -y --no-modify-path --default-toolchain stable
+      if ($LASTEXITCODE -ne 0) { throw "rustup-init failed with exit code $LASTEXITCODE" }
+    } finally {
+      $env:RUSTUP_HOME = $prevRustup
+      $env:CARGO_HOME = $prevCargo
+      if ($downloadedInit) { Remove-Item -Path $downloadedInit -Force -ErrorAction SilentlyContinue }
+    }
   }
 }
 
-& icacls $InstallDir /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "$env:COMPUTERNAME\${RunnerUser}:(OI)(CI)F" /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "icacls failed with exit code $LASTEXITCODE" }
+Set-RunnerDirectoryAcl -Path $InstallDir -AccountName $RunnerUser
 
 # 5. Download and SHA-256 verify gitea-runner.exe
 Write-Step "Installing gitea-runner v$RunnerVersion"
@@ -421,7 +444,6 @@ if ($ForceRegister -or -not (Test-Path $runnerFile) -or ($currentLabels -ne $lab
         --instance $GiteaUrl `
         --token-file $tmpToken `
         --name $RunnerName `
-        --labels ($Labels -join ",") `
         --config $configPath
       if ($LASTEXITCODE -ne 0) {
         throw "gitea-runner register failed with exit code $LASTEXITCODE"
@@ -438,7 +460,7 @@ if ($ForceRegister -or -not (Test-Path $runnerFile) -or ($currentLabels -ne $lab
 }
 
 # Ensure .\gitea-runner owns all created config/registration files.
-& icacls $InstallDir /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "$env:COMPUTERNAME\${RunnerUser}:(OI)(CI)F" /T /C | Out-Null
+Set-RunnerDirectoryAcl -Path $InstallDir -AccountName $RunnerUser
 
 # 8. Install or update NSSM Windows Service
 Write-Step "Configuring NSSM service '$ServiceName'"

@@ -198,7 +198,6 @@ _: {
 
       tokenPath =
         if cfg.tokenSecret != null then config.sops.secrets.${cfg.tokenSecret}.path else "/dev/null";
-      labelsCsv = lib.concatStringsSep "," cfg.labels;
       labelsSorted = lib.concatStringsSep "\n" (lib.sort (a: b: a < b) cfg.labels);
 
       runnerLaunch = pkgs.writeShellScript "gitea-runner-darwin-launch" ''
@@ -218,7 +217,6 @@ _: {
             --instance ${lib.escapeShellArg cfg.url} \
             --token-file "$token_file" \
             --name ${lib.escapeShellArg instanceName} \
-            --labels ${lib.escapeShellArg labelsCsv} \
             --config ${runnerConfig}
           printf '%s' "$token_hash" > "$state_dir/.token-hash"
           printf '%s' "$labels_wanted" > "$state_dir/.labels"

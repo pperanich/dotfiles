@@ -875,6 +875,11 @@ in
               };
             })
             (lib.mkIf cfg.guiUser {
+              # Enable Fast User Switching so admins can switch from the locked hermes screen
+              # without logging hermes out and killing gui/<uid>.
+              system.defaults.CustomSystemPreferences."/Library/Preferences/.GlobalPreferences".MultipleSessionEnabled =
+                true;
+
               system.activationScripts.postActivation.text = lib.mkAfter (
                 lib.optionalString cfg.rex.enable (installAndReloadAgent "org.nixos.hermes-rex" rexAgentPlist true)
                 + lib.optionalString cfg.autoLockConsole (

@@ -168,7 +168,11 @@ let
       darwinEnabledEval.config.launchd.daemons.hermes-agent
       darwinEnabledEval.config.launchd.daemons.hermes-pf
       darwinEnabledEval.config.launchd.daemons.git-token-broker
-    ]) "RunAtLoad Darwin launchd jobs must wrap /nix/store binaries with /bin/wait4path /nix/store";
+    ]) "RunAtLoad Darwin launchd jobs must wrap /nix/store binaries with /bin/wait4path /nix/store"
+    && lib.assertMsg (
+      ms1Eval.config.system.defaults.CustomSystemPreferences."/Library/Preferences/.GlobalPreferences".MultipleSessionEnabled
+      == true
+    ) "pp-ms1 hermesCoordinator guiUser must enable Fast User Switching (MultipleSessionEnabled)";
 
   evalSummary = builtins.unsafeDiscardStringContext (
     builtins.toJSON {

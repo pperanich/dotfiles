@@ -221,10 +221,10 @@ sudo shutdown -r now
 After reboot, verify on the Mac:
 
 ```bash
-hermes-ctl gui-status
+sudo hermes-ctl gui-status
 ```
 
-Expected output: `gui/502: active`, `org.nixos.hermes-rex: loaded`, `xcode-select: /Applications/Xcode.app/Contents/Developer`, `ANDROID_HOME: /Library/Android/sdk (present)`, and `colima socket: ready`.
+Expected output: `gui/502: active`, `org.nixos.hermes-rex: loaded`, `xcode-select: /Applications/Xcode.app/Contents/Developer`, `ANDROID_HOME: /Library/Android/sdk (present)`, `org.nixos.hermes-colima: loaded`, and `colima socket: ready`. (`hermes-ctl gui-status` also auto-elevates via `sudo` when run as `pperanich`.)
 
 ### Step 7: Authorize Provider CLIs
 

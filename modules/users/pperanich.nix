@@ -91,8 +91,12 @@ _: {
         nix.settings.trusted-users = lib.mkIf cfg.trustedNixUser [ "pperanich" ];
 
         # Read only where a host turns on my.rex.loginServer: the identities it admits
-        # get this account's Rex server without a password or key.
-        services.rex.loginServer.accounts.pperanich.principals = config.my.rex.loginServer.principals;
+        # get this account's Rex server without a password or key, and default to pperanich
+        # when bare host endpoints omit a username alongside worker accounts.
+        services.rex.loginServer = {
+          accounts.pperanich.principals = config.my.rex.loginServer.principals;
+          defaults = lib.genAttrs config.my.rex.loginServer.principals (_: "pperanich");
+        };
 
         # Configure home-manager for this user
         home-manager = {

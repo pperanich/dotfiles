@@ -92,7 +92,7 @@ Run on `pp-ms1` to verify launchd health, filesystem confinement, `pf` egress ru
 sudo launchctl print system/ai.hermes.gateway
 sudo launchctl print system/org.nixos.caddy
 sudo launchctl print system/org.nixos.git-token-broker
-hermes-ctl gui-status
+sudo hermes-ctl gui-status
 sudo pfctl -a org.homelab.hermes-egress -sr
 
 # Filesystem isolation (must be Permission denied)

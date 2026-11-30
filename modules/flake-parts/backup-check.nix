@@ -145,7 +145,11 @@ let
     && lib.assertMsg (
       builtins.elem "a+ /run/WSL - - - - u:hermes:---" wslEval.config.systemd.tmpfiles.rules
       && builtins.elem "a+ /mnt - - - - u:hermes:---" wslEval.config.systemd.tmpfiles.rules
-    ) "pp-wsl1 hermes missing WSL /run/WSL or /mnt ACL confinement";
+    ) "pp-wsl1 hermes missing WSL /run/WSL or /mnt ACL confinement"
+    && lib.assertMsg (
+      wslEval.config.services.rex.loginServer.defaults."tailscale:tag:admin" == "pperanich"
+      && wslEval.config.services.rex.loginServer.defaults."tailscale:tag:mobile" == "pperanich"
+    ) "pp-wsl1 rex loginServer must default admin and mobile principals to pperanich";
 
   evalSummary = builtins.unsafeDiscardStringContext (
     builtins.toJSON {

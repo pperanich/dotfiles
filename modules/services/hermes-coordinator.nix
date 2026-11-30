@@ -422,6 +422,10 @@ in
         hermesCtl = pkgs.writeShellScriptBin "hermes-ctl" ''
           set -euo pipefail
           if [ "''${1:-}" = "gui-status" ]; then
+            uid=$(/usr/bin/id -u)
+            if [ "$uid" -ne 0 ] && [ "$uid" -ne ${toString cfg.uid} ]; then
+              exec /usr/bin/sudo "$0" "$@"
+            fi
             echo "UID ${toString cfg.uid} Aqua session:"
             /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1 && echo "  gui/${toString cfg.uid}: active" || echo "  gui/${toString cfg.uid}: INACTIVE"
             /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 && echo "  org.nixos.hermes-rex: loaded" || echo "  org.nixos.hermes-rex: NOT loaded"
@@ -430,6 +434,7 @@ in
               [ -d ${lib.escapeShellArg cfg.androidSdkDir} ] && echo "  ANDROID_HOME: ${cfg.androidSdkDir} (present)" || echo "  ANDROID_HOME: ${cfg.androidSdkDir} (missing)"
             ''}
             ${lib.optionalString cfg.colima.enable ''
+              /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-colima >/dev/null 2>&1 && echo "  org.nixos.hermes-colima: loaded" || echo "  org.nixos.hermes-colima: NOT loaded"
               [ -S ${lib.escapeShellArg colimaSocket} ] && echo "  colima socket: ready" || echo "  colima socket: not listening"
             ''}
             exit 0

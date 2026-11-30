@@ -236,21 +236,20 @@ if (-not $nssmPath) {
 }
 Write-Host "  Using NSSM: $nssmPath"
 
-# 3. Dedicated non-admin local user
+# 3. Dedicated non-admin local user (defer password rotation for existing accounts until Step 8)
 Write-Step "Provisioning isolated local account .\$RunnerUser"
-$passwordPlain = New-RandomPassword 32
-$passwordSecure = ConvertTo-SecureString $passwordPlain -AsPlainText -Force
+$passwordPlain = $null
 $existingUser = Get-LocalUser -Name $RunnerUser -ErrorAction SilentlyContinue
 if (-not $existingUser) {
+  $passwordPlain = New-RandomPassword 32
+  $passwordSecure = ConvertTo-SecureString $passwordPlain -AsPlainText -Force
   New-LocalUser -Name $RunnerUser -Password $passwordSecure `
     -FullName "Gitea Actions Runner" `
     -Description "Isolated Gitea Actions runner service account" `
     -PasswordNeverExpires -UserMayNotChangePassword | Out-Null
   Write-Host "  Created local user .\$RunnerUser"
 } else {
-  Set-LocalUser -Name $RunnerUser -Password $passwordSecure `
-    -PasswordNeverExpires $true -UserMayChangePassword $false
-  Write-Host "  Rotated service password for existing local user .\$RunnerUser"
+  Write-Host "  Using existing local user .\$RunnerUser"
 }
 
 $adminMembers = Get-LocalGroupMember -Group "Administrators" -ErrorAction SilentlyContinue |
@@ -318,11 +317,13 @@ if (-not (Test-Path $runnerRustupExe)) {
   $hasProfileRustup = $hostRustup -and ($hostRustup.Source -like "$env:USERPROFILE*")
   if ($InstallToolchains -or $rustupInitPath -or $hasProfileRustup) {
     Write-Step "Initializing runner-private Rust toolchain in $InstallDir\toolchains"
-    $downloadedInit = $null
+    $downloadedInitDir = $null
     if (-not $rustupInitPath) {
-      $downloadedInit = Join-Path $env:TEMP "gitea-runner-rustup-init.exe"
-      Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile $downloadedInit -UseBasicParsing
-      $rustupInitPath = $downloadedInit
+      # rustup-init dispatches on argv[0], so the executable filename must be rustup-init.exe.
+      $downloadedInitDir = Join-Path $env:TEMP ("gitea-runner-rustup-" + [guid]::NewGuid().ToString("N"))
+      New-Item -ItemType Directory -Path $downloadedInitDir -Force | Out-Null
+      $rustupInitPath = Join-Path $downloadedInitDir "rustup-init.exe"
+      Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile $rustupInitPath -UseBasicParsing
     }
     $prevRustup = $env:RUSTUP_HOME
     $prevCargo = $env:CARGO_HOME
@@ -334,7 +335,7 @@ if (-not (Test-Path $runnerRustupExe)) {
     } finally {
       $env:RUSTUP_HOME = $prevRustup
       $env:CARGO_HOME = $prevCargo
-      if ($downloadedInit) { Remove-Item -Path $downloadedInit -Force -ErrorAction SilentlyContinue }
+      if ($downloadedInitDir) { Remove-Item -Path $downloadedInitDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
   }
 }
@@ -487,6 +488,13 @@ if (-not $existingSvc) {
 & $nssmExe set $ServiceName DisplayName "Gitea Actions Runner ($RunnerName)" | Out-Null
 & $nssmExe set $ServiceName Description "Isolated Gitea Actions host runner for $GiteaUrl" | Out-Null
 & $nssmExe set $ServiceName AppDirectory $InstallDir | Out-Null
+if (-not $passwordPlain) {
+  $passwordPlain = New-RandomPassword 32
+  $passwordSecure = ConvertTo-SecureString $passwordPlain -AsPlainText -Force
+  Set-LocalUser -Name $RunnerUser -Password $passwordSecure `
+    -PasswordNeverExpires $true -UserMayChangePassword $false
+  Write-Host "  Rotated service password for .\$RunnerUser"
+}
 & $nssmExe set $ServiceName ObjectName ".\$RunnerUser" $passwordPlain | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "nssm set ObjectName failed ($LASTEXITCODE)" }
 & $nssmExe set $ServiceName Start SERVICE_AUTO_START | Out-Null

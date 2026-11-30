@@ -983,7 +983,6 @@ Read-only Caddy env-var placeholders for each key in my.caddyDns01.secrets.
 - **Type**: `attribute set of string`
 - **Default**: `{ }`
 - **Read-only**: yes
-- **Platform**: NixOS
 - **Declared in**: `modules/services/caddy-dns01.nix`
 
 #### `my.caddyDns01.secrets`
@@ -992,7 +991,6 @@ sops keys rendered into Caddy's EnvironmentFile; reference via placeholders.&lt;
 
 - **Type**: `list of string`
 - **Default**: `[ ]`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/caddy-dns01.nix`
 
 **Example:**
@@ -1834,7 +1832,6 @@ After each backup, run `restic check --read-data-subset=<this>`; null skips the 
 
 - **Type**: `null or string`
 - **Default**: `"2%"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.enable`
@@ -1844,7 +1841,6 @@ Whether to enable Restic offsite backup to Google Drive via rclone.
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.exclude`
@@ -1852,7 +1848,6 @@ Whether to enable Restic offsite backup to Google Drive via rclone.
 Patterns excluded from Google Drive Restic backups.
 
 - **Type**: `list of string`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 **Default:**
@@ -1934,7 +1929,6 @@ Optional sops secret key holding a Healthchecks.io ping URL; each run pings /sta
 - **Type**: `null or string`
 - **Default**: `null`
 - **Example**: `"healthchecks-gdrive-ping-url"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.initialize`
@@ -1945,7 +1939,6 @@ new empty repository and keep succeeding. Initialise by hand instead (docs/src/c
 
 - **Type**: `boolean`
 - **Default**: `false`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.metricsDir`
@@ -1964,7 +1957,6 @@ Restic target pack size in MiB (128 MiB avoids Google Drive's ~2 files/sec creat
 
 - **Type**: `positive integer, meaning >0`
 - **Default**: `128`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.passwordSecret`
@@ -1974,7 +1966,6 @@ sops secret key containing the Restic repository password.
 - **Type**: `null or string`
 - **Default**: `null`
 - **Example**: `"restic-gdrive-password"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.paths`
@@ -1983,7 +1974,6 @@ Filesystem paths to back up to Google Drive.
 
 - **Type**: `list of string`
 - **Default**: `[ ]`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.pruneOpts`
@@ -1991,7 +1981,6 @@ Filesystem paths to back up to Google Drive.
 Retention arguments passed to `restic forget --prune`.
 
 - **Type**: `list of string`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 **Default:**
@@ -2011,7 +2000,6 @@ sops secret key containing a per-machine `drive.file`-scoped OAuth rclone.conf.
 - **Type**: `null or string`
 - **Default**: `null`
 - **Example**: `"rclone-gdrive-conf"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.remoteName`
@@ -2020,7 +2008,6 @@ rclone remote name configured inside rcloneConfigSecret.
 
 - **Type**: `string`
 - **Default**: `"gdrive"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.remotePath`
@@ -2029,7 +2016,6 @@ Folder path inside the Google Drive remote for this machine's Restic repository.
 
 - **Type**: `string`
 - **Default**: `"restic-backups/${config.networking.hostName}"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.startHour`
@@ -2038,7 +2024,6 @@ Local hour of day (0-23) when the daily Google Drive backup triggers.
 
 - **Type**: `integer between 0 and 23 (both inclusive)`
 - **Default**: `4`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.tpsLimit`
@@ -2047,7 +2032,6 @@ rclone transactions-per-second limit against the Google Drive API.
 
 - **Type**: `positive integer, meaning >0`
 - **Default**: `8`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gdrive.nix`
 
 #### `my.backup.googleDrive.zfsSnapshot.datasets`
@@ -2076,7 +2060,6 @@ Root-only directory holding consistent SQLite snapshots.
 
 - **Type**: `absolute path`
 - **Default**: `"/var/backups/sqlite"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/sqlite-snapshot.nix`
 
 #### `my.backup.sqliteDatabases`
@@ -2086,7 +2069,6 @@ With autoDetectSqlite, detected databases are added here; an explicit entry of t
 
 - **Type**: `attribute set of string`
 - **Default**: `{ }`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/sqlite-snapshot.nix`
 
 **Example:**
@@ -2106,7 +2088,6 @@ Upper bound on each database's snapshot, as a coreutils `timeout` duration.
 
 - **Type**: `string`
 - **Default**: `"15m"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/backup/sqlite-snapshot.nix`
 
 ## Homelab Services
@@ -2347,6 +2328,332 @@ HTTP port for serving and publishing pages (fronted by Caddy).
 - **Default**: `3020`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/git-pages.nix`
+
+### `my.gitTokenBroker`
+
+#### `my.gitTokenBroker.adminGroup`
+
+Group allowed to traverse the admin CLI socket directory.
+
+- **Type**: `string`
+- **Default**: `"admin"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.adminUids`
+
+Kernel-verified peer UIDs (in addition to root) allowed on admin.sock.
+
+- **Type**: `list of signed integer`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+**Default:**
+
+```nix
+[
+  501
+]
+```
+
+#### `my.gitTokenBroker.defaultTtlSeconds`
+
+Default lease TTL in seconds when a request omits ttl_seconds.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `900`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.enable`
+
+Whether to enable the privilege-separated Git token broker daemon.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gid`
+
+GID for the dedicated token broker service group.
+
+- **Type**: `signed integer`
+- **Default**: `451`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.allowedPermissions`
+
+Hard Gitea permission ceiling enforced per-repo by giteaproxy.
+
+- **Type**: `attribute set of list of (one of "read", "write")`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+**Default:**
+
+```nix
+{
+  contents = [
+    "read"
+    "write"
+  ];
+  issues = [
+    "read"
+    "write"
+  ];
+  pull_requests = [
+    "read"
+    "write"
+  ];
+}
+```
+
+#### `my.gitTokenBroker.gitea.allowedRepos`
+
+Explicit owner/repo allowlist for Gitea requests.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.baseUrl`
+
+HTTPS base URL of the Gitea instance.
+
+- **Type**: `string`
+- **Default**: `""`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.botPasswordSecret`
+
+SOPS key holding the Gitea bot account password.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.botUsername`
+
+Dedicated Gitea bot username used exclusively on the _git-broker -&gt; Gitea hop.
+
+- **Type**: `string`
+- **Default**: `"hermes-bot"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.enable`
+
+Whether to enable lease-enforcing Gitea proxy backed by _git-broker credentials.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.proxyListen`
+
+Loopback TCP address for the broker-hosted lease-enforcing Gitea proxy.
+
+- **Type**: `string`
+- **Default**: `"127.0.0.1:9486"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.github.allowedPermissions`
+
+Hard GitHub permission ceiling per resource.
+
+- **Type**: `attribute set of list of (one of "read", "write")`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+**Default:**
+
+```nix
+{
+  contents = [
+    "read"
+    "write"
+  ];
+  issues = [
+    "read"
+    "write"
+  ];
+  pull_requests = [
+    "read"
+    "write"
+  ];
+}
+```
+
+#### `my.gitTokenBroker.github.allowedRepos`
+
+Explicit owner/repo allowlist for GitHub token minting.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.github.appId`
+
+GitHub App ID.
+
+- **Type**: `string`
+- **Default**: `""`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.github.enable`
+
+Whether to enable GitHub App installation token minting.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.github.installationId`
+
+Default GitHub App installation ID.
+
+- **Type**: `signed integer`
+- **Default**: `0`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.github.privateKeySecret`
+
+SOPS key holding the GitHub App RSA private key PEM.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.github.repoInstallations`
+
+Optional per-repo GitHub App installation ID overrides (owner/repo -&gt; id).
+
+- **Type**: `attribute set of signed integer`
+- **Default**: `{ }`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.group`
+
+Dedicated macOS group for the token broker daemon.
+
+- **Type**: `string`
+- **Default**: `"_git-broker"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.maxTtlSeconds`
+
+Hard upper bound on approved lease TTL in seconds.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `3600`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.requesterGroup`
+
+Group allowed to traverse the requester socket directory.
+
+- **Type**: `string`
+- **Default**: `"hermes"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.requesterUid`
+
+Kernel-verified peer UID allowed to create and redeem token requests.
+
+- **Type**: `signed integer`
+- **Default**: `502`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.stateDir`
+
+Persistent base directory holding private 0700 state/ and per-role sockets/.
+
+- **Type**: `string`
+- **Default**: `"/var/lib/git-token-broker"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.uid`
+
+UID for the dedicated token broker service user.
+
+- **Type**: `signed integer`
+- **Default**: `451`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.user`
+
+Dedicated unprivileged macOS user holding forge credentials.
+
+- **Type**: `string`
+- **Default**: `"_git-broker"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.web.allowedUids`
+
+Kernel-verified peer UIDs allowed to connect to web.sock (Caddy UID only).
+
+- **Type**: `list of signed integer`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+**Default:**
+
+```nix
+[
+  0
+]
+```
+
+#### `my.gitTokenBroker.web.csrfSecret`
+
+SOPS key holding a &gt;=16-byte secret for HMAC CSRF form tokens.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.web.publicUrl`
+
+Public HTTPS origin of the review UI printed in approval links.
+
+- **Type**: `string matching the pattern https://[^/ ]+`
+- **Default**: `"https://git-broker.example.invalid"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.web.socketPath`
+
+Unix domain socket path for Caddy reverse_proxy to the human review UI.
+
+- **Type**: `string`
+- **Default**: `"/var/lib/git-token-broker/sockets/web/web.sock"`
+- **Read-only**: yes
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
 
 ### `my.gitea`
 
@@ -2593,6 +2900,62 @@ Host paths or volume globs job containers are permitted to mount.
 
 ### `my.hermesCoordinator`
 
+#### `my.hermesCoordinator.androidSdkDir`
+
+Optional shared read-only Android SDK root exported via ANDROID_HOME and ANDROID_SDK_ROOT.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.autoLockConsole`
+
+Whether to enable locking the physical console on GUI login when Hermes owns /dev/console.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.colima.cpus`
+
+CPU count for Hermes's isolated Colima VM.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `4`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.colima.disk`
+
+Disk size in GiB for Hermes's isolated Colima VM.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `40`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.colima.enable`
+
+Whether to enable isolated Colima Docker VM under the Hermes user (gvproxy user-mode networking).
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.colima.memory`
+
+Memory in GiB for Hermes's isolated Colima VM.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `4`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.enable`
 
 Whether to enable the Hermes coding coordinator.
@@ -2602,9 +2965,36 @@ Whether to enable the Hermes coding coordinator.
 - **Example**: `true`
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.extraAgentsMd`
+
+Optional push/credential guidance appended to the generated AGENTS.md.
+
+- **Type**: `strings concatenated with "\n"`
+- **Default**: `""`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.extraPackages`
+
+Extra Nix packages exposed on the Hermes user's PATH.
+
+- **Type**: `list of package`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.extraPathDirs`
+
+Additional binary directories appended to the Hermes PATH (e.g. /opt/homebrew/bin).
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.gid`
 
-GID for the dedicated Hermes service group.
+GID for the dedicated Hermes group.
 
 - **Type**: `signed integer`
 - **Default**: `450`
@@ -2629,10 +3019,20 @@ Git user.name written to the coordinator account's .gitconfig.
 
 #### `my.hermesCoordinator.group`
 
-Dedicated macOS group for the Hermes daemon (isolated from staff).
+Dedicated macOS group for the Hermes coordinator (isolated from staff).
 
 - **Type**: `string`
 - **Default**: `"hermes"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.guiUser`
+
+Whether to enable backing Hermes with an interactive macOS GUI account (created via sysadminctl).
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
@@ -2718,7 +3118,7 @@ Private HTTPS origin served by Caddy.
 
 #### `my.hermesCoordinator.rex.enable`
 
-Run a persistent Rex server under the Hermes service user for local coding sessions.
+Run a persistent Rex server under the Hermes user for local coding sessions.
 
 - **Type**: `boolean`
 - **Default**: `true`
@@ -2743,7 +3143,7 @@ SOPS key for signing Webapp sessions.
 
 #### `my.hermesCoordinator.stateDir`
 
-Private 0700 home and state directory for the Hermes service user.
+Private 0700 home and state directory for the Hermes user.
 
 - **Type**: `string`
 - **Default**: `"/var/lib/hermes"`
@@ -2752,7 +3152,7 @@ Private 0700 home and state directory for the Hermes service user.
 
 #### `my.hermesCoordinator.uid`
 
-UID for the dedicated Hermes service user.
+UID for the dedicated Hermes user (use &gt;= 502 when guiUser is enabled).
 
 - **Type**: `signed integer`
 - **Default**: `450`
@@ -2761,7 +3161,7 @@ UID for the dedicated Hermes service user.
 
 #### `my.hermesCoordinator.user`
 
-Dedicated hidden macOS user running the Hermes daemon.
+Dedicated macOS user running the Hermes coordinator.
 
 - **Type**: `string`
 - **Default**: `"hermes"`

@@ -16,3 +16,4 @@ Architecture Decision Records capture settled trade-offs, security boundaries, a
 | 0007 | [Accepted root-equivalent access](/decisions/0007-accepted-root-equivalents/)                                              | Accepted                      | 2026-11-15 |
 | 0008 | [Deploys log in as root with the admin key](/decisions/0008-deploys-log-in-as-root/)                                       | Accepted (Amended 2026-11-28) | 2026-11-16 |
 | 0009 | [hermes-agent keeps its own nixpkgs](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)                                  | Accepted                      | 2026-11-21 |
+| 0010 | [Bare-metal Hermes GUI user and zero-touch boot on pp-ms1](/decisions/0010-pp-ms1-bare-metal-hermes-gui-user/)             | Accepted                      | 2026-11-29 |

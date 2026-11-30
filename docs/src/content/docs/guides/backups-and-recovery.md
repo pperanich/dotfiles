@@ -21,7 +21,8 @@ The Google Drive tier is configured in `modules/services/backup/restic-gdrive.ni
 - **`pp-router1`**: Sends the same paths and excludes to Google Drive as its Borg job after `sqlite-snapshot` (`my.backup.autoDetectSqlite` + `my.backup.sqliteDatabases` using `pkgs/sqlite-snapshot`'s `sqlite3 ... "VACUUM INTO"`). Self-registering NixOS modules also append to `my.backup.sqliteDatabases` when `autoDetectSqlite = true`.
 - **`pp-wsl1`**: Backs up `/home/pperanich` (excluding caches and build outputs).
 - **`pp-rpi1`**: Imports the module; disabled until re-imaged.
-- **Darwin workstations (`pp-ml1`, `pp-ms1`)**: Not covered by this Linux tier (tracked separately in [Backlog](/reference/backlog/)).
+- **`pp-ms1` (Darwin)**: Uses `modules/services/backup/darwin-restic-gdrive.nix` and `pkgs/restic-gdrive-darwin` (a CDHash-stable ad-hoc-signed `ResticGDriveBackup.app` TCC wrapper that invokes `/etc/restic-gdrive/run` at `04:15`). Runs `sqlite-snapshot` for `hermes`'s `state.db` before backing up `/var/backups/sqlite`, `~hermes/.hermes`, and `/var/lib/git-token-broker/state`, probes with lock-free `restic cat config` (`initialize = false`), prunes, and checks `2%`. Grant **Full Disk Access** to `/Library/Application Support/ResticGDriveBackup/ResticGDriveBackup.app` in System Settings if adding TCC-protected `~/Documents` paths.
+- **`pp-ml1` (Darwin)**: Portable laptop; relies on git and cloud sync rather than scheduled Restic runs.
 
 Every Restic run prunes to 7 daily, 4 weekly, and 12 monthly snapshots and verifies 2% of repository data (`restic check --read-data-subset=2%`).
 

@@ -15,13 +15,14 @@
           sqlite-snapshot
           webos-devmode-renew
           webos-tv
+          git-token-broker
           ;
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         inherit (pkgs) udp-broadcast-relay-redux;
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-        inherit (pkgs) sketchybar-helpers;
+        inherit (pkgs) sketchybar-helpers macos-lock-screen restic-gdrive-darwin;
       };
 
       apps.install = {

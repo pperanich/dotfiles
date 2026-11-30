@@ -27,8 +27,6 @@ Open work across the repository. Remove items when complete, and record dropped 
 ## Larger Pieces
 
 - **NAS disk encryption**: Starts from local branch `nas-zfs-encryption`. Fix its migration script so it does not leave the space reservation dropped with a partial copy if the baseline copy fails, and rehearse on a throwaway pool first.
-- **macOS backup**: Starts from local branch `darwin-drive-backup`. Fix its script so it does not run `restic init` on any failed repository probe (where a stale lock would stop backups).
-- **Privilege-separated `git-token-broker` (Phase 2 for Hermes)**: Standalone broker daemon (`pkgs/git-token-broker`) running under its own unprivileged macOS user holding a GitHub App `.pem` and Gitea credentials unreadable by `hermes`. Hermes proposes `{ forge, repo, permissions, ttl, reason }` over a local socket; you approve, narrow, or reject with feedback via a separate Caddy-authenticated review page (or `pperanich` CLI), and the broker mints only the approved short-lived scoped token.
 - **`pp-rpi1` bring-up**: Re-image `pp-rpi1`, add its deploy node to `modules/flake-parts/deploy.nix`, and decide where its closures build.
 - **Rex on `pp-ml1` over the tailnet**: Revisit when Headscale 0.30.0 lands `tailscale cert` and HTTPS `tailscale serve` ([juanfont/headscale#3554](https://github.com/juanfont/headscale/pull/3554)), which the Rex Mac app's built-in Tailscale requires. Requires `dns.base_domain` to become a public domain (renaming `<host>.pp-ts`) and a DNS-01 provider (Cloudflare is built in). Linux hosts keep their `tailnet://` listener because `Serve` cannot identify tagged callers.
 

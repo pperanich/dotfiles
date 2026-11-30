@@ -1,8 +1,88 @@
-# The real router and NAS configs, checked for the Borg tier's structure.
-{ config, lib, ... }:
+# The real router, NAS, and Darwin configs, checked for backup and broker structure.
+{
+  inputs,
+  config,
+  lib,
+  ...
+}:
 let
   routerBackupEval = config.flake.nixosConfigurations.pp-router1;
   nasBackupEval = config.flake.nixosConfigurations.pp-nas1;
+  ms1Eval = config.flake.darwinConfigurations.pp-ms1;
+
+  # Synthetic Darwin eval exercising backup, gitTokenBroker, and caddyDns01 with enable = true.
+  darwinEnabledEval = inputs.darwin.lib.darwinSystem {
+    specialArgs = {
+      inherit inputs;
+      inherit (config.flake) lib modules;
+      outputs = config.flake;
+    };
+    modules = [
+      config.flake.modules.darwin.sops
+      config.flake.modules.darwin.cloudflareCredentials
+      config.flake.modules.darwin.caddyDns01
+      config.flake.modules.darwin.hermesCoordinator
+      config.flake.modules.darwin.gitTokenBroker
+      config.flake.modules.darwin.backup
+      {
+        networking.hostName = "darwin-check";
+        nixpkgs = {
+          hostPlatform = "aarch64-darwin";
+          overlays = builtins.attrValues (import ../../overlays { inherit inputs; });
+        };
+        system.stateVersion = 6;
+        sops = {
+          defaultSopsFile = lib.mkForce ../../sops/machines/pp-ms1.yaml;
+          validateSopsFiles = lib.mkForce false;
+        };
+        my = {
+          cloudflare.enable = true;
+          caddyDns01 = {
+            enable = true;
+            secrets = [ "git-broker/basic-auth" ];
+          };
+          hermesCoordinator = {
+            enable = true;
+            guiUser = true;
+            autoLockConsole = true;
+            uid = 502;
+            gid = 502;
+            stateDir = "/Users/hermes";
+            model = "gpt-6-sol";
+            publicUrl = "https://hermes.example.test";
+            username = "operator";
+            passwordHashSecret = "hermes/web-password-hash";
+            signingKeySecret = "hermes/web-signing-key";
+            gitUserName = "Test";
+            gitUserEmail = "test@example.test";
+          };
+          gitTokenBroker = {
+            enable = true;
+            web = {
+              publicUrl = "https://git-broker.example.test";
+              csrfSecret = "git-broker/csrf-secret";
+            };
+            github = {
+              enable = true;
+              appId = "12345";
+              installationId = 67890;
+              privateKeySecret = "git-broker/github-private-key";
+              allowedRepos = [ "owner/repo" ];
+            };
+          };
+          backup.googleDrive = {
+            enable = true;
+            passwordSecret = "restic-gdrive-password";
+            rcloneConfigSecret = "rclone-gdrive-conf";
+            paths = [
+              "/var/backups/sqlite"
+              "/Users/hermes/.hermes"
+            ];
+          };
+        };
+      }
+    ];
+  };
 
   nasRepo = nasBackupEval.config.services.borgbackup.repos.pp-router1;
 
@@ -16,13 +96,41 @@ let
       nasBackupEval.config.systemd.services.borgbackup-repo-pp-router1.unitConfig.RequiresMountsFor == [
         "/tank/backups/borg/pp-router1"
       ]
-    ) "NAS Borg repo unit does not require the repository mount";
+    ) "NAS Borg repo unit does not require the repository mount"
+    && lib.assertMsg (
+      !ms1Eval.config.my.backup.googleDrive.initialize
+    ) "pp-ms1 backup must keep initialize = false"
+    && lib.assertMsg (
+      ms1Eval.config.my.backup.sqliteDatabases ? hermes
+    ) "pp-ms1 hermesCoordinator did not register its SQLite DB with my.backup.sqliteDatabases"
+    && lib.assertMsg (
+      darwinEnabledEval.config.my.backup.sqliteDatabases.hermes == "/Users/hermes/.hermes/state.db"
+    ) "darwin synthetic eval did not register /Users/hermes/.hermes/state.db"
+    && lib.assertMsg (
+      darwinEnabledEval.config.launchd.daemons ? git-token-broker
+    ) "darwin synthetic eval missing git-token-broker daemon"
+    && lib.assertMsg (
+      darwinEnabledEval.config.my.gitTokenBroker.web.socketPath
+      == "/var/lib/git-token-broker/sockets/web/web.sock"
+    ) "git-token-broker review UI must bind persistent Unix web.sock"
+    && lib.assertMsg (
+      !(builtins.elem darwinEnabledEval.config.my.gitTokenBroker.requesterUid darwinEnabledEval.config.my.gitTokenBroker.web.allowedUids)
+    ) "git-token-broker web.allowedUids must exclude requesterUid"
+    && lib.assertMsg (
+      darwinEnabledEval.config.my.caddyDns01.placeholders."git-broker/basic-auth"
+      == "{$CADDY_SECRET_GIT_BROKER_BASIC_AUTH}"
+    ) "darwin caddyDns01 placeholder mismatch"
+    && lib.assertMsg (
+      darwinEnabledEval.config.launchd.daemons ? restic-gdrive
+    ) "darwin synthetic eval missing restic-gdrive daemon";
 
   evalSummary = builtins.unsafeDiscardStringContext (
     builtins.toJSON {
       inherit assertionsPassed;
       routerToplevel = routerBackupEval.config.system.build.toplevel.drvPath;
       nasToplevel = nasBackupEval.config.system.build.toplevel.drvPath;
+      ms1Toplevel = ms1Eval.config.system.build.toplevel.drvPath;
+      darwinSyntheticToplevel = darwinEnabledEval.config.system.build.toplevel.drvPath;
     }
   );
 in
@@ -78,6 +186,78 @@ in
 
               leftovers=$(find "$snap" missing-out -name '*.tmp')
               [ -z "$leftovers" ] || fail "temporary files left: $leftovers"
+
+              touch "$out"
+            '';
+      }
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+        restic-gdrive-darwin-test =
+          pkgs.runCommand "restic-gdrive-darwin-test"
+            {
+              nativeBuildInputs = [
+                pkgs.restic-gdrive-darwin
+                pkgs.sqlite
+              ];
+            }
+            ''
+              set -euo pipefail
+              fail() { echo "FAIL: $*" >&2; exit 1; }
+              work="$(mktemp -d)"
+              cd "$work"
+
+              printf 'secret-pass\n' > pass
+              printf '[gdrive]\ntype = drive\n' > rclone.conf
+              mkdir -p data
+              sqlite3 data/state.db "CREATE TABLE k(v TEXT); INSERT INTO k VALUES('ok');"
+
+              cat > mock-restic <<'EOF'
+              #!/usr/bin/env bash
+              printf '%s\n' "$*" >> "$MOCK_LOG"
+              if [[ "$*" == *" cat config"* && "''${MOCK_FAIL_PROBE:-0}" == "1" ]]; then
+                exit 10
+              fi
+              exit 0
+              EOF
+              chmod +x mock-restic
+
+              export RESTIC_BIN="$work/mock-restic"
+              export RESTIC_REPOSITORY="rclone:gdrive:restic-backups/test"
+              export RESTIC_PASSWORD_FILE="$work/pass"
+              export RCLONE_CONFIG="$work/rclone.conf"
+              export RCLONE_SERVE_ARGS="serve restic --stdio"
+              export RESTIC_CACHE_DIR="$work/cache"
+              export STATUS_FILE="$work/status"
+              export SQLITE_BACKUP_DIR="$work/sqlite-out"
+              export SQLITE_SNAPSHOT_SPECS="hermes=$work/data/state.db"
+              export BACKUP_PATHS="$work/sqlite-out"
+              export BACKUP_EXCLUDES=".cache"
+              export PRUNE_OPTS="--keep-daily 7"
+              export CHECK_READ_DATA_SUBSET="2%"
+              export NOTIFY_CONSOLE="0"
+
+              # Case 1: failed probe with INITIALIZE=0 must never call restic init.
+              export MOCK_LOG="$work/log1"
+              export INITIALIZE="0"
+              export MOCK_FAIL_PROBE="1"
+              if restic-gdrive-backup 2>err1; then
+                fail "expected non-zero exit on failed probe with INITIALIZE=0"
+              fi
+              if grep -q ' init' "$MOCK_LOG"; then
+                fail "restic init was called despite INITIALIZE=0: $(cat "$MOCK_LOG")"
+              fi
+              grep -q 'exit_code=10' "$STATUS_FILE" || fail "expected exit_code=10 in status: $(cat "$STATUS_FILE")"
+
+              # Case 2: healthy probe runs sqlite-snapshot -> backup -> unlock -> forget --prune -> check.
+              export MOCK_LOG="$work/log2"
+              export MOCK_FAIL_PROBE="0"
+              restic-gdrive-backup
+              [ "$(sqlite3 "$work/sqlite-out/hermes.sqlite3" 'PRAGMA integrity_check')" = ok ] || fail "sqlite snapshot invalid"
+              grep -q ' cat config' "$MOCK_LOG" || fail "missing cat config probe"
+              grep -q ' backup ' "$MOCK_LOG" || fail "missing backup command"
+              grep -q ' unlock' "$MOCK_LOG" || fail "missing unlock command"
+              grep -q ' forget --prune --keep-daily 7' "$MOCK_LOG" || fail "missing forget --prune command"
+              grep -q ' check --read-data-subset=2%' "$MOCK_LOG" || fail "missing post-backup check"
+              grep -q 'exit_code=0' "$STATUS_FILE" || fail "expected exit_code=0 in status"
 
               touch "$out"
             '';

@@ -16,4 +16,7 @@
   dotfiles-sync = pkgs.callPackage ./dotfiles-sync { };
   webos-devmode-renew = pkgs.callPackage ./webos-devmode-renew { };
   webos-tv = pkgs.callPackage ./webos-tv { };
+  macos-lock-screen = pkgs.callPackage ./macos-lock-screen { };
+  git-token-broker = pkgs.callPackage ./git-token-broker { };
+  restic-gdrive-darwin = pkgs.callPackage ./restic-gdrive-darwin { };
 }

@@ -3,7 +3,7 @@ title: AI Agents (Hermes)
 description: Isolated Hermes Agent coordinator on pp-ms1 with local M5 Max coding, macOS pf egress confinement, split-horizon Caddy TLS, and a Linux Rex worker on pp-wsl1.
 ---
 
-Hermes (`modules/services/hermes-coordinator.nix`) runs on `pp-ms1` (Mac Studio M5 Max) as an isolated, hidden macOS service user (`hermes:hermes`) behind a local Darwin Caddy DNS-01 reverse proxy (`https://hermes.prestonperanich.com`). It executes macOS / Apple Silicon coding tasks locally in `~/repos` and dispatches Linux, NixOS, Docker, or KVM tasks over Rex to `hermes-worker` on `pp-wsl1`. OpenClaw has been retired.
+Hermes (`modules/services/hermes-coordinator.nix`) runs on `pp-ms1` (Mac Studio M5 Max) as an isolated Standard macOS GUI user (`hermes:hermes`, UID/GID `502`, non-`staff`, non-`admin`) behind a local Darwin Caddy DNS-01 reverse proxy (`https://hermes.prestonperanich.com`), paired with a privilege-separated `git-token-broker` (`_git-broker`, UID/GID `451`, `https://git-broker.prestonperanich.com`). It runs macOS, Apple Silicon, iOS Simulator, Android HVF Emulator, and isolated Colima Docker tasks locally in `~/repos`, and dispatches Linux/NixOS/KVM tasks over Rex to `hermes-worker` on `pp-wsl1`. See [decision 0010](/decisions/0010-pp-ms1-bare-metal-hermes-gui-user/).
 
 ## Architecture
 
@@ -11,11 +11,13 @@ Hermes (`modules/services/hermes-coordinator.nix`) runs on `pp-ms1` (Mac Studio 
 flowchart LR
   Client["Phone / Browser\n(LAN or Tailnet)"]
   RCaddy["pp-router1 Caddy :443\n(Tailnet TLS re-proxy)"]
-  MCaddy["pp-ms1 Caddy :443\n(DNS-01, strips -X-Forwarded-Prefix)"]
+  MCaddy["pp-ms1 Caddy :443\n(admin off, DNS-01 + basic_auth on git-broker)"]
 
   subgraph MS1["pp-ms1 (10.0.0.50, tag:agent-host) — Isolated Coordinator"]
-    Hermes["ai.hermes.gateway (uid 450)\n127.0.0.1:9480\n/var/lib/hermes/{.hermes,workspace,repos}"]
-    PF["macOS pf anchor (uid 450 / hermes)\nAllow: DNS, 100.64.0.4:7297, WAN\nBlock: LAN & other Tailnet"]
+    Hermes["ai.hermes.gateway (LaunchDaemon, uid 502)\n127.0.0.1:9480\n~hermes/{.hermes,workspace,repos}"]
+    Rex["org.nixos.hermes-rex + colima (gui/502 Aqua)\nSimulator, XCUITest, Android HVF, gvproxy Docker"]
+    Broker["_git-broker (uid 451)\nLOCAL_PEERCRED req/adm/web sockets\n+ lease-enforcing Gitea proxy (:9486)"]
+    PF["macOS pf anchor (uid 502 / hermes)\nAllow: DNS, 100.64.0.4:7297, WAN\nBlock: LAN & other Tailnet"]
   end
 
   ACL["Headscale ACL\ntag:agent-host -> 100.64.0.4:7297"]
@@ -27,21 +29,28 @@ flowchart LR
   Client -->|"LAN A -> 10.0.0.50"| MCaddy
   Client -->|"Tailnet AAAA -> router"| RCaddy -->|"TLS re-proxy"| MCaddy
   MCaddy -->|"127.0.0.1:9480"| Hermes
-  Hermes -->|"Local M5 Max coding\n(codex in ~/repos)"| Hermes
+  MCaddy -->|"unix web.sock (UID 0 only)"| Broker
+  Hermes -->|"Local Unix socket"| Rex
+  Rex -->|"git-broker exec"| Broker
   Hermes -->|"rex -S http://hermes-worker@100.64.0.4:7297"| PF --> ACL --> HWorker
 ```
 
-- **Coordinator on `pp-ms1`**:
-  - **Hermes** (`hermes-agent` `v0.23.3`, [decision 0009](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)) runs as a system `launchd.daemon` (`Label = "ai.hermes.gateway"`) under dedicated hidden user `hermes:hermes` (UID/GID `450`, excluded from `staff`, `admin`, and `trusted-users`), listening on **`127.0.0.1:9480`**. Its runtime version is derived automatically from `flake.lock` so `/api/status` and clients such as Hermux see the exact release tag rather than upstream's `0.0.0` placeholder.
-  - **Local Rex server (`org.nixos.hermes-rex`)**: Runs persistently as `hermes:hermes` on its default local Unix socket (so local M5 Max coding sessions survive gateway restarts) plus `tailnet://:7298` (`--tailnet-allow-identified`) for live observation and takeover from `pp-ml1` or `pp-iphone1` (`rex -S pp-ms1-hermes`), or locally via `sudo hermes-ctl rex ...`.
-  - **Filesystem isolation**: Your macOS home directory (`~`) is `0750 pperanich:staff`, blocking `hermes` from traversing your root deploy SSH key (`~/.ssh/id_ed25519`), age key (`~/.config/sops/age/`), Keychain, and personal files. State, workspace, logs, and clones live in `0700 /var/lib/hermes/{.hermes,workspace,logs,repos}`.
+- **Coordinator & Aqua GUI session on `pp-ms1`**:
+  - **Hermes** (`hermes-agent` `v0.23.3`, [decision 0009](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)) runs as a system `launchd.daemon` (`Label = "ai.hermes.gateway"`) under `hermes:hermes` (UID/GID `502`, excluded from `staff`, `admin`, and `trusted-users`) listening on **`127.0.0.1:9480`**, with `HERMES_SUPERVISED_CHILD=1`, `auth.adopt_external_logins: false`, `security.allow_lazy_installs: false`, and `browser.auto_local_for_private_urls: false`. Its runtime version is derived automatically from `flake.lock`.
+  - **Local Rex server (`org.nixos.hermes-rex`) & Aqua session (`gui/502`)**: Installed into `~hermes/Library/LaunchAgents/org.nixos.hermes-rex.plist` (`LimitLoadToSessionType = "Aqua"`), listening on its local Unix socket plus `tailnet://:7298` (`--tailnet-allow-identified`, `rex -S pp-ms1-hermes`). Running inside `gui/502` gives every Rex pane native access to WindowServer, `CoreSimulatorService` (`xcrun simctl`, `xcodebuild test`, `XCUITest`), and Apple Silicon HVF Android Emulator.
+  - **Zero-touch boot with console lock**: `pp-ms1` runs with FileVault off and macOS Automatic Login set to non-admin `hermes`, paired with `~hermes/Library/LaunchAgents/org.nixos.hermes-screen-lock.plist` (`pkgs/macos-lock-screen`), which checks `/dev/console` ownership and calls `SACLockScreenImmediate` immediately after boot login so the monitor stays locked while `gui/502` runs in the background ([decision 0010](/decisions/0010-pp-ms1-bare-metal-hermes-gui-user/)).
+  - **Shared read-only toolchains & isolated Colima**: `/Applications/Xcode.app`, `/opt/homebrew`, `/nix/store`, and `/Library/Android/sdk` (`0755 pperanich:wheel`) are shared read-only with `hermes`; only mutable AVD overlays (`~/.android/avd`), clones (`~/repos`), and caches live in `0700 ~hermes`. `org.nixos.hermes-colima` runs a separate `4` CPU / `4 GiB` Colima VM mounting only `~/colima-shared` and `~/repos` with `network.address: false` (`gvproxy` running as UID `502`) so container egress stays inside `pf` confinement.
+  - **Filesystem & Apple signing boundary**: Your macOS home directory (`~`, `0750 pperanich:staff`) blocks `hermes` from reading `~/.ssh`, `~/.config/sops/age/`, personal Keychain, Apple ID sessions, or Fastlane Match certs. Hermes holds zero Apple signing keys; `pperanich` runs signed TestFlight and release archives on `pp-ms1`.
   - **Network isolation (two layers)**:
-    1. **macOS `pf` anchor (`org.homelab.hermes-egress`)**: Matches outbound packets from UID `450` (`hermes`) and blocks all private LAN and Tailscale ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10`, `fd7a:115c:a1e0::/48`) except DNS (`10.0.0.1`, `fd12:3456:789a:bcde::1`, `100.100.100.100` port `53`), `pp-wsl1` Rex (`100.64.0.4:7297`), and public internet egress.
-    2. **Headscale `tag:agent-host`**: `pp-ms1` is tagged `tag:agent-host` instead of `tag:admin`, so even without `pf`, `pp-router1`, `pp-nas1`, and `pp-wsl1` never admit `pp-ms1` to keyless `pperanich` Rex sessions. `pp-wsl1` admits `tailscale:tag:agent-host` strictly to `hermes-worker`.
-  - **Local Caddy DNS-01 (`pp-ms1`)**: `launchd.daemons.caddy` (`modules/services/caddy-dns01.nix`) terminates TLS on `10.0.0.50:443`, strips `-X-Forwarded-Prefix`, trusts `127.0.0.1`, `::1`, and `10.0.0.1` (`pp-router1` tailnet re-proxy), and forwards to `127.0.0.1:9480`.
+    1. **macOS `pf` anchor (`org.homelab.hermes-egress`)**: Matches outbound packets from UID `502` (`hermes`) and blocks all private LAN and Tailscale ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10`, `fd7a:115c:a1e0::/48`) except DNS (`10.0.0.1`, `fd12:3456:789a:bcde::1`, `100.100.100.100` port `53`), `pp-wsl1` Rex (`100.64.0.4:7297`), and public internet egress.
+    2. **Headscale `tag:agent-host`**: `pp-ms1` is tagged `tag:agent-host` instead of `tag:admin`, so `pp-router1`, `pp-nas1`, and `pp-wsl1` never admit `pp-ms1` to keyless `pperanich` Rex sessions. `pp-wsl1` admits `tailscale:tag:agent-host` strictly to `hermes-worker`.
+- **Privilege-separated `git-token-broker` (`modules/services/git-token-broker.nix`, `pkgs/git-token-broker`)**:
+  - Runs as dedicated hidden macOS user `_git-broker:_git-broker` (UID/GID `451`, `0700 /var/lib/git-token-broker/state`), holding the GitHub App `.pem` and Gitea `hermes-bot` credentials (`0400`, unreadable by `hermes`).
+  - Exposes three kernel-verified (`LOCAL_PEERCRED`) Unix sockets under persistent `/var/lib/git-token-broker/sockets/` (surviving macOS `/var/run` wipes): `req/request.sock` (`0750 _git-broker:hermes`, UID `502` only), `adm/admin.sock` (`0750 _git-broker:admin`, `root`/`pperanich` only), and `web/web.sock` (`0750 _git-broker:wheel`, Caddy UID `0` only, fronted by Caddy `basic_auth` with `admin off` at `https://git-broker.prestonperanich.com`).
+  - Hermes requests scoped, short-lived grants via `git-broker exec --forge <github|gitea> --repo <owner/repo> --perm contents:write,pull_requests:write --ttl 15m --reason "..." -- <cmd>`. You approve, narrow permissions/TTL, or reject with feedback from the web UI or `git-broker` admin CLI; tokens are redeemed once in memory, never written to disk, and revoked automatically on command exit, `SIGINT`/`SIGTERM`, TTL expiry, or daemon shutdown.
+  - For Gitea, `_git-broker` never hands out an account-wide Gitea PAT: it issues a broker-local token bound to `(repo, approvedPermissions, expiresAt)` enforced by its own loopback HTTP proxy (`127.0.0.1:9486`), restricting Smart HTTP (`git-receive-pack` requires `contents:write`) and repo-scoped `/api/v1/repos/<owner>/<repo>/{pulls,issues}` calls strictly to the approved repository while injecting `hermes-bot` credentials only on the `_git-broker -> Gitea` hop.
 - **Coding workspaces (`~/repos`) and remote Linux worker (`pp-wsl1`)**:
-  - Both `/var/lib/hermes/.gitconfig` on `pp-ms1` and `/home/hermes-worker/.gitconfig` on `pp-wsl1` set your commit identity (`Preston Peranich <pperanich@gmail.com>`).
-  - Neither host holds push credentials yet (clone over HTTPS into `~/repos` and report diffs; a privilege-separated `git-token-broker` is tracked in [Backlog](/reference/backlog/)).
+  - Both `~hermes/.gitconfig` on `pp-ms1` and `/home/hermes-worker/.gitconfig` on `pp-wsl1` set your commit identity (`Preston Peranich <pperanich@gmail.com>`).
   - `hermes-worker` on `pp-wsl1` keeps `homeMode = "0700"`, no extra Unix groups, `systemd.tmpfiles.rules` ACL-denying `/run/WSL` and `/mnt`, `umask=077` on Windows mounts, and `guiApplications=false` in `home/.wslconfig`.
 
 ## First Sign-In and Provider Auth
@@ -78,10 +87,11 @@ Hermes, local `codex` on `pp-ms1`, and `hermes-worker` on `pp-wsl1` share one Ch
 Run on `pp-ms1` to verify launchd health, filesystem confinement, `pf` egress rules, and `pp-wsl1` Rex admission:
 
 ```sh
-# Daemons and PF anchor
+# Daemons, Aqua GUI session, and PF anchor
 sudo launchctl print system/ai.hermes.gateway
-sudo launchctl print system/org.nixos.hermes-rex
 sudo launchctl print system/org.nixos.caddy
+sudo launchctl print system/org.nixos.git-token-broker
+hermes-ctl gui-status
 sudo pfctl -a org.homelab.hermes-egress -sr
 
 # Filesystem isolation (must be Permission denied)
@@ -112,7 +122,7 @@ rm -r "$d"
 ## Credentials, State, and Recovery
 
 - **Web auth secrets**: `sops-nix` renders `/run/secrets/rendered/hermes-web.env` (`0400 hermes:hermes`) from `hermes/web-password-hash` and `hermes/web-signing-key` in `sops/machines/pp-ms1.yaml` (`hermes/web-password-recovery` stays encrypted in SOPS). Rotate the recovery password and scrypt verifier together, then restart with `sudo launchctl kickstart -k system/ai.hermes.gateway`.
-- **Logs & state**: State and `state.db` live under `/var/lib/hermes/.hermes`; launchd logs write to `/var/lib/hermes/logs/gateway.{stdout,stderr}.log`.
-- **Backups**: `pp-ms1` does not yet have the automated Linux Restic backup tier (tracked in [Backlog](/reference/backlog/)), and `pp-wsl1`'s Restic job covers `/home/pperanich` only. Keep accepted code in git repositories and reconcile restored worker IDs against live Rex panes before resuming dispatch.
+- **Logs & state**: State and `state.db` live under `~hermes/.hermes`; launchd logs write to `~hermes/logs/{gateway,rex,colima}.{stdout,stderr}.log`.
+- **Backups**: `modules/services/backup/darwin-restic-gdrive.nix` backs up `pp-ms1`'s Hermes state (with online WAL snapshot of `state.db` via `sqlite-snapshot`) and `git-token-broker` audit state to Google Drive once enabled. Keep accepted code in git repositories and reconcile restored worker IDs against live Rex panes before resuming dispatch.
 
 Related docs: [Networking & Exposure](/architecture/networking-and-exposure/), [Tailnet & Remote Access](/architecture/tailnet-and-remote-access/), [Secrets & Key Management](/guides/secrets/), [Backups & Recovery](/guides/backups-and-recovery/), [`my.hermesCoordinator` Options](/reference/generated/options-services/#myhermescoordinator).

@@ -352,7 +352,10 @@ in
           "hass"
         ]
         # Split-horizon: LAN clients resolve pp-ms1 services directly to 10.0.0.50.
-        ++ [ "${mkSub "hermes"}. A 10.0.0.50" ]
+        ++ map (sub: "${mkSub sub}. A 10.0.0.50") [
+          "hermes"
+          "git-broker"
+        ]
         # Router-terminated vhosts: public DNS is AAAA-only (the tailnet ULA) so
         # off-net tailnet clients aren't poisoned by an unroutable A. LAN
         # clients need a v4 answer though — an AAAA-only name backed by a ULA is

@@ -77,6 +77,9 @@ in
                   provider = "openai-codex";
                   default = cfg.model;
                 };
+                auth.adopt_external_logins = false;
+                security.allow_lazy_installs = false;
+                browser.auto_local_for_private_urls = false;
                 webapp = {
                   enabled = true;
                   host = "127.0.0.1";
@@ -106,6 +109,7 @@ in
               restartTriggers = [ (pkgs.writeText "hermes-settings.json" (builtins.toJSON service.settings)) ];
               # The terminal tool runs as this user; hide NAS data (media, phone backups, other services' state).
               serviceConfig = {
+                Environment = [ "HERMES_SUPERVISED_CHILD=1" ];
                 InaccessiblePaths = [ "-/tank" ];
                 TemporaryFileSystem = "/var/lib:ro";
                 BindPaths = [ service.stateDir ];
@@ -127,6 +131,7 @@ in
       {
         config,
         lib,
+        options,
         pkgs,
         ...
       }:
@@ -161,24 +166,57 @@ in
         workspaceDir = "${cfg.stateDir}/workspace";
         reposDir = "${cfg.stateDir}/repos";
         logDir = "${cfg.stateDir}/logs";
+        launchAgentsDir = "${cfg.stateDir}/Library/LaunchAgents";
+        colimaSharedDir = "${cfg.stateDir}/colima-shared";
+        colimaConfigDir = "${cfg.stateDir}/.config/colima/default";
+        colimaSocket = "${cfg.stateDir}/.colima/default/docker.sock";
+
+        colimaPackages = lib.optionals cfg.colima.enable [
+          pkgs.colima
+          pkgs.docker-client
+          pkgs.docker-compose
+          pkgs.docker-credential-helpers
+        ];
 
         runtimePath =
-          lib.makeBinPath [
-            hermesPkg
-            codexPkg
-            rexPkg
-            pkgs.git
-            pkgs.ripgrep
-            pkgs.bash
-            pkgs.coreutils
-          ]
+          lib.makeBinPath (
+            [
+              hermesPkg
+              codexPkg
+              rexPkg
+              pkgs.git
+              pkgs.ripgrep
+              pkgs.bash
+              pkgs.coreutils
+            ]
+            ++ colimaPackages
+            ++ cfg.extraPackages
+          )
+          + lib.optionalString (cfg.extraPathDirs != [ ]) (":" + lib.concatStringsSep ":" cfg.extraPathDirs)
           + ":/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+        sharedEnv = {
+          HOME = cfg.stateDir;
+          HERMES_HOME = hermesHome;
+          PATH = runtimePath;
+        }
+        // lib.optionalAttrs (cfg.androidSdkDir != null) {
+          ANDROID_HOME = cfg.androidSdkDir;
+          ANDROID_SDK_ROOT = cfg.androidSdkDir;
+          ANDROID_USER_HOME = "${cfg.stateDir}/.android";
+        }
+        // lib.optionalAttrs cfg.colima.enable {
+          DOCKER_HOST = "unix://${colimaSocket}";
+        };
 
         hermesConfig = (pkgs.formats.yaml { }).generate "hermes-config.yaml" {
           model = {
             provider = "openai-codex";
             default = cfg.model;
           };
+          auth.adopt_external_logins = false;
+          security.allow_lazy_installs = false;
+          browser.auto_local_for_private_urls = false;
           terminal.cwd = workspaceDir;
           webapp = {
             enabled = true;
@@ -210,9 +248,16 @@ in
             Record the checkout, Rex session, and block IDs with the task so you can reconnect
             before starting another worker.
             Report the tested revision and result to the originating chat.
-            Neither this host nor the remote worker has push credentials: clone over HTTPS into
-            ~/repos and report diffs instead of pushing.
           ''
+          + (
+            if cfg.extraAgentsMd != "" then
+              cfg.extraAgentsMd
+            else
+              ''
+                Neither this host nor the remote worker has push credentials: clone over HTTPS into
+                ~/repos and report diffs instead of pushing.
+              ''
+          )
         );
 
         rexServerArgs = [
@@ -242,6 +287,99 @@ in
           ''
         );
 
+        colimaYaml = (pkgs.formats.yaml { }).generate "hermes-colima.yaml" {
+          cpu = cfg.colima.cpus;
+          memory = cfg.colima.memory;
+          disk = cfg.colima.disk;
+          arch = "aarch64";
+          runtime = "docker";
+          autoActivate = true;
+          # User-mode gvproxy originates outbound sockets from cfg.uid so pf confines containers too.
+          network = {
+            address = false;
+            hostAddresses = false;
+          };
+          forwardAgent = false;
+          vmType = "vz";
+          mountType = "virtiofs";
+          sshConfig = false;
+          mounts = [
+            {
+              location = colimaSharedDir;
+              writable = true;
+            }
+            {
+              location = reposDir;
+              writable = true;
+            }
+          ];
+        };
+
+        hermesColimaLaunch = pkgs.writeShellScript "hermes-colima-launch" ''
+          set -euo pipefail
+          [ -f ${lib.escapeShellArg "${colimaConfigDir}/colima.yaml"} ] || exit 1
+          exec ${pkgs.colima}/bin/colima start --foreground --save-config=false --ssh-config=false
+        '';
+
+        mkPlist = name: attrs: pkgs.writeText name (lib.generators.toPlist { escape = true; } attrs);
+
+        rexAgentPlist = mkPlist "org.nixos.hermes-rex.plist" {
+          Label = "org.nixos.hermes-rex";
+          LimitLoadToSessionType = "Aqua";
+          ProgramArguments = [ "${hermesRexLaunch}" ];
+          WorkingDirectory = reposDir;
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 5;
+          ProcessType = "Interactive";
+          StandardOutPath = "${logDir}/rex.stdout.log";
+          StandardErrorPath = "${logDir}/rex.stderr.log";
+          EnvironmentVariables = sharedEnv;
+        };
+
+        lockAgentPlist = mkPlist "org.nixos.hermes-screen-lock.plist" {
+          Label = "org.nixos.hermes-screen-lock";
+          LimitLoadToSessionType = "Aqua";
+          ProgramArguments = [ "${lib.getExe pkgs.macos-lock-screen}" ];
+          RunAtLoad = true;
+          KeepAlive = false;
+          StandardErrorPath = "${logDir}/screen-lock.stderr.log";
+        };
+
+        colimaAgentPlist = mkPlist "org.nixos.hermes-colima.plist" {
+          Label = "org.nixos.hermes-colima";
+          LimitLoadToSessionType = "Aqua";
+          ProgramArguments = [ "${hermesColimaLaunch}" ];
+          WorkingDirectory = cfg.stateDir;
+          RunAtLoad = true;
+          KeepAlive.SuccessfulExit = false;
+          ThrottleInterval = 30;
+          StandardOutPath = "${logDir}/colima.stdout.log";
+          StandardErrorPath = "${logDir}/colima.stderr.log";
+          EnvironmentVariables = sharedEnv;
+        };
+
+        shellProfile = pkgs.writeText "hermes-profile" (
+          ''
+            export HOME=${lib.escapeShellArg cfg.stateDir}
+            export HERMES_HOME=${lib.escapeShellArg hermesHome}
+            export PATH=${lib.escapeShellArg runtimePath}
+          ''
+          + lib.optionalString (cfg.androidSdkDir != null) ''
+            export ANDROID_HOME=${lib.escapeShellArg cfg.androidSdkDir}
+            export ANDROID_SDK_ROOT=${lib.escapeShellArg cfg.androidSdkDir}
+            export ANDROID_USER_HOME=${lib.escapeShellArg "${cfg.stateDir}/.android"}
+          ''
+          + lib.optionalString cfg.colima.enable ''
+            export DOCKER_HOST=${lib.escapeShellArg "unix://${colimaSocket}"}
+          ''
+          + ''
+            if command -v mise >/dev/null 2>&1; then
+              eval "$(mise activate bash)"
+            fi
+          ''
+        );
+
         gitConfig = pkgs.writeText "hermes-gitconfig" ''
           [user]
             name = ${cfg.gitUserName}
@@ -264,14 +402,26 @@ in
           exec ${hermesPkg}/bin/hermes gateway run --replace --external-supervisor
         '';
 
+        envArgs = lib.concatLists (lib.mapAttrsToList (k: v: [ "${k}=${v}" ]) sharedEnv);
+
         hermesCtl = pkgs.writeShellScriptBin "hermes-ctl" ''
           set -euo pipefail
+          if [ "''${1:-}" = "gui-status" ]; then
+            echo "UID ${toString cfg.uid} Aqua session:"
+            /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1 && echo "  gui/${toString cfg.uid}: active" || echo "  gui/${toString cfg.uid}: INACTIVE"
+            /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 && echo "  org.nixos.hermes-rex: loaded" || echo "  org.nixos.hermes-rex: NOT loaded"
+            /usr/bin/xcode-select -p 2>/dev/null | sed 's/^/  xcode-select: /' || echo "  xcode-select: unset"
+            ${lib.optionalString (cfg.androidSdkDir != null) ''
+              [ -d ${lib.escapeShellArg cfg.androidSdkDir} ] && echo "  ANDROID_HOME: ${cfg.androidSdkDir} (present)" || echo "  ANDROID_HOME: ${cfg.androidSdkDir} (missing)"
+            ''}
+            ${lib.optionalString cfg.colima.enable ''
+              [ -S ${lib.escapeShellArg colimaSocket} ] && echo "  colima socket: ready" || echo "  colima socket: not listening"
+            ''}
+            exit 0
+          fi
           cd /
           exec /usr/bin/sudo -Hu ${lib.escapeShellArg cfg.user} \
-            /usr/bin/env \
-            HOME=${lib.escapeShellArg cfg.stateDir} \
-            HERMES_HOME=${lib.escapeShellArg hermesHome} \
-            PATH=${lib.escapeShellArg runtimePath} \
+            /usr/bin/env ${lib.escapeShellArgs envArgs} \
             /bin/sh -c 'cd "$1" && shift && exec "$@"' _ ${lib.escapeShellArg workspaceDir} "$@"
         '';
 
@@ -316,10 +466,30 @@ in
             : > /var/run/hermes-pf.enabled
           fi
         '';
+
+        installAndReloadAgent = label: srcPlist: reload: ''
+          dst=${lib.escapeShellArg "${launchAgentsDir}/${label}.plist"}
+          changed=0
+          if [ ! -f "$dst" ] || ! /usr/bin/cmp -s ${srcPlist} "$dst"; then
+            /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+              ${srcPlist} "$dst"
+            changed=1
+          fi
+          ${lib.optionalString reload ''
+            if /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1; then
+              if [ "$changed" -eq 1 ] || ! /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1; then
+                /bin/launchctl bootout gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || true
+                /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst"
+              fi
+            fi
+          ''}
+        '';
       in
       {
         options.my.hermesCoordinator = {
           enable = lib.mkEnableOption "the Hermes coding coordinator";
+          guiUser = lib.mkEnableOption "backing Hermes with an interactive macOS GUI account (created via sysadminctl)";
+          autoLockConsole = lib.mkEnableOption "locking the physical console on GUI login when Hermes owns /dev/console";
           model = mkOption {
             type = types.str;
             description = "Model ID for the ChatGPT subscription.";
@@ -350,6 +520,11 @@ in
             default = null;
             description = "Optional remote Rex login-server address for Linux coding tasks.";
           };
+          extraAgentsMd = mkOption {
+            type = types.lines;
+            default = "";
+            description = "Optional push/credential guidance appended to the generated AGENTS.md.";
+          };
           gitUserName = mkOption {
             type = types.str;
             description = "Git user.name written to the coordinator account's .gitconfig.";
@@ -361,33 +536,66 @@ in
           user = mkOption {
             type = types.str;
             default = "hermes";
-            description = "Dedicated hidden macOS user running the Hermes daemon.";
+            description = "Dedicated macOS user running the Hermes coordinator.";
           };
           group = mkOption {
             type = types.str;
             default = "hermes";
-            description = "Dedicated macOS group for the Hermes daemon (isolated from staff).";
+            description = "Dedicated macOS group for the Hermes coordinator (isolated from staff).";
           };
           uid = mkOption {
             type = types.int;
             default = 450;
-            description = "UID for the dedicated Hermes service user.";
+            description = "UID for the dedicated Hermes user (use >= 502 when guiUser is enabled).";
           };
           gid = mkOption {
             type = types.int;
             default = 450;
-            description = "GID for the dedicated Hermes service group.";
+            description = "GID for the dedicated Hermes group.";
           };
           stateDir = mkOption {
             type = types.str;
             default = "/var/lib/hermes";
-            description = "Private 0700 home and state directory for the Hermes service user.";
+            description = "Private 0700 home and state directory for the Hermes user.";
+          };
+          androidSdkDir = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "Optional shared read-only Android SDK root exported via ANDROID_HOME and ANDROID_SDK_ROOT.";
+          };
+          extraPathDirs = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+            description = "Additional binary directories appended to the Hermes PATH (e.g. /opt/homebrew/bin).";
+          };
+          extraPackages = mkOption {
+            type = types.listOf types.package;
+            default = [ ];
+            description = "Extra Nix packages exposed on the Hermes user's PATH.";
+          };
+          colima = {
+            enable = lib.mkEnableOption "isolated Colima Docker VM under the Hermes user (gvproxy user-mode networking)";
+            cpus = mkOption {
+              type = types.ints.positive;
+              default = 4;
+              description = "CPU count for Hermes's isolated Colima VM.";
+            };
+            memory = mkOption {
+              type = types.ints.positive;
+              default = 4;
+              description = "Memory in GiB for Hermes's isolated Colima VM.";
+            };
+            disk = mkOption {
+              type = types.ints.positive;
+              default = 40;
+              description = "Disk size in GiB for Hermes's isolated Colima VM.";
+            };
           };
           rex = {
             enable = lib.mkOption {
               type = types.bool;
               default = true;
-              description = "Run a persistent Rex server under the Hermes service user for local coding sessions.";
+              description = "Run a persistent Rex server under the Hermes user for local coding sessions.";
             };
             tailnetPort = mkOption {
               type = types.nullOr types.port;
@@ -430,16 +638,29 @@ in
         config = lib.mkIf cfg.enable (
           lib.mkMerge [
             {
+              assertions = [
+                {
+                  assertion = (!cfg.autoLockConsole) || cfg.guiUser;
+                  message = "my.hermesCoordinator.autoLockConsole requires guiUser = true.";
+                }
+                {
+                  assertion = (!cfg.colima.enable) || cfg.guiUser;
+                  message = "my.hermesCoordinator.colima.enable requires guiUser = true (Aqua LaunchAgent).";
+                }
+              ];
+
               users = {
                 knownGroups = [ cfg.group ];
-                knownUsers = [ cfg.user ];
                 groups.${cfg.group}.gid = cfg.gid;
+                knownUsers = lib.optionals (!cfg.guiUser) [ cfg.user ];
                 users.${cfg.user} = {
-                  inherit (cfg) uid gid;
                   home = cfg.stateDir;
+                  shell = "${pkgs.bash}/bin/bash";
+                }
+                // lib.optionalAttrs (!cfg.guiUser) {
+                  inherit (cfg) uid gid;
                   createHome = false;
                   isHidden = true;
-                  shell = "${pkgs.bash}/bin/bash";
                   description = "Hermes Agent Coordinator";
                 };
               };
@@ -461,30 +682,68 @@ in
                 };
               };
 
-              # Provision private state, config, and logs after user creation and before launchd starts.
-              system.activationScripts.users.text = lib.mkAfter ''
-                /usr/bin/install -d -m 0755 /var/lib
-                /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                  ${lib.escapeShellArg cfg.stateDir} \
-                  ${lib.escapeShellArg hermesHome} \
-                  ${lib.escapeShellArg "${hermesHome}/cron"} \
-                  ${lib.escapeShellArg "${hermesHome}/sessions"} \
-                  ${lib.escapeShellArg "${hermesHome}/logs"} \
-                  ${lib.escapeShellArg "${hermesHome}/memories"} \
-                  ${lib.escapeShellArg "${hermesHome}/plugins"} \
-                  ${lib.escapeShellArg workspaceDir} \
-                  ${lib.escapeShellArg reposDir} \
-                  ${lib.escapeShellArg logDir} \
-                  ${lib.escapeShellArg "${cfg.stateDir}/Library/Application Support/rex"} \
-                  ${lib.escapeShellArg "${cfg.stateDir}/.local/state/rex"}
-                /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                  ${hermesConfig} ${lib.escapeShellArg "${hermesHome}/config.yaml"}
-                /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                  ${pkgs.writeText "hermes-managed" "nix-darwin"} ${lib.escapeShellArg "${hermesHome}/.managed"}
-                /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-                  ${gitConfig} ${lib.escapeShellArg "${cfg.stateDir}/.gitconfig"}
-                /bin/ln -sfn ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
-              '';
+              # Provision private state, config, shell profiles, and logs after user creation.
+              system.activationScripts.users.text = lib.mkAfter (
+                lib.optionalString cfg.guiUser ''
+                  if ! /usr/bin/id -u ${lib.escapeShellArg cfg.user} >/dev/null 2>&1; then
+                    echo "hermesCoordinator: GUI user '${cfg.user}' missing; create via sysadminctl before switching." >&2
+                    exit 1
+                  fi
+                  actual_uid=$(/usr/bin/id -u ${lib.escapeShellArg cfg.user})
+                  actual_gid=$(/usr/bin/id -g ${lib.escapeShellArg cfg.user})
+                  if [ "$actual_uid" != "${toString cfg.uid}" ] || [ "$actual_gid" != "${toString cfg.gid}" ]; then
+                    echo "hermesCoordinator: '${cfg.user}' has $actual_uid:$actual_gid, expected ${toString cfg.uid}:${toString cfg.gid}." >&2
+                    exit 1
+                  fi
+                  if /usr/sbin/dseditgroup -o checkmember -m ${lib.escapeShellArg cfg.user} staff >/dev/null 2>&1 \
+                    || /usr/sbin/dseditgroup -o checkmember -m ${lib.escapeShellArg cfg.user} admin >/dev/null 2>&1; then
+                    echo "hermesCoordinator: '${cfg.user}' must not belong to staff or admin." >&2
+                    exit 1
+                  fi
+                ''
+                + ''
+                  /usr/bin/install -d -m 0755 /var/lib
+                  /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${lib.escapeShellArg cfg.stateDir} \
+                    ${lib.escapeShellArg hermesHome} \
+                    ${lib.escapeShellArg "${hermesHome}/cron"} \
+                    ${lib.escapeShellArg "${hermesHome}/sessions"} \
+                    ${lib.escapeShellArg "${hermesHome}/logs"} \
+                    ${lib.escapeShellArg "${hermesHome}/memories"} \
+                    ${lib.escapeShellArg "${hermesHome}/plugins"} \
+                    ${lib.escapeShellArg workspaceDir} \
+                    ${lib.escapeShellArg reposDir} \
+                    ${lib.escapeShellArg logDir} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/Library"} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/Library/Application Support"} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/Library/Application Support/rex"} \
+                    ${lib.escapeShellArg launchAgentsDir} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/.local"} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/.local/state"} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/.local/state/rex"} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/.android"}
+                  /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${hermesConfig} ${lib.escapeShellArg "${hermesHome}/config.yaml"}
+                  /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${pkgs.writeText "hermes-managed" "nix-darwin"} ${lib.escapeShellArg "${hermesHome}/.managed"}
+                  /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${gitConfig} ${lib.escapeShellArg "${cfg.stateDir}/.gitconfig"}
+                  /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${shellProfile} ${lib.escapeShellArg "${cfg.stateDir}/.bash_profile"}
+                  /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${shellProfile} ${lib.escapeShellArg "${cfg.stateDir}/.bashrc"}
+                  /bin/ln -sfn ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
+                ''
+                + lib.optionalString cfg.colima.enable ''
+                  /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${lib.escapeShellArg colimaSharedDir} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/.config"} \
+                    ${lib.escapeShellArg "${cfg.stateDir}/.config/colima"} \
+                    ${lib.escapeShellArg colimaConfigDir}
+                  /usr/bin/install -m 0600 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${colimaYaml} ${lib.escapeShellArg "${colimaConfigDir}/colima.yaml"}
+                ''
+              );
 
               launchd.daemons.hermes-agent = {
                 serviceConfig = {
@@ -500,16 +759,14 @@ in
                   ProcessType = "Background";
                   StandardOutPath = "${logDir}/gateway.stdout.log";
                   StandardErrorPath = "${logDir}/gateway.stderr.log";
-                  EnvironmentVariables = {
-                    HOME = cfg.stateDir;
-                    HERMES_HOME = hermesHome;
+                  EnvironmentVariables = sharedEnv // {
                     HERMES_MANAGED = "nix-darwin";
-                    PATH = runtimePath;
+                    HERMES_SUPERVISED_CHILD = "1";
                   };
                 };
               };
             }
-            (lib.mkIf cfg.rex.enable {
+            (lib.mkIf (cfg.rex.enable && !cfg.guiUser) {
               launchd.daemons.hermes-rex = {
                 serviceConfig = {
                   Label = "org.nixos.hermes-rex";
@@ -523,13 +780,20 @@ in
                   ProcessType = "Background";
                   StandardOutPath = "${logDir}/rex.stdout.log";
                   StandardErrorPath = "${logDir}/rex.stderr.log";
-                  EnvironmentVariables = {
-                    HOME = cfg.stateDir;
-                    HERMES_HOME = hermesHome;
-                    PATH = runtimePath;
-                  };
+                  EnvironmentVariables = sharedEnv;
                 };
               };
+            })
+            (lib.mkIf cfg.guiUser {
+              system.activationScripts.postActivation.text = lib.mkAfter (
+                lib.optionalString cfg.rex.enable (installAndReloadAgent "org.nixos.hermes-rex" rexAgentPlist true)
+                + lib.optionalString cfg.autoLockConsole (
+                  installAndReloadAgent "org.nixos.hermes-screen-lock" lockAgentPlist false
+                )
+                + lib.optionalString cfg.colima.enable (
+                  installAndReloadAgent "org.nixos.hermes-colima" colimaAgentPlist true
+                )
+              );
             })
             (lib.mkIf cfg.pf.enable {
               environment.etc."pf.anchors/${pfAnchorName}".text = pfRules;
@@ -546,6 +810,9 @@ in
               system.activationScripts.postActivation.text = lib.mkAfter ''
                 ${pfLoadScript}
               '';
+            })
+            (lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
+              my.backup.sqliteDatabases.hermes = "${hermesHome}/state.db";
             })
           ]
         );

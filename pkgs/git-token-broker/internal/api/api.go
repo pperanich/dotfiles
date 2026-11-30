@@ -1,0 +1,223 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/config"
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/peercred"
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/store"
+)
+
+func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/requests", func(w http.ResponseWriter, r *http.Request) {
+		uid, ok := peercred.FromContext(r.Context())
+		if !ok || uid != cfg.RequesterUID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "unauthorized peer UID"})
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			Forge       string            `json:"forge"`
+			Repo        string            `json:"repo"`
+			Permissions map[string]string `json:"permissions"`
+			TTLSeconds  int               `json:"ttl_seconds"`
+			Reason      string            `json:"reason"`
+			BranchHint  string            `json:"branch_hint"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+			return
+		}
+		req, err := st.Create(body.Forge, body.Repo, body.Permissions, body.TTLSeconds, body.Reason, body.BranchHint, uid)
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"request":    req,
+			"review_url": st.ReviewURL(req.ID),
+		})
+	})
+
+	mux.HandleFunc("/v1/requests/", func(w http.ResponseWriter, r *http.Request) {
+		uid, ok := peercred.FromContext(r.Context())
+		if !ok || uid != cfg.RequesterUID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "unauthorized peer UID"})
+			return
+		}
+		tail := strings.TrimPrefix(r.URL.Path, "/v1/requests/")
+		parts := strings.Split(tail, "/")
+		id := parts[0]
+		if id == "" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "missing request id"})
+			return
+		}
+
+		if len(parts) == 2 && parts[1] == "revoke" {
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+				return
+			}
+			req, err := st.Revoke(r.Context(), id, "requester")
+			if err != nil {
+				writeStoreErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"request": req})
+			return
+		}
+
+		if len(parts) != 1 || r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+
+		var wait time.Duration
+		if raw := r.URL.Query().Get("wait"); raw != "" {
+			d, err := time.ParseDuration(raw)
+			if err != nil || d < 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid wait duration"})
+				return
+			}
+			if d > 5*time.Minute {
+				d = 5 * time.Minute
+			}
+			wait = d
+		}
+		redeem := r.URL.Query().Get("redeem") == "1"
+		res, err := st.WaitAndRedeem(r.Context(), id, wait, redeem)
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	return mux
+}
+
+func NewAdminHandler(cfg *config.Config, st *store.Store) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/requests", func(w http.ResponseWriter, r *http.Request) {
+		uid, ok := peercred.FromContext(r.Context())
+		if !ok || !cfg.IsAdminUID(uid) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin peer UID required"})
+			return
+		}
+		if r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"requests": st.List()})
+	})
+
+	mux.HandleFunc("/v1/requests/", func(w http.ResponseWriter, r *http.Request) {
+		uid, ok := peercred.FromContext(r.Context())
+		if !ok || !cfg.IsAdminUID(uid) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin peer UID required"})
+			return
+		}
+		tail := strings.TrimPrefix(r.URL.Path, "/v1/requests/")
+		parts := strings.Split(tail, "/")
+		id := parts[0]
+		if id == "" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "missing request id"})
+			return
+		}
+		if len(parts) == 1 && r.Method == http.MethodGet {
+			req, err := st.Get(id)
+			if err != nil {
+				writeStoreErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"request": req, "review_url": st.ReviewURL(id)})
+			return
+		}
+		if len(parts) != 2 || r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		switch parts[1] {
+		case "approve":
+			var body struct {
+				Permissions map[string]string `json:"permissions"`
+				TTLSeconds  int               `json:"ttl_seconds"`
+				Note        string            `json:"note"`
+			}
+			if err := decodeOptionalJSON(w, r, &body); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+				return
+			}
+			req, err := st.Approve(r.Context(), id, body.Permissions, body.TTLSeconds, body.Note, "admin-cli")
+			if err != nil {
+				writeStoreErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"request": req})
+		case "reject":
+			var body struct {
+				Reason string `json:"reason"`
+			}
+			if err := decodeOptionalJSON(w, r, &body); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+				return
+			}
+			req, err := st.Reject(id, body.Reason, "admin-cli")
+			if err != nil {
+				writeStoreErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"request": req})
+		case "revoke":
+			req, err := st.Revoke(r.Context(), id, "admin-cli")
+			if err != nil {
+				writeStoreErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"request": req})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown action"})
+		}
+	})
+	return mux
+}
+
+// decodeOptionalJSON handles both fixed-length and Transfer-Encoding: chunked bodies safely.
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil
+	}
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(dst)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
+func writeStoreErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, store.ErrInvalidState):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	case errors.Is(err, store.ErrRateLimited):
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

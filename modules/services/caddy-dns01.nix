@@ -114,9 +114,12 @@ in
       let
         cfg = config.my.caddyDns01;
         caddyPkg = mkCaddyPackage { inherit pkgs lib; };
+        mkEnvVar =
+          key: "CADDY_SECRET_" + lib.toUpper (lib.replaceStrings [ "-" "/" "." ] [ "_" "_" "_" ] key);
         caddyfile = pkgs.writeText "Caddyfile" (
           ''
             {
+              admin off
               acme_dns cloudflare {env.CLOUDFLARE_API_TOKEN}
               ${cfg.globalConfig}
             }
@@ -129,24 +132,47 @@ in
             '') cfg.virtualHosts
           )
         );
-        caddyLaunch = pkgs.writeShellScript "caddy-dns01-launch" ''
-          set -euo pipefail
-          env_file=${lib.escapeShellArg (toString config.my.cloudflare.envFile)}
-          [ -r "$env_file" ] || exit 1
-          /usr/bin/install -d -m 0750 ${lib.escapeShellArg cfg.stateDir} ${lib.escapeShellArg cfg.logDir}
+        loadEnvLoop = file: ''
+          [ -r ${lib.escapeShellArg file} ] || exit 1
           while IFS='=' read -r k v || [ -n "$k" ]; do
             case "$k" in "" | \#*) continue ;; esac
             export "$k=$v"
-          done < "$env_file"
-          export HOME=${lib.escapeShellArg cfg.stateDir}
-          export XDG_DATA_HOME=${lib.escapeShellArg "${cfg.stateDir}/data"}
-          export XDG_CONFIG_HOME=${lib.escapeShellArg "${cfg.stateDir}/config"}
-          exec ${lib.getExe caddyPkg} run --config ${caddyfile} --adapter caddyfile
+          done < ${lib.escapeShellArg file}
         '';
+        caddyLaunch = pkgs.writeShellScript "caddy-dns01-launch" (
+          ''
+            set -euo pipefail
+            /usr/bin/install -d -m 0750 ${lib.escapeShellArg cfg.stateDir} ${lib.escapeShellArg cfg.logDir}
+          ''
+          + loadEnvLoop (toString config.my.cloudflare.envFile)
+          + lib.optionalString (cfg.secrets != [ ]) (
+            loadEnvLoop config.sops.templates."caddy-secrets.env".path
+          )
+          + ''
+            export HOME=${lib.escapeShellArg cfg.stateDir}
+            export XDG_DATA_HOME=${lib.escapeShellArg "${cfg.stateDir}/data"}
+            export XDG_CONFIG_HOME=${lib.escapeShellArg "${cfg.stateDir}/config"}
+            exec ${lib.getExe caddyPkg} run --config ${caddyfile} --adapter caddyfile
+          ''
+        );
       in
       {
         options.my.caddyDns01 = {
           enable = lib.mkEnableOption "Caddy with Cloudflare DNS-01 certificates";
+
+          secrets = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            example = [ "git-broker/basic-auth" ];
+            description = "sops keys rendered into Caddy's environment; reference via placeholders.<key>.";
+          };
+
+          placeholders = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            readOnly = true;
+            default = lib.genAttrs cfg.secrets (k: "{$" + mkEnvVar k + "}");
+            description = "Read-only Caddy env-var placeholders for each key in my.caddyDns01.secrets.";
+          };
 
           globalConfig = lib.mkOption {
             type = lib.types.lines;
@@ -181,36 +207,60 @@ in
           };
         };
 
-        config = lib.mkIf cfg.enable {
-          assertions = [
+        config = lib.mkIf cfg.enable (
+          lib.mkMerge [
             {
-              assertion = config.my.cloudflare.envFile != null;
-              message = ''
-                my.caddyDns01 needs Cloudflare API credentials for the DNS-01 solver.
-                Set `my.cloudflare.enable = true;` on this machine — it builds the env
-                file from the sops key named by my.cloudflare.apiTokenSecret.
+              assertions = [
+                {
+                  assertion = config.my.cloudflare.envFile != null;
+                  message = ''
+                    my.caddyDns01 needs Cloudflare API credentials for the DNS-01 solver.
+                    Set `my.cloudflare.enable = true;` on this machine — it builds the env
+                    file from the sops key named by my.cloudflare.apiTokenSecret.
+                  '';
+                }
+              ];
+
+              system.activationScripts.etc.text = lib.mkAfter ''
+                /usr/bin/install -d -m 0755 /var/lib
+                /usr/bin/install -d -m 0750 ${lib.escapeShellArg cfg.stateDir} ${lib.escapeShellArg cfg.logDir}
+              '';
+
+              launchd.daemons.caddy = {
+                serviceConfig = {
+                  Label = "org.nixos.caddy";
+                  ProgramArguments = [ "${caddyLaunch}" ];
+                  RunAtLoad = true;
+                  KeepAlive = true;
+                  ThrottleInterval = 5;
+                  ProcessType = "Background";
+                  StandardOutPath = "${cfg.logDir}/caddy.stdout.log";
+                  StandardErrorPath = "${cfg.logDir}/caddy.stderr.log";
+                };
+              };
+
+              # Run after sops-install-secrets (mkAfter=1500) so rotated secrets take effect on switch.
+              system.activationScripts.postActivation.text = lib.mkOrder 2000 ''
+                if /bin/launchctl print system/org.nixos.caddy >/dev/null 2>&1; then
+                  /bin/launchctl kickstart -k system/org.nixos.caddy >/dev/null 2>&1 || true
+                fi
               '';
             }
-          ];
-
-          system.activationScripts.etc.text = lib.mkAfter ''
-            /usr/bin/install -d -m 0755 /var/lib
-            /usr/bin/install -d -m 0750 ${lib.escapeShellArg cfg.stateDir} ${lib.escapeShellArg cfg.logDir}
-          '';
-
-          launchd.daemons.caddy = {
-            serviceConfig = {
-              Label = "org.nixos.caddy";
-              ProgramArguments = [ "${caddyLaunch}" ];
-              RunAtLoad = true;
-              KeepAlive = true;
-              ThrottleInterval = 5;
-              ProcessType = "Background";
-              StandardOutPath = "${cfg.logDir}/caddy.stdout.log";
-              StandardErrorPath = "${cfg.logDir}/caddy.stderr.log";
-            };
-          };
-        };
+            (lib.mkIf (cfg.secrets != [ ]) {
+              sops = {
+                secrets = lib.genAttrs cfg.secrets (_: { });
+                templates."caddy-secrets.env" = {
+                  owner = "root";
+                  group = "wheel";
+                  mode = "0400";
+                  content = lib.concatMapStringsSep "\n" (
+                    k: "${mkEnvVar k}=${config.sops.placeholder.${k}}"
+                  ) cfg.secrets;
+                };
+              };
+            })
+          ]
+        );
       };
   };
 }

@@ -253,6 +253,10 @@ export default defineConfig({
               label: "0009: hermes-agent Own nixpkgs",
               slug: "decisions/0009-hermes-agent-keeps-its-own-nixpkgs",
             },
+            {
+              label: "0010: Bare-Metal Hermes GUI User",
+              slug: "decisions/0010-pp-ms1-bare-metal-hermes-gui-user",
+            },
           ],
         },
       ],

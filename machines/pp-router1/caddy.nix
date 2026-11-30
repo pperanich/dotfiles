@@ -114,6 +114,7 @@ in
         "paperless" # document archive (pp-nas1)
         "docuseal" # document signing (pp-nas1)
         "hermes" # coding coordinator (pp-ms1)
+        "git-broker" # human-approved Git token broker (pp-ms1)
         "dav" # radicale caldav/carddav (pp-nas1)
         "hass" # home assistant (pp-nas1)
         "home" # dashboard (pp-router1)
@@ -266,6 +267,7 @@ in
 
         # --- Mac Studio services (pp-ms1) ---
         "${mkSub "hermes"}" = mkUpstreamTlsProxy ms1Host (mkSub "hermes") "";
+        "${mkSub "git-broker"}" = mkUpstreamTlsProxy ms1Host (mkSub "git-broker") "";
 
         # --- Headscale control plane (public WAN :9443 via gray-cloud DDNS) ---
         # Unbound listenAddresses so WAN clients reach :9443 directly while all

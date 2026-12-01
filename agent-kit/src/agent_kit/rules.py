@@ -43,6 +43,23 @@ _GIT_CONFIG_WRITES = {
 }
 _FORGE_CLIS = {"gh", "gh-axi"}
 _FORGE_FILE_FLAGS = {"-F", "--body-file", "--input"}
+_SECRET_READ_IGNORE_CMDS = {
+    "ls",
+    "stat",
+    "test",
+    "[",
+    "chmod",
+    "ssh-keygen",
+    "ssh-add",
+    "file",
+    "wc",
+    "dirname",
+    "basename",
+    "realpath",
+    "readlink",
+    "echo",
+    "printf",
+}
 
 
 def _home() -> Path:
@@ -181,14 +198,81 @@ def _machine_config(event: Event, commands: list[Command]) -> list[str]:
             path = _protected(target, event.cwd)
             if path:
                 found.append(f"this command writes {show_path(path)}, which is user-level config")
-    for target in event.paths:
-        path = _protected(target, event.cwd)
-        if path:
-            found.append(f"{show_path(path)} is user-level config")
+    if event.kind in ("write", "edit"):
+        for target in event.paths:
+            path = _protected(target, event.cwd)
+            if path:
+                found.append(f"{show_path(path)} is user-level config")
     return found
 
 
-# forge-attribution
+# secret-read
+
+
+def _secret_path(word: str, cwd: str) -> Path | None:
+    path = resolve_path(word, cwd)
+    if path is None:
+        return None
+    home = _home()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    age_keys = config / "sops" / "age" / "keys.txt"
+    if path == age_keys or path == home / ".config" / "sops" / "age" / "keys.txt":
+        return path
+    if path.parent == home / ".ssh" and path.name.startswith("id_") and not path.name.endswith(".pub"):
+        return path
+    return None
+
+
+def _is_sops_decrypt(cmd: Command) -> bool:
+    if os.path.basename(cmd.name) != "sops":
+        return False
+    for arg in _before_dashes(cmd.argv[1:]):
+        if arg in ("-d", "--decrypt", "decrypt"):
+            return True
+        if _short(arg) and "d" in arg[1:]:
+            return True
+    return False
+
+
+def _secret_read(event: Event) -> str | None:
+    hit: str | None = None
+    if event.kind == "read":
+        for target in event.paths:
+            if p := _secret_path(target, event.cwd):
+                hit = f"reading {show_path(p)}"
+                break
+    elif event.kind == "shell":
+        for cmd in event.commands:
+            if _is_sops_decrypt(cmd):
+                hit = "decrypting SOPS secrets with `sops -d` / `decrypt`"
+                break
+            for target in cmd.inputs:
+                if p := _secret_path(target, event.cwd):
+                    hit = f"reading {show_path(p)}"
+                    break
+            if hit:
+                break
+            if os.path.basename(cmd.name) in _SECRET_READ_IGNORE_CMDS:
+                continue
+            for arg in cmd.argv[1:]:
+                if arg.startswith("-"):
+                    continue
+                if p := _secret_path(arg, event.cwd):
+                    hit = f"reading {show_path(p)}"
+                    break
+            if hit:
+                break
+    if not hit:
+        return None
+    return (
+        f"Blocked {hit}: never read private keyfiles (`~/.config/sops/age/keys.txt`, `~/.ssh/id_*`) "
+        "or print decrypted SOPS output. Refer to secrets by name or path. If the task is specifically "
+        "about key setup or rotation, stop and ask the user to inspect it or relaunch with "
+        "AGENT_KIT_ALLOW=secret-read."
+    )
+
+
+# forge-attribution and forge-em-dash
 
 
 def _forge_texts(event: Event, commands: list[Command]) -> list[str]:
@@ -211,17 +295,32 @@ def _forge_texts(event: Event, commands: list[Command]) -> list[str]:
     return texts
 
 
-def _forge_attribution(event: Event, commands: list[Command]) -> str | None:
+def _forge_all_texts(event: Event, commands: list[Command]) -> list[str]:
     texts = _forge_texts(event, commands)
     if event.kind == "other" and "github" in event.tool.lower():
         texts += event.strings
-    for text in texts:
+    return texts
+
+
+def _forge_attribution(event: Event, commands: list[Command]) -> str | None:
+    for text in _forge_all_texts(event, commands):
         phrase = attribution.find(text)
         if phrase:
             return (
                 f"This text announces machine authorship ('{phrase}'). Commits, pull requests, issues and "
                 "comments are written as the account owner: the request, the finding, the result. Remove the "
                 "attribution line, footer or emoji and send it again."
+            )
+    return None
+
+
+def _forge_em_dash(event: Event, commands: list[Command]) -> str | None:
+    for text in _forge_all_texts(event, commands):
+        if "\u2014" in text:
+            return (
+                "This commit or forge text contains an em dash (U+2014). Use commas, colons, parentheses, "
+                "or separate sentences instead. If an upstream template requires it, relaunch with "
+                "AGENT_KIT_ALLOW=forge-em-dash."
             )
     return None
 
@@ -238,11 +337,11 @@ def _sleep_loop(commands: list[Command]) -> str | None:
     return None
 
 
-# source-text-test
+# source-text-test and test-cheat
 
 _TEST_FILE = re.compile(
-    r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|rb)|conftest\.py|[^/]*\.(test|spec)\.[cm]?[jt]sx?|[^/]*_spec\.rb)$"
-    r"|(^|/)(tests?|__tests__|spec)/.*\.(py|[cm]?[jt]sx?|go|rb|rs)$"
+    r"(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|rb)|conftest\.py|[^/]*\.(test|spec)\.[cm]?[jt]sx?|[^/]*_spec\.rb|[^/]*Tests?\.swift)$"
+    r"|(^|/)(tests?|__tests__|spec)/.*\.(py|[cm]?[jt]sx?|go|rb|rs|swift)$"
 )
 _GETSOURCE = re.compile(r"\bgetsource(lines)?\(")
 _READ_CALL = re.compile(
@@ -253,7 +352,17 @@ _SOURCE_LITERAL = re.compile(
     r"""["'][^"'\s]*\.(py|pyi|[cm]?[jt]sx?|go|rs|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|lua|sh)["']"""
 )
 _OUTPUT_HINT = re.compile(r"tmp|fixture|golden|expected|snapshot|testdata", re.I)
-_COMMENT = re.compile(r"^\s*(#|//|/\*|\*)")
+_COMMENT = re.compile(r"^\s*(#(?!\[|!)|//|/\*|\*)")
+_TEST_CHEAT = re.compile(
+    r"@pytest\.mark\.(?:skip|skipif|xfail)\b"
+    r"|\bpytest\.(?:skip|xfail)\("
+    r"|@unittest\.skip(?:If|Unless)?\b"
+    r"|#\[ignore(?:\s*=|\s*\(|\s*\])"
+    r"|\b(?:it|test|describe)\.skip\("
+    r"|^\s*x(?:it|test|describe)\("
+    r"|\bt\.Skipf?\("
+    r"|\bXCTSkip\("
+)
 
 
 def is_test_file(path: str) -> bool:
@@ -269,6 +378,11 @@ def _source_text_line(line: str) -> bool:
     return bool(_READ_CALL.search(line) and _SOURCE_LITERAL.search(line) and not _OUTPUT_HINT.search(line))
 
 
+def _test_cheat_line(line: str) -> bool:
+    """A line that skips, ignores, or xfails a test instead of fixing or asking."""
+    return not _COMMENT.match(line) and bool(_TEST_CHEAT.search(line))
+
+
 def _new_lines(path: str, text: str, cwd: str, whole_file: bool) -> list[str]:
     """Lines this call adds; for a whole-file write, lines the file does not already have."""
     lines = text.splitlines()
@@ -279,17 +393,23 @@ def _new_lines(path: str, text: str, cwd: str, whole_file: bool) -> list[str]:
     return lines
 
 
-def _source_text_test(event: Event) -> str | None:
+def _matching_test_lines(event: Event, pred) -> list[str]:
     texts = event.added or {p: event.new_text for p in event.paths}
-    found: list[str] = []
     if event.kind in ("write", "edit"):
-        for path, text in texts.items():
-            if is_test_file(path):
-                found += [
-                    ln for ln in _new_lines(path, text, event.cwd, event.kind == "write") if _source_text_line(ln)
-                ]
-    elif event.kind == "shell" and any(is_test_file(t) for c in event.commands for t in write_targets(c)):
-        found = [ln for ln in event.command.splitlines() if _source_text_line(ln)]
+        return [
+            ln
+            for path, text in texts.items()
+            if is_test_file(path)
+            for ln in _new_lines(path, text, event.cwd, event.kind == "write")
+            if pred(ln)
+        ]
+    if event.kind == "shell" and any(is_test_file(t) for c in event.commands for t in write_targets(c)):
+        return [ln for ln in event.command.splitlines() if pred(ln)]
+    return []
+
+
+def _source_text_test(event: Event) -> str | None:
+    found = _matching_test_lines(event, _source_text_line)
     if not found:
         return None
     return (
@@ -298,6 +418,18 @@ def _source_text_test(event: Event) -> str | None:
         "Call the function, command or endpoint and assert its result. If the file is output of the code "
         "under test (a generator or formatter), write and read it under tmp_path or a fixtures directory. "
         "If the user wants this test anyway, stop and say so; they can relaunch with AGENT_KIT_ALLOW=source-text-test."
+    )
+
+
+def _test_cheat(event: Event) -> str | None:
+    found = _matching_test_lines(event, _test_cheat_line)
+    if not found:
+        return None
+    return (
+        f"this test skips or disables coverage: `{found[0].strip()[:120]}`. "
+        "Never get to green by skipping, ignoring, or xfailing a failing test. Fix the root cause or, "
+        "if an existing test contradicts the requirement, tell the user and ask. To allow intentionally, "
+        "relaunch with AGENT_KIT_ALLOW=test-cheat."
     )
 
 
@@ -456,14 +588,29 @@ def machine_config(event: Event) -> str | None:
     return "; ".join(dict.fromkeys(reasons)) + ". " + _MACHINE_CONFIG_FIX if reasons else None
 
 
+@kit.check("secret-read")
+def secret_read(event: Event) -> str | None:
+    return _secret_read(event)
+
+
 @kit.check("forge-attribution")
 def forge_attribution(event: Event) -> str | None:
     return _forge_attribution(event, event.commands)
 
 
+@kit.check("forge-em-dash")
+def forge_em_dash(event: Event) -> str | None:
+    return _forge_em_dash(event, event.commands)
+
+
 @kit.check("source-text-test")
 def source_text_test(event: Event) -> str | None:
     return _source_text_test(event)
+
+
+@kit.check("test-cheat")
+def test_cheat(event: Event) -> str | None:
+    return _test_cheat(event)
 
 
 @kit.check("sleep-loop")

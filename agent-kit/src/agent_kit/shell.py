@@ -20,6 +20,7 @@ _XARGS_VALUE_FLAGS = {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"}
 class Command:
     argv: list[str]
     redirects: list[str] = field(default_factory=list)
+    inputs: list[str] = field(default_factory=list)
     loop: bool = False  # the command is a while or until condition
 
     @property
@@ -102,14 +103,17 @@ def simple_commands(script: str) -> list[Command] | None:
         current.argv = _unwrap(current.argv)
         if current.argv and current.argv[0].startswith("#"):
             current.argv = []
-        if current.argv or current.redirects or current.loop:
+        if current.argv or current.redirects or current.inputs or current.loop:
             commands.append(current)
         current = Command(argv=[])
 
     for token in tokens:
         if pending:
-            if pending == "write" and not token.isdigit() and token != "-":
-                current.redirects.append(token)
+            if not token.isdigit() and token != "-":
+                if pending == "write":
+                    current.redirects.append(token)
+                elif pending == "skip":
+                    current.inputs.append(token)
             pending = ""
             continue
         if _is_operator(token):

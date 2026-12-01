@@ -26,6 +26,7 @@ def test_redirect_targets_leave_argv():
 def test_input_redirect_is_not_a_write_target():
     (cmd,) = simple_commands("wc -l < notes.txt")
     assert cmd.redirects == []
+    assert cmd.inputs == ["notes.txt"]
 
 
 def test_heredoc_body_is_data():

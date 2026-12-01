@@ -31,6 +31,11 @@ def test_claude_multiedit_collects_new_strings():
     assert (event.kind, event.paths, event.new_text) == ("edit", ["a.py"], "b\nd")
 
 
+def test_read_tool_sets_read_kind_and_path():
+    event = normalize({"tool_name": "Read", "tool_input": {"file_path": "~/.ssh/id_ed25519"}}, "claude")
+    assert (event.kind, event.paths) == ("read", ["~/.ssh/id_ed25519"])
+
+
 def test_unknown_tool_keeps_its_strings():
     event = normalize(
         {"tool_name": "mcp__github__add_comment", "tool_input": {"body": "x", "meta": {"n": 1}}}, "claude"

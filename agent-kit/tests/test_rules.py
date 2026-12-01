@@ -70,6 +70,14 @@ BLOCKED = [
     ("git add --all", "destructive-git"),
     ("git add .", "destructive-git"),
     ("cd pkg && git add -A . && git commit -m 'feat: x'", "destructive-git"),
+    ("cat ~/.config/sops/age/keys.txt", "secret-read"),
+    ("less ~/.ssh/id_ed25519", "secret-read"),
+    ("wc -l < ~/.config/sops/age/keys.txt", "secret-read"),
+    ("sops -d sops/machines/pp-ms1.yaml", "secret-read"),
+    ("sops --decrypt sops/machines/pp-ms1.yaml", "secret-read"),
+    ("sops decrypt sops/machines/pp-ms1.yaml", "secret-read"),
+    ('git commit -m "feat: x \u2014 y"', "forge-em-dash"),
+    ('gh pr create --title x --body "one \u2014 two"', "forge-em-dash"),
 ]
 
 ALLOWED = [
@@ -119,6 +127,14 @@ ALLOWED = [
     "git add -p",
     "echo 'run git reset --hard to start over'",
     "git stash push -m wip",
+    "ls -la ~/.ssh/id_ed25519",
+    "cat ~/.ssh/id_ed25519.pub",
+    "cat ~/.ssh/config",
+    "sops --config sops/.sops.yaml updatekeys sops/machines/pp-ms1.yaml",
+    "sops -e sops/machines/pp-ms1.yaml",
+    'echo "never read ~/.config/sops/age/keys.txt"',
+    'git commit -m "feat: x -- y"',
+    'gh pr create --title x --body "Use commas, not em dashes."',
 ]
 
 
@@ -176,3 +192,90 @@ def test_github_mcp_tool_text_is_checked(home):
 
 def test_unparseable_command_fails_open(home):
     assert rules(shell("echo 'oops && python3 x.py")) == []
+
+
+def test_read_tool_blocks_secrets_and_allows_user_config(home):
+    assert rules(Event(harness="claude", tool="Read", kind="read", cwd="/w", paths=["~/.config/sops/age/keys.txt"])) == [
+        "secret-read"
+    ]
+    assert rules(Event(harness="claude", tool="Read", kind="read", cwd="/w", paths=["~/.ssh/id_ed25519"])) == [
+        "secret-read"
+    ]
+    assert rules(Event(harness="claude", tool="Read", kind="read", cwd="/w", paths=["~/.ssh/id_ed25519.pub"])) == []
+    assert rules(Event(harness="claude", tool="Read", kind="read", cwd="/w", paths=["~/.gitconfig"])) == []
+
+
+def test_forge_em_dash_checks_body_file_and_mcp(home):
+    body = home / "body.md"
+    body.write_text("Intro \u2014 summary\n")
+    assert rules(shell(f"gh pr create --title x --body-file {body}")) == ["forge-em-dash"]
+    mcp = Event(
+        harness="claude",
+        tool="mcp__github__create_issue",
+        kind="other",
+        cwd="/w",
+        strings=["Body \u2014 detail"],
+    )
+    assert rules(mcp) == ["forge-em-dash"]
+
+
+@pytest.mark.parametrize(
+    ("path", "snippet"),
+    [
+        ("tests/test_app.py", "@pytest.mark.skip(reason='flaky')\ndef test_x(): pass\n"),
+        ("tests/test_app.py", "def test_x():\n    pytest.xfail('later')\n"),
+        ("crates/core/tests/foo.rs", "#[ignore]\n#[test]\nfn it_works() {}\n"),
+        ("web/app.test.ts", "it.skip('works', () => {});\n"),
+        ("web/app.spec.tsx", "  xit('works', () => {});\n"),
+        ("pkg/foo_test.go", "func TestX(t *testing.T) { t.Skip(\"later\") }\n"),
+        ("ios/AppTests.swift", "func testX() throws { throw XCTSkip(\"later\") }\n"),
+    ],
+)
+def test_test_cheat_blocks_skips_in_test_files(path, snippet):
+    ev = Event(harness="claude", tool="Write", kind="write", cwd="/w", paths=[path], new_text=snippet)
+    assert "test-cheat" in rules(ev)
+
+
+def test_test_cheat_allows_comments_non_tests_and_unchanged_lines(tmp_path):
+    assert (
+        rules(
+            Event(
+                harness="claude",
+                tool="Write",
+                kind="write",
+                cwd=str(tmp_path),
+                paths=["tests/test_app.py"],
+                new_text="# #[ignore] @pytest.mark.skip\n",
+            )
+        )
+        == []
+    )
+    assert (
+        rules(
+            Event(
+                harness="claude",
+                tool="Write",
+                kind="write",
+                cwd=str(tmp_path),
+                paths=["src/app.py"],
+                new_text="pytest.skip('doc')\n",
+            )
+        )
+        == []
+    )
+    existing = tmp_path / "tests" / "test_old.py"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("@pytest.mark.skip\ndef test_a(): pass\n")
+    assert (
+        rules(
+            Event(
+                harness="claude",
+                tool="Write",
+                kind="write",
+                cwd=str(tmp_path),
+                paths=["tests/test_old.py"],
+                new_text="@pytest.mark.skip\ndef test_a(): pass\ndef test_b(): assert True\n",
+            )
+        )
+        == []
+    )

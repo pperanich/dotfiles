@@ -8,6 +8,7 @@ from functools import cached_property
 from .shell import Command, simple_commands
 
 _SHELL_TOOLS = {"bash", "shell", "exec_command", "local_shell", "unified_exec", "container.exec"}
+_READ_TOOLS = {"read", "read_file"}
 _WRITE_TOOLS = {"write", "create_file"}
 _EDIT_TOOLS = {"edit", "multiedit", "str_replace_based_edit_tool"}
 _PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.M)
@@ -84,6 +85,9 @@ def normalize(payload: dict, harness: str) -> Event:
     elif name in _SHELL_TOOLS:
         event.kind = "shell"
         event.command = _command_text(tool_input.get("command", tool_input.get("cmd", "")))
+    elif name in _READ_TOOLS:
+        event.kind = "read"
+        event.paths = [str(tool_input.get("file_path") or tool_input.get("path") or "")]
     elif name in _WRITE_TOOLS:
         event.kind = "write"
         event.paths = [str(tool_input.get("file_path") or tool_input.get("path") or "")]

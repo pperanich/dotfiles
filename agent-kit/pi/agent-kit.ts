@@ -9,7 +9,7 @@ import { join } from "node:path";
 // agent-guard is installed with `uv tool install --editable` of agent-kit; AGENT_GUARD overrides it.
 const GUARD =
   process.env.AGENT_GUARD || join(homedir(), ".local", "bin", "agent-guard");
-const TOOLS = new Set(["bash", "write", "edit"]);
+const TOOLS = new Set(["bash", "read", "write", "edit"]);
 const TIMEOUT_MS = 10_000;
 
 function runGuard(

@@ -222,7 +222,6 @@ in
           auth.adopt_external_logins = false;
           security.allow_lazy_installs = false;
           browser.auto_local_for_private_urls = false;
-          terminal.cwd = workspaceDir;
           webapp = {
             enabled = true;
             host = "127.0.0.1";
@@ -236,6 +235,7 @@ in
             provider = "openai-codex";
             default = cfg.model;
           };
+          terminal.cwd = workspaceDir;
         };
 
         hermesConfig = (pkgs.formats.yaml { }).generate "hermes-config.yaml" (
@@ -248,7 +248,7 @@ in
 
         localToolsHint =
           if cfg.homeManager.enable then
-            "`codex`, `claude`, `opencode`, `pi`, `nvim`, `git`, and `ripgrep` are installed locally"
+            "`codex`, `claude`, `agy`, `opencode`, `pi`, `nvim`, `git`, and `ripgrep` are installed locally"
           else
             "`codex`, `git`, and `ripgrep` are installed locally";
 

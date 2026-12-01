@@ -815,7 +815,9 @@ in
                     ${shellProfile} ${lib.escapeShellArg "${cfg.stateDir}/.bash_profile"}
                   /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
                     ${shellProfile} ${lib.escapeShellArg "${cfg.stateDir}/.bashrc"}
-                  /bin/ln -sfn ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
+                  /bin/rm -f ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
+                  /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                    ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
                 ''
                 + lib.concatStringsSep "\n" (
                   lib.mapAttrsToList (

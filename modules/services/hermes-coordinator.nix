@@ -199,24 +199,26 @@ in
           + lib.optionalString (cfg.extraPathDirs != [ ]) (":" + lib.concatStringsSep ":" cfg.extraPathDirs)
           + ":/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
-        sharedEnv = {
-          HOME = cfg.stateDir;
-          USER = cfg.user;
-          LOGNAME = cfg.user;
-          HERMES_HOME = hermesHome;
-          PATH = runtimePath;
-          SHELL =
-            if cfg.homeManager.enable then "/run/current-system/sw/bin/zsh" else "${pkgs.bash}/bin/bash";
-        }
-        // lib.optionalAttrs (cfg.androidSdkDir != null) {
-          ANDROID_HOME = cfg.androidSdkDir;
-          ANDROID_SDK_ROOT = cfg.androidSdkDir;
-          ANDROID_USER_HOME = "${cfg.stateDir}/.android";
-        }
-        // lib.optionalAttrs cfg.colima.enable {
-          COLIMA_PROFILE = cfg.colima.profile;
-          DOCKER_HOST = "unix://${colimaSocket}";
-        };
+        sharedEnv =
+          cfg.extraEnv
+          // {
+            HOME = cfg.stateDir;
+            USER = cfg.user;
+            LOGNAME = cfg.user;
+            HERMES_HOME = hermesHome;
+            PATH = runtimePath;
+            SHELL =
+              if cfg.homeManager.enable then "/run/current-system/sw/bin/zsh" else "${pkgs.bash}/bin/bash";
+          }
+          // lib.optionalAttrs (cfg.androidSdkDir != null) {
+            ANDROID_HOME = cfg.androidSdkDir;
+            ANDROID_SDK_ROOT = cfg.androidSdkDir;
+            ANDROID_USER_HOME = "${cfg.stateDir}/.android";
+          }
+          // lib.optionalAttrs cfg.colima.enable {
+            COLIMA_PROFILE = cfg.colima.profile;
+            DOCKER_HOST = "unix://${colimaSocket}";
+          };
 
         managedPolicyAttrs = {
           auth.adopt_external_logins = false;
@@ -236,6 +238,9 @@ in
             default = cfg.model;
           };
           terminal.cwd = workspaceDir;
+        }
+        // lib.optionalAttrs (cfg.plugins != { }) {
+          plugins.enabled = lib.attrNames cfg.plugins;
         };
 
         hermesConfig = (pkgs.formats.yaml { }).generate "hermes-config.yaml" (
@@ -410,6 +415,9 @@ in
               eval "$(mise activate bash)"
             fi
           ''
+          + lib.concatStringsSep "\n" (
+            lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}") cfg.extraEnv
+          )
         );
 
         gitConfig = pkgs.writeText "hermes-gitconfig" ''
@@ -425,7 +433,7 @@ in
           set -euo pipefail
           # config=${
             if cfg.writableConfig then managedPolicyConfig else hermesConfig
-          } agents=${agentsMd} gitconfig=${gitConfig}
+          } agents=${agentsMd} gitconfig=${gitConfig} plugins=${lib.concatStringsSep "," (map toString (lib.attrValues cfg.plugins))}
           env_file=${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
           [ -r "$env_file" ] || exit 1
           # Read KEY=VALUE literally so `$` in scrypt password hashes is not shell-expanded.
@@ -629,6 +637,16 @@ in
             default = [ ];
             description = "Extra Nix packages exposed on the Hermes user's PATH.";
           };
+          plugins = mkOption {
+            type = types.attrsOf types.path;
+            default = { };
+            description = "Declarative Hermes plugins linked under ~/.hermes/plugins/<name>.";
+          };
+          extraEnv = mkOption {
+            type = types.attrsOf types.str;
+            default = { };
+            description = "Additional environment variables exported to the Hermes gateway, CLI, and Rex agents.";
+          };
           homeManager.enable = lib.mkEnableOption "managing the Hermes user's stowed dotfiles, zsh shell, dev tools, and AI CLI tools via Home Manager (`home-profiles/hermes`)";
           colima = {
             enable = lib.mkEnableOption "isolated Colima Docker VM under the Hermes user (gvproxy user-mode networking)";
@@ -799,6 +817,22 @@ in
                     ${shellProfile} ${lib.escapeShellArg "${cfg.stateDir}/.bashrc"}
                   /bin/ln -sfn ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
                 ''
+                + lib.concatStringsSep "\n" (
+                  lib.mapAttrsToList (
+                    name: src:
+                    let
+                      dst = "${hermesHome}/plugins/${name}";
+                    in
+                    ''
+                      if [ -e ${lib.escapeShellArg dst} ] && [ ! -L ${lib.escapeShellArg dst} ]; then
+                        echo "hermesCoordinator: '${dst}' exists and is not a symlink; remove or migrate before linking." >&2
+                        exit 1
+                      fi
+                      /bin/ln -sfn ${lib.escapeShellArg "${src}"} ${lib.escapeShellArg dst}
+                      /usr/sbin/chown -h ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg dst}
+                    ''
+                  ) cfg.plugins
+                )
                 + (
                   if cfg.writableConfig then
                     ''
@@ -890,18 +924,20 @@ in
                         }
                       )
                     ];
-                    home.sessionVariables = {
-                      HERMES_HOME = hermesHome;
-                    }
-                    // lib.optionalAttrs (cfg.androidSdkDir != null) {
-                      ANDROID_HOME = cfg.androidSdkDir;
-                      ANDROID_SDK_ROOT = cfg.androidSdkDir;
-                      ANDROID_USER_HOME = "${cfg.stateDir}/.android";
-                    }
-                    // lib.optionalAttrs cfg.colima.enable {
-                      COLIMA_PROFILE = cfg.colima.profile;
-                      DOCKER_HOST = "unix://${colimaSocket}";
-                    };
+                    home.sessionVariables =
+                      cfg.extraEnv
+                      // {
+                        HERMES_HOME = hermesHome;
+                      }
+                      // lib.optionalAttrs (cfg.androidSdkDir != null) {
+                        ANDROID_HOME = cfg.androidSdkDir;
+                        ANDROID_SDK_ROOT = cfg.androidSdkDir;
+                        ANDROID_USER_HOME = "${cfg.stateDir}/.android";
+                      }
+                      // lib.optionalAttrs cfg.colima.enable {
+                        COLIMA_PROFILE = cfg.colima.profile;
+                        DOCKER_HOST = "unix://${colimaSocket}";
+                      };
                   };
                 };
               }

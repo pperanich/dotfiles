@@ -1,5 +1,6 @@
 # Host configuration for pp-ms1 (macOS desktop - Apple Studio M5 Max)
 {
+  inputs,
   config,
   lib,
   modules,
@@ -128,6 +129,25 @@ in
         enable = true;
         tailnetPort = 7298;
       };
+      plugins.rex-cockpit = inputs.hermes-rex-cockpit;
+      extraEnv.REX_COCKPIT_HOSTS = builtins.toJSON [
+        {
+          id = "pp-ms1";
+          label = "Mac Studio (Local)";
+          server = null;
+          default_cwd = "${config.my.hermesCoordinator.stateDir}/repos";
+          worktree_root = "${config.my.hermesCoordinator.stateDir}/repos/.worktrees";
+          enabled = true;
+        }
+        {
+          id = "pp-wsl1";
+          label = "WSL2 Linux Worker";
+          server = config.my.hermesCoordinator.workerEndpoint;
+          default_cwd = "/home/hermes/repos";
+          worktree_root = "/home/hermes/repos/.worktrees";
+          enabled = true;
+        }
+      ];
       pf = {
         enable = true;
         allowedDnsServers = [

@@ -3095,6 +3095,15 @@ Optional push/credential guidance appended to the generated AGENTS.md.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.extraEnv`
+
+Additional environment variables exported to the Hermes gateway, CLI, and Rex agents.
+
+- **Type**: `attribute set of string`
+- **Default**: `{ }`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.extraPackages`
 
 Extra Nix packages exposed on the Hermes user's PATH.
@@ -3228,6 +3237,15 @@ Enforce macOS pf per-UID outbound egress confinement for the Hermes user.
 
 - **Type**: `boolean`
 - **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.plugins`
+
+Declarative Hermes plugins linked under ~/.hermes/plugins/&lt;name&gt;.
+
+- **Type**: `attribute set of absolute path`
+- **Default**: `{ }`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 

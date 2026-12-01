@@ -428,6 +428,23 @@
         "type": "github"
       }
     },
+    "hermes-rex-cockpit": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796149134,
+        "narHash": "sha256-1TmhYWPlXgtMgQXa3O1t5GI0n9Vsf9PxOnpUdnw6kjY=",
+        "ref": "main",
+        "rev": "94c69a6662b84e5465eccb5318690f0a10db77c4",
+        "revCount": 4,
+        "type": "git",
+        "url": "ssh://git@gitea.prestonperanich.com/pperanich/hermes-rex-cockpit.git"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "ssh://git@gitea.prestonperanich.com/pperanich/hermes-rex-cockpit.git"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -903,6 +920,7 @@
         "flake-schemas": "flake-schemas",
         "hardware": "hardware",
         "hermes-agent": "hermes-agent",
+        "hermes-rex-cockpit": "hermes-rex-cockpit",
         "home-manager": "home-manager_2",
         "import-tree": "import-tree",
         "llm-agents": "llm-agents",

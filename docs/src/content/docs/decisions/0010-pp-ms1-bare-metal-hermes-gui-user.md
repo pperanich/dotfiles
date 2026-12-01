@@ -13,7 +13,7 @@ Accepted 2026-11-29.
 
 Three isolation designs were evaluated:
 
-1. **Tart macOS VM**: Strong kernel isolation, but Apple Virtualization.framework does not expose nested `Hypervisor.framework` or nested Linux virtualization to macOS guests, breaking both the Android HVF Emulator and Docker inside the VM while duplicating toolchains across host/guest.
+1. **Tart macOS VM**: Strong kernel isolation, but Apple's `Virtualization.framework` exposes nested virtualization (`isNestedVirtualizationEnabled`) only on `VZGenericPlatformConfiguration` (Linux guests), not `VZMacPlatformConfiguration` (macOS guests), so `tart run --nested` rejects macOS VMs and breaks both the Android HVF Emulator and Docker/Colima inside the guest. While Tart supports read-only VirtioFS host mounts (`--dir=...:ro`) for self-contained directories, Xcode/CoreSimulator runtimes, Homebrew, and `/nix/store` still end up duplicated inside the guest image. On macOS 15+, headless Tart hosts also require an unlocked `login.keychain` to boot VMs, and `--net-softnet` blocks guest-to-host connections (preventing access to host-side services such as `_git-broker` without falling back to default NAT).
 2. **Single macOS user (`pperanich`)**: Zero friction, but removes OS-level separation from `~/.ssh`, SOPS keys, personal Keychain, Apple ID/App Store Connect credentials, and per-UID `pf` LAN confinement.
 3. **Bare-metal Standard GUI user (`hermes`, UID/GID `502`)**: Native Apple Silicon speed for Xcode, iOS Simulator, Android HVF Emulator, and isolated Colima, while maintaining UID, group, Keychain, and `pf` separation from `pperanich`.
 

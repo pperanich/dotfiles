@@ -111,6 +111,11 @@
       url = "git+ssh://git@gitea.prestonperanich.com/pperanich/hermes-rex-cockpit.git?ref=main";
       flake = false;
     };
+    # Pinned to the exact commit reviewed in Hermes v0.23.3's plugin catalog (release v3.7.0).
+    honcho = {
+      url = "github:plastic-labs/honcho/894b88321872e01702a1aa638ddfdde6ad60f173";
+      flake = false;
+    };
 
   };
 }

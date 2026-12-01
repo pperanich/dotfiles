@@ -29,10 +29,11 @@ in
     # Container runtime
     colima
 
-    # Local split-horizon TLS + isolated Hermes coordinator + token broker + CI runner + backups
+    # Local split-horizon TLS + isolated Hermes coordinator + Honcho + token broker + CI runner + backups
     cloudflareCredentials
     caddyDns01
     hermesCoordinator
+    honcho
     gitTokenBroker
     giteaRunner
     backup
@@ -105,6 +106,9 @@ in
         rustup
         git-token-broker
       ];
+      extraPythonPackages = pyPkgs: [
+        (pkgs.honcho-ai.override { targetPythonPackages = pyPkgs; })
+      ];
       extraAgentsMd = lib.optionalString config.my.gitTokenBroker.enable ''
         You hold no ambient push credentials. When asked to push a branch or open a PR, request a
         human-approved scoped lease via `git-broker exec --forge <github|gitea> --repo <owner/repo>
@@ -114,8 +118,8 @@ in
       colima = {
         enable = true;
         cpus = 4;
-        memory = 4;
-        disk = 40;
+        memory = 8;
+        disk = 60;
       };
       model = "gpt-6.2-sol";
       publicUrl = "https://${mkSub "hermes"}";
@@ -129,7 +133,56 @@ in
         enable = true;
         tailnetPort = 7298;
       };
-      plugins.rex-cockpit = inputs.hermes-rex-cockpit;
+      plugins = {
+        rex-cockpit = inputs.hermes-rex-cockpit;
+        honcho = "${inputs.honcho}/hermes-plugin-honcho";
+      };
+      # Flip enable = true after minting & enrolling honcho/hermes-jwt in sops/machines/pp-ms1.yaml.
+      honcho = {
+        enable = false;
+        jwtSecret = "honcho/hermes-jwt";
+      };
+      qmd = {
+        enable = true;
+        port = 8181;
+        collections = [
+          {
+            name = "wiki-overview";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/overview";
+            context = "Fleet architecture, host inventory, networking, and system overviews.";
+          }
+          {
+            name = "wiki-projects";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/projects";
+            context = "Active project docs (feed-me, brightframe, ferro, passage, dotfiles).";
+          }
+          {
+            name = "wiki-workflows";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/workflows";
+            context = "Operational runbooks, release workflows, and debugging playbooks.";
+          }
+          {
+            name = "wiki-learnings";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/learnings";
+            context = "Distilled cross-session technical lessons and verified fixes.";
+          }
+          {
+            name = "wiki-preferences";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/preferences";
+            context = "Coding style, communication preferences, and tool defaults.";
+          }
+          {
+            name = "wiki-personal";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/personal";
+            context = "Personal notes and reference context.";
+          }
+          {
+            name = "wiki-complaints";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/complaints";
+            context = "Known pain points, friction logs, and recurring issues to avoid.";
+          }
+        ];
+      };
       extraEnv.REX_COCKPIT_HOSTS = builtins.toJSON [
         {
           id = "pp-ms1";
@@ -161,6 +214,20 @@ in
           }
         ];
       };
+    };
+
+    # Flip enable = true after enrolling honcho/{openai-api-key,postgres-password,jwt-secret}
+    # in sops/machines/pp-ms1.yaml (use a spend-capped OpenAI project key).
+    honcho = {
+      enable = false;
+      user = config.my.hermesCoordinator.user;
+      group = config.my.hermesCoordinator.group;
+      homeDir = config.my.hermesCoordinator.stateDir;
+      colimaProfile = config.my.hermesCoordinator.colima.profile;
+      port = 8000;
+      openaiApiKeySecret = "honcho/openai-api-key";
+      postgresPasswordSecret = "honcho/postgres-password";
+      jwtSecret = "honcho/jwt-secret";
     };
 
     # Flip enable = true after enrolling git-broker/* keys in sops/machines/pp-ms1.yaml.

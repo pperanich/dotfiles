@@ -142,8 +142,10 @@ in
         inherit (pkgs.stdenv.hostPlatform) system;
 
         # Upstream v0.23.3 pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
-        hermesPkg = inputs.hermes-agent.packages.${system}.default.override (prev: {
+        baseHermesPkg = inputs.hermes-agent.packages.${system}.default;
+        hermesPkg = baseHermesPkg.override (prev: {
           version = hermesVersion lib;
+          extraPythonPackages = cfg.extraPythonPackages baseHermesPkg.passthru.python.pkgs;
           callPackage =
             fn: args:
             prev.callPackage fn (
@@ -190,6 +192,7 @@ in
           pkgs.bash
           pkgs.coreutils
         ]
+        ++ lib.optional cfg.qmd.enable cfg.qmd.package
         ++ colimaPackages
         ++ cfg.extraPackages;
 
@@ -395,6 +398,35 @@ in
           EnvironmentVariables = sharedEnv;
         };
 
+        honchoEnvPath = config.sops.templates."hermes-honcho.env".path;
+
+        qmdCollectionsJson = pkgs.writeText "hermes-qmd-collections.json" (
+          builtins.toJSON cfg.qmd.collections
+        );
+
+        qmdLaunch = pkgs.writeShellScript "hermes-qmd-launch" ''
+          set -euo pipefail
+          exec ${cfg.qmd.package}/bin/qmd mcp --http --host 127.0.0.1 --port ${toString cfg.qmd.port}
+        '';
+
+        qmdRefresh = pkgs.writeShellScript "hermes-qmd-refresh" ''
+          set -euo pipefail
+          qmd_bin=${lib.escapeShellArg "${cfg.qmd.package}/bin/qmd"}
+          any_dir=0
+          while IFS=$'\t' read -r name path ctx; do
+            [ -d "$path" ] || continue
+            any_dir=1
+            "$qmd_bin" collection show "$name" >/dev/null 2>&1 || "$qmd_bin" collection add "$path" --name "$name"
+            if [ -n "$ctx" ]; then
+              "$qmd_bin" context add "qmd://$name" "$ctx" >/dev/null 2>&1 || true
+            fi
+          done < <(${pkgs.jq}/bin/jq -r '.[] | [.name, .path, .context] | @tsv' ${qmdCollectionsJson})
+          if [ "$any_dir" -eq 1 ]; then
+            "$qmd_bin" update
+            "$qmd_bin" embed
+          fi
+        '';
+
         shellProfile = pkgs.writeText "hermes-profile" (
           ''
             export HOME=${lib.escapeShellArg cfg.stateDir}
@@ -409,6 +441,15 @@ in
           + lib.optionalString cfg.colima.enable ''
             export COLIMA_PROFILE=${lib.escapeShellArg cfg.colima.profile}
             export DOCKER_HOST=${lib.escapeShellArg "unix://${colimaSocket}"}
+          ''
+          + lib.optionalString cfg.honcho.enable ''
+            if [ -r ${lib.escapeShellArg honchoEnvPath} ]; then
+              while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+                case "$_k" in "" | \#*) continue ;; esac
+                export "$_k=$_v"
+              done < ${lib.escapeShellArg honchoEnvPath}
+              unset _k _v
+            fi
           ''
           + ''
             if command -v mise >/dev/null 2>&1; then
@@ -429,20 +470,32 @@ in
         '';
 
         # Embeds config/AGENTS store paths so nix-darwin reloads launchd on config changes.
-        hermesLaunch = pkgs.writeShellScript "hermes-coordinator-launch" ''
-          set -euo pipefail
-          # config=${
-            if cfg.writableConfig then managedPolicyConfig else hermesConfig
-          } agents=${agentsMd} gitconfig=${gitConfig} plugins=${lib.concatStringsSep "," (map toString (lib.attrValues cfg.plugins))}
-          env_file=${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
-          [ -r "$env_file" ] || exit 1
-          # Read KEY=VALUE literally so `$` in scrypt password hashes is not shell-expanded.
-          while IFS='=' read -r k v || [ -n "$k" ]; do
-            case "$k" in "" | \#*) continue ;; esac
-            export "$k=$v"
-          done < "$env_file"
-          exec ${hermesPkg}/bin/hermes gateway run --replace --external-supervisor
-        '';
+        hermesLaunch = pkgs.writeShellScript "hermes-coordinator-launch" (
+          ''
+            set -euo pipefail
+            # config=${
+              if cfg.writableConfig then managedPolicyConfig else hermesConfig
+            } agents=${agentsMd} gitconfig=${gitConfig} plugins=${lib.concatStringsSep "," (map toString (lib.attrValues cfg.plugins))}
+            env_file=${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
+            [ -r "$env_file" ] || exit 1
+            # Read KEY=VALUE literally so `$` in scrypt password hashes is not shell-expanded.
+            while IFS='=' read -r k v || [ -n "$k" ]; do
+              case "$k" in "" | \#*) continue ;; esac
+              export "$k=$v"
+            done < "$env_file"
+          ''
+          + lib.optionalString cfg.honcho.enable ''
+            honcho_env=${lib.escapeShellArg honchoEnvPath}
+            [ -r "$honcho_env" ] || exit 1
+            while IFS='=' read -r k v || [ -n "$k" ]; do
+              case "$k" in "" | \#*) continue ;; esac
+              export "$k=$v"
+            done < "$honcho_env"
+          ''
+          + ''
+            exec ${hermesPkg}/bin/hermes gateway run --replace --external-supervisor
+          ''
+        );
 
         envArgs = lib.concatLists (lib.mapAttrsToList (k: v: [ "${k}=${v}" ]) sharedEnv);
 
@@ -464,12 +517,25 @@ in
               /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-colima >/dev/null 2>&1 && echo "  org.nixos.hermes-colima: loaded" || echo "  org.nixos.hermes-colima: NOT loaded"
               [ -S ${lib.escapeShellArg colimaSocket} ] && echo "  colima socket: ready" || echo "  colima socket: not listening"
             ''}
+            ${lib.optionalString cfg.qmd.enable ''
+              /bin/launchctl print system/org.nixos.hermes-qmd >/dev/null 2>&1 && echo "  org.nixos.hermes-qmd: loaded" || echo "  org.nixos.hermes-qmd: NOT loaded"
+            ''}
             exit 0
           fi
           cd /
           exec /usr/bin/sudo -Hu ${lib.escapeShellArg cfg.user} \
             /usr/bin/env ${lib.escapeShellArgs envArgs} \
-            /bin/sh -c 'cd "$1" && shift && exec "$@"' _ ${lib.escapeShellArg workspaceDir} "$@"
+            /bin/sh -c '${lib.optionalString cfg.honcho.enable ''
+              if [ -r "$2" ]; then
+                while IFS="=" read -r _k _v || [ -n "$_k" ]; do
+                  case "$_k" in "" | \#*) continue ;; esac
+                  export "$_k=$_v"
+                done < "$2"
+                unset _k _v
+              fi
+            ''}cd "$1" && shift 2 && exec "$@"' _ ${lib.escapeShellArg workspaceDir} ${
+              lib.escapeShellArg (if cfg.honcho.enable then honchoEnvPath else "")
+            } "$@"
         '';
 
         pfAnchorName = "org.homelab.hermes-egress";
@@ -637,10 +703,65 @@ in
             default = [ ];
             description = "Extra Nix packages exposed on the Hermes user's PATH.";
           };
+          extraPythonPackages = mkOption {
+            type = types.functionTo (types.listOf types.package);
+            default = _: [ ];
+            defaultText = lib.literalExpression "_: [ ]";
+            description = "Function from Hermes's Python package set to extra packages added to PYTHONPATH.";
+          };
           plugins = mkOption {
             type = types.attrsOf types.path;
             default = { };
             description = "Declarative Hermes plugins linked under ~/.hermes/plugins/<name>.";
+          };
+          honcho = {
+            enable = lib.mkEnableOption "wiring a workspace-scoped Honcho bearer JWT into Hermes gateway and CLI";
+            jwtSecret = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "SOPS key holding the workspace-scoped Honcho bearer JWT.";
+            };
+          };
+          qmd = {
+            enable = lib.mkEnableOption "running a warm QMD HTTP MCP daemon under the Hermes user";
+            package = mkOption {
+              type = types.package;
+              default = inputs.llm-agents.packages.${system}.qmd;
+              description = "QMD package providing the local hybrid Markdown search MCP server.";
+            };
+            port = mkOption {
+              type = types.port;
+              default = 8181;
+              description = "Loopback HTTP port for the QMD MCP server.";
+            };
+            refreshIntervalSeconds = mkOption {
+              type = types.ints.positive;
+              default = 900;
+              description = "Interval in seconds between scheduled QMD collection update and embed runs.";
+            };
+            collections = mkOption {
+              type = types.listOf (
+                types.submodule {
+                  options = {
+                    name = mkOption {
+                      type = types.strMatching "[A-Za-z0-9._-]+";
+                      description = "QMD collection name.";
+                    };
+                    path = mkOption {
+                      type = types.str;
+                      description = "Absolute directory path indexed by this QMD collection.";
+                    };
+                    context = mkOption {
+                      type = types.str;
+                      default = "";
+                      description = "Optional collection description passed to qmd context add.";
+                    };
+                  };
+                }
+              );
+              default = [ ];
+              description = "Markdown collections managed and refreshed by the QMD timer.";
+            };
           };
           extraEnv = mkOption {
             type = types.attrsOf types.str;
@@ -730,6 +851,10 @@ in
                 {
                   assertion = (!cfg.homeManager.enable) || (options ? home-manager);
                   message = "my.hermesCoordinator.homeManager.enable requires the nix-darwin home-manager module (modules.darwin.base).";
+                }
+                {
+                  assertion = (!cfg.honcho.enable) || (cfg.honcho.jwtSecret != null);
+                  message = "my.hermesCoordinator.honcho.jwtSecret is unset; Honcho requires a workspace-scoped JWT.";
                 }
               ];
 
@@ -993,6 +1118,53 @@ in
               system.activationScripts.postActivation.text = lib.mkAfter ''
                 ${pfLoadScript}
               '';
+            })
+            (lib.mkIf cfg.honcho.enable {
+              sops = {
+                secrets.${cfg.honcho.jwtSecret} = { };
+                templates."hermes-honcho.env" = {
+                  owner = cfg.user;
+                  inherit (cfg) group;
+                  mode = "0400";
+                  content = ''
+                    HONCHO_API_KEY=${config.sops.placeholder.${cfg.honcho.jwtSecret}}
+                  '';
+                };
+              };
+            })
+            (lib.mkIf cfg.qmd.enable {
+              launchd.daemons.hermes-qmd = {
+                command = "${qmdLaunch}";
+                serviceConfig = {
+                  Label = "org.nixos.hermes-qmd";
+                  UserName = cfg.user;
+                  GroupName = cfg.group;
+                  WorkingDirectory = workspaceDir;
+                  RunAtLoad = true;
+                  KeepAlive = true;
+                  ThrottleInterval = 10;
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/qmd.stdout.log";
+                  StandardErrorPath = "${logDir}/qmd.stderr.log";
+                  EnvironmentVariables = sharedEnv;
+                };
+              };
+
+              launchd.daemons.hermes-qmd-refresh = {
+                command = "${qmdRefresh}";
+                serviceConfig = {
+                  Label = "org.nixos.hermes-qmd-refresh";
+                  UserName = cfg.user;
+                  GroupName = cfg.group;
+                  WorkingDirectory = workspaceDir;
+                  RunAtLoad = true;
+                  StartInterval = cfg.qmd.refreshIntervalSeconds;
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/qmd-refresh.stdout.log";
+                  StandardErrorPath = "${logDir}/qmd-refresh.stderr.log";
+                  EnvironmentVariables = sharedEnv;
+                };
+              };
             })
             (lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
               my.backup.sqliteDatabases.hermes = "${hermesHome}/state.db";

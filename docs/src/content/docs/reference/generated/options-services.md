@@ -3122,6 +3122,15 @@ Additional binary directories appended to the Hermes PATH (e.g. /opt/homebrew/bi
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.extraPythonPackages`
+
+Function from Hermes's Python package set to extra packages added to PYTHONPATH.
+
+- **Type**: `function that evaluates to a(n) list of package`
+- **Default**: `_: [ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.gid`
 
 GID for the dedicated Hermes group.
@@ -3173,6 +3182,25 @@ Whether to enable managing the Hermes user's stowed dotfiles, zsh shell, dev too
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.honcho.enable`
+
+Whether to enable wiring a workspace-scoped Honcho bearer JWT into Hermes gateway and CLI.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.honcho.jwtSecret`
+
+SOPS key holding the workspace-scoped Honcho bearer JWT.
+
+- **Type**: `null or string`
+- **Default**: `null`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
@@ -3263,6 +3291,77 @@ Loopback HTTP port of the Hermes Webapp.
 Private HTTPS origin served by Caddy.
 
 - **Type**: `string matching the pattern https://[^/ ]+`
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.collections`
+
+Markdown collections managed and refreshed by the QMD timer.
+
+- **Type**: `list of (submodule)`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.collections.*.context`
+
+Optional collection description passed to qmd context add.
+
+- **Type**: `string`
+- **Default**: `""`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.collections.*.name`
+
+QMD collection name.
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.collections.*.path`
+
+Absolute directory path indexed by this QMD collection.
+
+- **Type**: `string`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.enable`
+
+Whether to enable running a warm QMD HTTP MCP daemon under the Hermes user.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.package`
+
+QMD package providing the local hybrid Markdown search MCP server.
+
+- **Type**: `package`
+- **Default**: `<derivation qmd-2.9.0>`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.port`
+
+Loopback HTTP port for the QMD MCP server.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `8181`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.qmd.refreshIntervalSeconds`
+
+Interval in seconds between scheduled QMD collection update and embed runs.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `900`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.rex.enable`
@@ -3496,6 +3595,126 @@ Reverse proxies allowed to set X-Forwarded-For
   "::1"
 ]
 ```
+
+### `my.honcho`
+
+#### `my.honcho.backupDir`
+
+Host directory where nightly compressed Honcho pg_dump backups are written.
+
+- **Type**: `string`
+- **Default**: `"/var/backups/honcho"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.colimaProfile`
+
+Colima profile name whose Docker socket runs Honcho containers.
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Default**: `"default"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.enable`
+
+Whether to enable self-hosted Honcho memory server via Colima Docker Compose.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.group`
+
+macOS group owning Honcho SOPS env files and backup directory.
+
+- **Type**: `string`
+- **Default**: `"staff"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.homeDir`
+
+Home directory containing .colima/&lt;profile&gt;/docker.sock and colima-shared.
+
+- **Type**: `string`
+- **Default**: `"/var/lib/honcho"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.image`
+
+OCI image for Honcho API and deriver containers.
+
+- **Type**: `string`
+- **Default**: `"ghcr.io/plastic-labs/honcho:v3.7.0"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.jwtSecret`
+
+SOPS key holding Honcho's AUTH_JWT_SECRET signing secret.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.openaiApiKeySecret`
+
+SOPS key holding the OpenAI API key for Honcho LLMs and 1536-dim embeddings.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.port`
+
+Loopback HTTP port for the Honcho API server.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `8000`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.postgresImage`
+
+OCI image for Honcho PostgreSQL with pgvector.
+
+- **Type**: `string`
+- **Default**: `"pgvector/pgvector:pg15"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.postgresPasswordSecret`
+
+SOPS key holding the internal Honcho PostgreSQL password.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.redisImage`
+
+OCI image for Honcho Redis cache.
+
+- **Type**: `string`
+- **Default**: `"redis:8.2"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
+
+#### `my.honcho.user`
+
+macOS user owning the target Colima profile and Honcho compose stack.
+
+- **Type**: `string`
+- **Default**: `"honcho"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/honcho.nix`
 
 ### `my.immich`
 

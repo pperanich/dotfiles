@@ -486,6 +486,23 @@
         "type": "github"
       }
     },
+    "honcho": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794241645,
+        "narHash": "sha256-lt5WK8Fx2IIC5f6OMpTpcHIydw1V3Ryoytt6WBzsfkY=",
+        "owner": "plastic-labs",
+        "repo": "honcho",
+        "rev": "894b88321872e01702a1aa638ddfdde6ad60f173",
+        "type": "github"
+      },
+      "original": {
+        "owner": "plastic-labs",
+        "repo": "honcho",
+        "rev": "894b88321872e01702a1aa638ddfdde6ad60f173",
+        "type": "github"
+      }
+    },
     "import-tree": {
       "locked": {
         "lastModified": 1788467110,
@@ -922,6 +939,7 @@
         "hermes-agent": "hermes-agent",
         "hermes-rex-cockpit": "hermes-rex-cockpit",
         "home-manager": "home-manager_2",
+        "honcho": "honcho",
         "import-tree": "import-tree",
         "llm-agents": "llm-agents",
         "nix-apple-fonts": "nix-apple-fonts",

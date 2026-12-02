@@ -139,7 +139,7 @@ in
       };
       # Flip enable = true after minting & enrolling honcho/hermes-jwt in sops/machines/pp-ms1.yaml.
       honcho = {
-        enable = false;
+        enable = true;
         jwtSecret = "honcho/hermes-jwt";
       };
       qmd = {

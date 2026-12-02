@@ -139,7 +139,7 @@ in
       };
       # Flip enable = true after minting & enrolling honcho/hermes-jwt in sops/machines/pp-ms1.yaml.
       honcho = {
-        enable = true;
+        enable = false;
         jwtSecret = "honcho/hermes-jwt";
       };
       qmd = {
@@ -216,10 +216,9 @@ in
       };
     };
 
-    # Flip enable = true after enrolling honcho/{openai-api-key,postgres-password,jwt-secret}
-    # in sops/machines/pp-ms1.yaml (use a spend-capped OpenAI project key).
+    # Self-hosted Honcho stack under hermes Colima (spend-capped OpenAI project key).
     honcho = {
-      enable = false;
+      enable = true;
       user = config.my.hermesCoordinator.user;
       group = config.my.hermesCoordinator.group;
       homeDir = config.my.hermesCoordinator.stateDir;

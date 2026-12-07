@@ -246,11 +246,10 @@ in
         publicUrl = "https://${mkSub "git-broker"}";
         csrfSecret = "git-broker/csrf-secret";
       };
-      # Flip enable = true after creating a GitHub App for dotfiles and enrolling git-broker/github-private-key.
       github = {
-        enable = false;
-        appId = "";
-        installationId = 0;
+        enable = true;
+        appId = "6092524";
+        installationId = 189898765;
         privateKeySecret = "git-broker/github-private-key";
         allowedRepos = [
           "pperanich/dotfiles"

@@ -1074,7 +1074,6 @@ in
             (lib.mkIf cfg.homeManager.enable (
               {
                 programs.zsh.enableGlobalCompInit = lib.mkDefault false;
-                environment.pathsToLink = [ "/share/rexpick" ];
               }
               // lib.optionalAttrs (options ? home-manager) {
                 home-manager = {

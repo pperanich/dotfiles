@@ -146,7 +146,6 @@
                 enable = lib.mkDefault true;
                 enableCompletion = lib.mkDefault false;
               };
-              environment.pathsToLink = [ "/share/rexpick" ];
             }
             // lib.optionalAttrs (options ? home-manager) {
               home-manager = {

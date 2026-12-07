@@ -13,8 +13,7 @@ the list with `rex.ui.pick`; discovery uses the installed `fd`. No extra Lua
 runtime is needed.
 After editing settings, run `rex config check` followed by `rex config reload`.
 See [the picker README](../../../pkgs/rex-project-picker/README.md) for behavior,
-configuration examples, and prototype limits. The legacy Go picker is still
-installed, with its source unchanged.
+configuration examples, and prototype limits.
 
 ## Appearance
 

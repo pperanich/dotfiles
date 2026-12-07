@@ -16,7 +16,7 @@ Both the macOS `hermes` account (`modules/services/hermes-coordinator.nix` with 
 | `homeManager.base`       | `zsh` (`zimfw`, Powerlevel10k), `dotfiles-sync` + `stow --no-folding home`, `direnv`/`nix-direnv`, `zoxide`, `atuin`, `comma`, Nix tools       |
 | `homeManager.nvim`       | `neovim` + LazyVim config (`home/.config/nvim`), `ripgrep`, `fd`, `fzf`, `pkg-config`, `unzip`, `python3`                                      |
 | `homeManager.tools`      | Modern CLI replacements (`bat`, `dust`, `duf`, `delta`, `lazygit`, `tmux`), `gh`, `tea`, `go`, `nodejs`, `bun`, `pixi`, `jq`, `nh`             |
-| `homeManager.rex`        | `rex` CLI, `rexpick`, `xterm-rex` terminfo, and agent skill/hook installation (`--session-naming=false`)                                       |
+| `homeManager.rex`        | `rex` CLI, `xterm-rex` terminfo, and agent skill/hook installation (`--session-naming=false`)                                                  |
 | `homeManager.aiCliTools` | CLI coding agents from `llm-agents` (`claude-code`, `codex`, `opencode2`, `pi`, `herdr`, `antigravity-cli`, `qmd`) without desktop GUI bundles |
 
 Deliberate differences from `home-profiles/pperanich`:

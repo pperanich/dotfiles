@@ -132,8 +132,6 @@ _: {
       cfg = config.my.pperanich;
     in
     {
-      imports = [ modules.darwin.rex ];
-
       options.my.pperanich = {
         desktop = lib.mkOption {
           type = lib.types.bool;

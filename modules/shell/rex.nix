@@ -1,16 +1,7 @@
 # Install Rex support without taking ownership of the Stow-managed config files.
 { inputs, ... }:
-let
-  profileSupport = {
-    # useUserPackages adds an outer OS profile around Home Manager's environment.
-    # Both Darwin and NixOS filter share/ here, even though HM links everything.
-    environment.pathsToLink = [ "/share/rexpick" ];
-  };
-in
 {
   flake.modules = {
-    darwin.rex = profileSupport;
-
     nixos.rex =
       { config, lib, ... }:
       let
@@ -39,26 +30,23 @@ in
           };
         };
 
-        config = lib.mkMerge [
-          profileSupport
-          (lib.mkIf cfg.enable {
-            services.rex.loginServer = {
-              enable = true;
-              # Headscale issues no tailnet certificates and Serve hides tagged callers,
-              # so the listener is plain HTTP inside WireGuard. User modules add accounts.
-              extraListen = [ "tailnet://:${toString cfg.port}" ];
-            };
+        config = lib.mkIf cfg.enable {
+          services.rex.loginServer = {
+            enable = true;
+            # Headscale issues no tailnet certificates and Serve hides tagged callers,
+            # so the listener is plain HTTP inside WireGuard. User modules add accounts.
+            extraListen = [ "tailnet://:${toString cfg.port}" ];
+          };
 
-            # A deploy that restarts tailscaled starts this before tailnet addresses return, and the
-            # failed first bind fails the activation. Upstream gates its Serve unit the same way.
-            systemd.services.rex-login-server.serviceConfig.ExecStartPre =
-              "${lib.getExe config.services.tailscale.package} wait";
+          # A deploy that restarts tailscaled starts this before tailnet addresses return, and the
+          # failed first bind fails the activation. Upstream gates its Serve unit the same way.
+          systemd.services.rex-login-server.serviceConfig.ExecStartPre =
+            "${lib.getExe config.services.tailscale.package} wait";
 
-            networking.firewall.interfaces.${config.services.tailscale.interfaceName}.allowedTCPPorts = [
-              cfg.port
-            ];
-          })
-        ];
+          networking.firewall.interfaces.${config.services.tailscale.interfaceName}.allowedTCPPorts = [
+            cfg.port
+          ];
+        };
       };
 
     homeManager.rex =
@@ -82,7 +70,6 @@ in
 
         # No user service: the login server or `rex -S ssh://host` starts the account's
         # server on demand, and a unit on the same socket loses the race to it.
-        home.packages = [ pkgs.rexpick ];
 
         # Install Rex's agent skill and hooks with session naming off. Agents
         # renamed sessions after their task whenever the hook asked, even with a

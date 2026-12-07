@@ -10,7 +10,6 @@
           update-display
           cf
           dotfiles-installer
-          rexpick
           personal-site
           sqlite-snapshot
           webos-devmode-renew

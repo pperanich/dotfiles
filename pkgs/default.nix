@@ -9,7 +9,6 @@
   update-display = pkgs.callPackage ./update-display { };
   udp-broadcast-relay-redux = pkgs.callPackage ./udp-broadcast-relay-redux { };
   cf = pkgs.callPackage ./cf { };
-  rexpick = pkgs.callPackage ./rexpick { };
   sketchybar-helpers = pkgs.callPackage ./sketchybar-helpers { };
   sqlite-snapshot = pkgs.callPackage ./sqlite-snapshot { };
   dotfiles-installer = pkgs.callPackage ./dotfiles-installer { };

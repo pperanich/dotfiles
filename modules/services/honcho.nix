@@ -280,6 +280,7 @@
           };
 
           system.activationScripts.users.text = lib.mkAfter ''
+            /usr/bin/install -d -m 0755 "$(/usr/bin/dirname ${lib.escapeShellArg cfg.backupDir})"
             /usr/bin/install -d -m 0750 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
               ${lib.escapeShellArg cfg.backupDir}
             /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \

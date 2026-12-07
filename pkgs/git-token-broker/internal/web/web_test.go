@@ -244,3 +244,34 @@ func TestSafeNextPath(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifySameOriginNullWithFetchMetadata(t *testing.T) {
+	srv, _, _ := setupWebAuthServer(t, false)
+	cases := []struct {
+		name   string
+		origin string
+		sfs    string
+		want   bool
+	}{
+		{"matching origin", "https://git-broker.example.test", "same-origin", true},
+		{"null origin same-origin fetch", "null", "same-origin", true},
+		{"null origin cross-site fetch", "null", "cross-site", false},
+		{"null origin missing fetch metadata", "null", "", false},
+		{"null origin none fetch metadata", "null", "none", false},
+		{"evil origin same-origin header", "https://evil.example", "same-origin", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/login", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.sfs != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.sfs)
+			}
+			if got := srv.verifySameOrigin(req); got != tc.want {
+				t.Fatalf("verifySameOrigin(origin=%q, sfs=%q) = %v, want %v", tc.origin, tc.sfs, got, tc.want)
+			}
+		})
+	}
+}

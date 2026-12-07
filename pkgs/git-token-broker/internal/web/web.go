@@ -94,12 +94,15 @@ func (s *Server) verifyCSRF(sessionID, action, id, provided string) bool {
 }
 
 func (s *Server) verifySameOrigin(r *http.Request) bool {
-	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
-		if sfs != "same-origin" && sfs != "none" {
-			return false
-		}
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
 	}
 	if origin := strings.ToLower(strings.TrimSpace(r.Header.Get("Origin"))); origin != "" && s.allowedOrigin != "" {
+		// Browsers send Origin: null on same-origin form POSTs under strict referrer policies.
+		if origin == "null" && sfs == "same-origin" {
+			return true
+		}
 		if origin != s.allowedOrigin {
 			return false
 		}
@@ -126,7 +129,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
 		mux.ServeHTTP(w, r)

@@ -135,9 +135,16 @@ in
       };
       plugins = {
         rex-cockpit = inputs.hermes-rex-cockpit;
-        honcho = "${inputs.honcho}/hermes-plugin-honcho";
+        # Preserve managed-env HONCHO_API_KEY on loopback URLs when AUTH_USE_AUTH=true.
+        honcho = pkgs.runCommand "hermes-plugin-honcho" { } ''
+          cp -r ${inputs.honcho}/hermes-plugin-honcho "$out"
+          chmod -R u+w "$out"
+          substituteInPlace "$out/client.py" \
+            --replace-fail \
+              'api_key = "local" if _is_local_base_url(base_url) and not explicit_key else config.api_key' \
+              'api_key = config.api_key or ("local" if _is_local_base_url(base_url) else None)'
+        '';
       };
-      # Flip enable = true after minting & enrolling honcho/hermes-jwt in sops/machines/pp-ms1.yaml.
       honcho = {
         enable = true;
         jwtSecret = "honcho/hermes-jwt";

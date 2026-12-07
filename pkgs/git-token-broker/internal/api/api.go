@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,10 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 		uid, ok := peercred.FromContext(r.Context())
 		if !ok || uid != cfg.RequesterUID {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "unauthorized peer UID"})
+			return
+		}
+		if r.Method == http.MethodGet {
+			handleRequesterList(w, r, st, uid)
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -41,6 +46,15 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 		if err != nil {
 			writeStoreErr(w, err)
 			return
+		}
+		if cfg.CanAutoApproveRead(body.Forge, body.Repo, body.Permissions) {
+			approved, err := st.Approve(r.Context(), req.ID, nil, req.RequestedTTLSec, "auto-approved read-only policy", "policy:auto-approve-read")
+			if err != nil {
+				_, _ = st.Reject(req.ID, "auto-approve read-only mint failed", "policy:auto-approve-read")
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "auto-approve token mint failed"})
+				return
+			}
+			req = approved
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"request":    req,
@@ -189,6 +203,49 @@ func NewAdminHandler(cfg *config.Config, st *store.Store) http.Handler {
 		}
 	})
 	return mux
+}
+
+// handleRequesterList exposes read-only request metadata and review URLs for the caller's UID.
+func handleRequesterList(w http.ResponseWriter, r *http.Request, st *store.Store, uid uint32) {
+	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+	switch statusFilter {
+	case "", string(store.StatusPending), string(store.StatusApproved),
+		string(store.StatusRejected), string(store.StatusRevoked), string(store.StatusExpired):
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status filter"})
+		return
+	}
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 200 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be between 1 and 200"})
+			return
+		}
+		limit = n
+	}
+	type item struct {
+		Request   store.Request `json:"request"`
+		ReviewURL string        `json:"review_url"`
+	}
+	all := st.List()
+	items := make([]item, 0, min(len(all), limit))
+	for _, req := range all {
+		if req.RequesterUID != uid {
+			continue
+		}
+		if statusFilter != "" && string(req.Status) != statusFilter {
+			continue
+		}
+		items = append(items, item{
+			Request:   req,
+			ReviewURL: st.ReviewURL(req.ID),
+		})
+		if len(items) >= limit {
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"requests": items})
 }
 
 // decodeOptionalJSON handles both fixed-length and Transfer-Encoding: chunked bodies safely.

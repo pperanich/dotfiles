@@ -1,10 +1,17 @@
 package main
 
 import (
+	"encoding/base64"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/store"
 )
 
 func TestCredentialHelperExactProtocolAndHostMatch(t *testing.T) {
@@ -57,5 +64,90 @@ func TestCredentialHelperExactProtocolAndHostMatch(t *testing.T) {
 	out, err = runHelper("store", "protocol=https\nhost=github.com\n\n")
 	if err != nil || out != "" {
 		t.Fatalf("expected store no-op, got err=%v out=%q", err, out)
+	}
+}
+
+func TestOSC7501FormattingAndSanitization(t *testing.T) {
+	seq := formatOSC7501Blocked("abc123", "pperanich/feed-me", "https://git-broker.example/requests/abc123")
+	prefix := "\x1b]7501;state=blocked:kind=permission:app=git-broker:id=git-broker/abc123:msg="
+	if !strings.HasPrefix(seq, prefix) || !strings.HasSuffix(seq, "\x1b\\") {
+		t.Fatalf("unexpected OSC 7501 blocked frame: %q", seq)
+	}
+	b64 := strings.TrimSuffix(strings.TrimPrefix(seq, prefix), "\x1b\\")
+	decoded, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatalf("invalid base64 payload %q: %v", b64, err)
+	}
+	wantMsg := "Approve pperanich/feed-me (abc123): https://git-broker.example/requests/abc123"
+	if string(decoded) != wantMsg {
+		t.Fatalf("got msg %q, want %q", string(decoded), wantMsg)
+	}
+
+	// Control characters and colon injection in ID/URL cannot escape OSC framing.
+	dirty := formatOSC7501Blocked("id:bad\x1b/x", "org/repo\n\x07", "https://example.test/r/1\r\n")
+	if strings.Count(dirty, "\x1b") != 2 {
+		t.Fatalf("expected exactly two ESC bytes in frame, got %q", dirty)
+	}
+	if !strings.Contains(dirty, ":id=git-broker/idbadx:msg=") {
+		t.Fatalf("expected sanitized id in %q", dirty)
+	}
+
+	clearSeq := formatOSC7501Clear("abc123")
+	if clearSeq != "\x1b]7501;state=clear:id=git-broker/abc123\x1b\\" {
+		t.Fatalf("unexpected clear frame: %q", clearSeq)
+	}
+}
+
+func TestRunWithTokenExportsGiteaProxyURLAndRevokes(t *testing.T) {
+	sockDir, err := os.MkdirTemp("", "gtb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sockDir)
+	sockPath := filepath.Join(sockDir, "r.s")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var revoked atomic.Bool
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/requests/req99/revoke" {
+			revoked.Store(true)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"request":{"id":"req99","status":"revoked"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})}
+	defer srv.Close()
+	go func() { _ = srv.Serve(ln) }()
+
+	t.Setenv("GIT_BROKER_REQUEST_SOCKET", sockPath)
+	outFile := filepath.Join(t.TempDir(), "env.txt")
+	res := store.RedeemResult{
+		Request: store.Request{
+			ID:            "req99",
+			Forge:         "gitea",
+			Repo:          "pperanich/dotfiles",
+			TokenUsername: "x-token",
+		},
+		Token:         "gtb_ephemeral_token",
+		GiteaOrigin:   "https://gitea.example.test",
+		GiteaProxyURL: "http://127.0.0.1:9486/",
+	}
+	cmd := []string{"/bin/sh", "-c", `printf '%s|%s' "$GIT_BROKER_GITEA_PROXY_URL" "$GIT_BROKER_TOKEN" > "$1"`, "--", outFile}
+	if err := runWithToken(res, cmd); err != nil {
+		t.Fatalf("runWithToken: %v", err)
+	}
+	got, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "http://127.0.0.1:9486|gtb_ephemeral_token" {
+		t.Fatalf("unexpected child env output: %q", string(got))
+	}
+	if !revoked.Load() {
+		t.Fatal("expected runWithToken to auto-revoke lease on child exit")
 	}
 }

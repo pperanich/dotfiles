@@ -37,6 +37,7 @@ type GitHubConfig struct {
 	PrivateKeyFile     string              `json:"private_key_file"`
 	AllowedRepos       []string            `json:"allowed_repos"`
 	AllowedPermissions map[string][]string `json:"allowed_permissions"`
+	AutoApproveRead    bool                `json:"auto_approve_read,omitempty"`
 }
 
 type GiteaConfig struct {
@@ -48,6 +49,7 @@ type GiteaConfig struct {
 	BotPasswordFile    string              `json:"bot_password_file"`
 	AllowedRepos       []string            `json:"allowed_repos"`
 	AllowedPermissions map[string][]string `json:"allowed_permissions"`
+	AutoApproveRead    bool                `json:"auto_approve_read,omitempty"`
 }
 
 func Load(path string) (*Config, error) {
@@ -210,6 +212,32 @@ func (c *Config) ValidateRequest(forgeName, repo string, perms map[string]string
 		}
 	}
 	return ttlSec, nil
+}
+
+// CanAutoApproveRead reports whether a request is strictly read-only on a forge with auto_approve_read enabled.
+func (c *Config) CanAutoApproveRead(forgeName, repo string, perms map[string]string) bool {
+	if len(perms) == 0 {
+		return false
+	}
+	for _, level := range perms {
+		if level != "read" {
+			return false
+		}
+	}
+	switch forgeName {
+	case "github":
+		if c.GitHub == nil || !c.GitHub.Enabled || !c.GitHub.AutoApproveRead {
+			return false
+		}
+	case "gitea":
+		if c.Gitea == nil || !c.Gitea.Enabled || !c.Gitea.AutoApproveRead {
+			return false
+		}
+	default:
+		return false
+	}
+	_, err := c.ValidateRequest(forgeName, repo, perms, c.DefaultTTLSec)
+	return err == nil
 }
 
 // ValidateNarrow ensures operator approval never widens beyond requested or policy ceilings.

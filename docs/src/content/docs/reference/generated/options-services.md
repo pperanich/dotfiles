@@ -2420,6 +2420,15 @@ Explicit owner/repo allowlist for Gitea requests.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/git-token-broker.nix`
 
+#### `my.gitTokenBroker.gitea.autoApproveRead`
+
+Automatically approve strictly read-only requests on allowlisted Gitea repos.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
 #### `my.gitTokenBroker.gitea.baseUrl`
 
 HTTPS base URL of the Gitea instance.
@@ -2508,6 +2517,15 @@ GitHub App ID.
 
 - **Type**: `string`
 - **Default**: `""`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.github.autoApproveRead`
+
+Automatically approve strictly read-only requests on allowlisted GitHub repos.
+
+- **Type**: `boolean`
+- **Default**: `false`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/git-token-broker.nix`
 

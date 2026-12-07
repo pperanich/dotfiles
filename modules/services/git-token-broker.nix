@@ -45,6 +45,7 @@ _: {
             private_key_file = secretPath cfg.github.privateKeySecret;
             allowed_repos = cfg.github.allowedRepos;
             allowed_permissions = cfg.github.allowedPermissions;
+            auto_approve_read = cfg.github.autoApproveRead;
           };
         }
         // lib.optionalAttrs cfg.gitea.enable {
@@ -56,6 +57,7 @@ _: {
             bot_password_file = secretPath cfg.gitea.botPasswordSecret;
             allowed_repos = cfg.gitea.allowedRepos;
             allowed_permissions = cfg.gitea.allowedPermissions;
+            auto_approve_read = cfg.gitea.autoApproveRead;
           };
         }
       );
@@ -204,6 +206,11 @@ _: {
             };
             description = "Hard GitHub permission ceiling per resource.";
           };
+          autoApproveRead = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Automatically approve strictly read-only requests on allowlisted GitHub repos.";
+          };
         };
 
         gitea = {
@@ -257,6 +264,11 @@ _: {
               ];
             };
             description = "Hard Gitea permission ceiling enforced per-repo by giteaproxy.";
+          };
+          autoApproveRead = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Automatically approve strictly read-only requests on allowlisted Gitea repos.";
           };
         };
       };

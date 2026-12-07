@@ -254,6 +254,9 @@ in
         allowedRepos = [
           "pperanich/feed-me"
           "pperanich/dotfiles"
+          "pperanich/ferro"
+          "pperanich/fuji-recipe-lab"
+          "pperanich/passage"
         ];
       };
       gitea = {
@@ -262,9 +265,15 @@ in
         proxyListen = "127.0.0.1:9486";
         botUsername = "hermes-bot";
         botPasswordSecret = "git-broker/gitea-bot-password";
+        autoApproveRead = true;
         allowedRepos = [
           "pperanich/feed-me"
           "pperanich/dotfiles"
+          "pperanich/ferro"
+          "pperanich/fuji-recipe-lab"
+          "pperanich/passage"
+          "pperanich/hermes-wiki"
+          "pperanich/hermes-rex-cockpit"
         ];
       };
     };

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/store"
 )
@@ -126,6 +128,10 @@ func parsePerms(raw string) (map[string]string, error) {
 }
 
 func doJSON(client *http.Client, method, endpoint string, in any, out any) error {
+	return doJSONContext(context.Background(), client, method, endpoint, in, out)
+}
+
+func doJSONContext(ctx context.Context, client *http.Client, method, endpoint string, in any, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -134,7 +140,7 @@ func doJSON(client *http.Client, method, endpoint string, in any, out any) error
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, endpoint, body)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return err
 	}
@@ -207,19 +213,51 @@ func cmdRequest(args []string, runExec bool) error {
 		return err
 	}
 
-	fmt.Fprintf(os.Stderr, "Request %s pending human approval: %s\n", created.Request.ID, created.ReviewURL)
+	if created.Request.Status == store.StatusPending {
+		fmt.Fprintf(os.Stderr, "Request %s pending human approval: %s\n", created.Request.ID, created.ReviewURL)
+	}
 	if !*wait {
 		return json.NewEncoder(os.Stdout).Encode(created)
 	}
 
+	waitCtx, stopWait := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopWait()
+
+	oscOut, closeOSC := openOSC7501Writer()
+	defer closeOSC()
+	oscActive := false
+	clearOSC := func() {
+		if oscActive && oscOut != nil {
+			_, _ = io.WriteString(oscOut, formatOSC7501Clear(created.Request.ID))
+			oscActive = false
+		}
+	}
+	defer clearOSC()
+	if created.Request.Status == store.StatusPending && oscOut != nil {
+		_, _ = io.WriteString(oscOut, formatOSC7501Blocked(created.Request.ID, created.Request.Repo, created.ReviewURL))
+		oscActive = true
+	}
+
 	deadline := time.Now().Add(*waitTimeout)
-	reqURL := "http://unix/v1/requests/" + url.PathEscape(created.Request.ID) + "?wait=30s&redeem=1"
+	baseURL := "http://unix/v1/requests/" + url.PathEscape(created.Request.ID)
+	firstWait := "30s"
+	if created.Request.Status == store.StatusApproved {
+		firstWait = "0s"
+	}
 	for {
+		if waitCtx.Err() != nil {
+			return fmt.Errorf("interrupted while waiting for approval on %s (%s)", created.Request.ID, created.ReviewURL)
+		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("timed out waiting for approval on %s (%s)", created.Request.ID, created.ReviewURL)
 		}
+		reqURL := baseURL + "?wait=" + firstWait + "&redeem=1"
+		firstWait = "30s"
 		var res store.RedeemResult
-		if err := doJSON(client, http.MethodGet, reqURL, nil, &res); err != nil {
+		if err := doJSONContext(waitCtx, client, http.MethodGet, reqURL, nil, &res); err != nil {
+			if waitCtx.Err() != nil {
+				return fmt.Errorf("interrupted while waiting for approval on %s (%s)", created.Request.ID, created.ReviewURL)
+			}
 			return err
 		}
 		switch res.Request.Status {
@@ -230,6 +268,8 @@ func cmdRequest(args []string, runExec bool) error {
 		case store.StatusExpired, store.StatusRevoked:
 			return fmt.Errorf("request %s ended in status %s: %s", res.Request.ID, res.Request.Status, res.Request.Feedback)
 		case store.StatusApproved:
+			clearOSC()
+			stopWait()
 			if !runExec {
 				return json.NewEncoder(os.Stdout).Encode(res)
 			}
@@ -239,6 +279,75 @@ func cmdRequest(args []string, runExec bool) error {
 			return runWithToken(res, cmdArgs)
 		}
 	}
+}
+
+func sanitizeOSCID(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
+			b.WriteByte(c)
+		}
+	}
+	if b.Len() == 0 {
+		return "pending"
+	}
+	return b.String()
+}
+
+func sanitizeOSCMsg(raw string, maxBytes int) string {
+	var b strings.Builder
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			r = ' '
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if len(cleaned) <= maxBytes {
+		return cleaned
+	}
+	cut := cleaned[:maxBytes]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut
+}
+
+func formatOSC7501Blocked(reqID, repo, reviewURL string) string {
+	id := sanitizeOSCID(reqID)
+	msg := sanitizeOSCMsg(fmt.Sprintf("Approve %s (%s): %s", repo, id, reviewURL), 480)
+	enc := base64.StdEncoding.EncodeToString([]byte(msg))
+	return fmt.Sprintf("\x1b]7501;state=blocked:kind=permission:app=git-broker:id=git-broker/%s:msg=%s\x1b\\", id, enc)
+}
+
+func formatOSC7501Clear(reqID string) string {
+	return fmt.Sprintf("\x1b]7501;state=clear:id=git-broker/%s\x1b\\", sanitizeOSCID(reqID))
+}
+
+func isCharDevice(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && (fi.Mode()&os.ModeCharDevice) != 0
+}
+
+func openOSC7501Writer() (io.Writer, func()) {
+	noop := func() {}
+	mode := os.Getenv("GIT_BROKER_OSC7501")
+	if mode == "0" {
+		return nil, noop
+	}
+	if isCharDevice(os.Stderr) {
+		term := os.Getenv("TERM")
+		if mode == "1" || (term != "" && term != "dumb") {
+			return os.Stderr, noop
+		}
+	}
+	if mode == "1" || os.Getenv("REX_BLOCK_ID") != "" || strings.Contains(os.Getenv("TERM"), "rex") {
+		if f, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
+			return f, func() { _ = f.Close() }
+		}
+	}
+	return nil, noop
 }
 
 func allowedOriginForLease(res store.RedeemResult) (origin, proto, host string, err error) {
@@ -370,6 +479,9 @@ func runWithToken(res store.RedeemResult, cmdArgs []string) error {
 	)
 	if res.Request.Forge == "github" {
 		env = append(env, "GH_TOKEN="+res.Token)
+	}
+	if res.Request.Forge == "gitea" && res.GiteaProxyURL != "" {
+		env = append(env, "GIT_BROKER_GITEA_PROXY_URL="+strings.TrimRight(res.GiteaProxyURL, "/"))
 	}
 	c.Env = env
 

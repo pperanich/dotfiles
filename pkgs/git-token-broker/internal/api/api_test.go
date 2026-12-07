@@ -31,6 +31,7 @@ type fakeForge struct {
 	name           string
 	mu             sync.Mutex
 	minted         int
+	failNextMint   atomic.Bool
 	failNextRevoke atomic.Bool
 	revoked        []string
 	mintDelay      time.Duration
@@ -41,6 +42,9 @@ func (f *fakeForge) Name() string { return f.name }
 func (f *fakeForge) Mint(_ context.Context, reqID, _ string, _ map[string]string, ttl time.Duration) (forge.MintedToken, error) {
 	if f.mintDelay > 0 {
 		time.Sleep(f.mintDelay)
+	}
+	if f.failNextMint.Swap(false) {
+		return forge.MintedToken{}, errors.New("upstream mint failure")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -485,5 +489,130 @@ func TestStoreConcurrencyWaitersCapsAndShutdownRevoke(t *testing.T) {
 	}
 	if _, err := st.Create("github", "pperanich/feed-me", map[string]string{"contents": "read"}, 600, "Overflow", "", cfg.RequesterUID); !errors.Is(err, store.ErrRateLimited) {
 		t.Fatalf("expected ErrRateLimited on 17th pending request, got %v", err)
+	}
+}
+
+func TestRequesterListAndAutoApproveRead(t *testing.T) {
+	cfg, st, gh, _ := newTestFixture(t)
+	cfg.GitHub.AutoApproveRead = true
+
+	reqLn, err := net.Listen("unix", cfg.RequestSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reqLn.Close()
+	reqSrv := &http.Server{ConnContext: peercred.ConnContext, Handler: api.NewRequesterHandler(cfg, st)}
+	defer reqSrv.Close()
+	go func() { _ = reqSrv.Serve(peercred.WrapListener(reqLn)) }()
+
+	reqClient := unixClient(cfg.RequestSocket)
+
+	// Read-only request on allowlisted repo is auto-approved immediately.
+	resp, err := reqClient.Post("http://unix/v1/requests", "application/json",
+		strings.NewReader(`{"forge":"github","repo":"pperanich/feed-me","permissions":{"contents":"read"},"ttl_seconds":300,"reason":"fetch"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for read-only auto-approve, got %d", resp.StatusCode)
+	}
+	var readCreated struct {
+		Request   store.Request `json:"request"`
+		ReviewURL string        `json:"review_url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&readCreated); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if readCreated.Request.Status != store.StatusApproved || readCreated.Request.DecidedBy != "policy:auto-approve-read" {
+		t.Fatalf("expected auto-approved read lease, got status=%s decided_by=%s", readCreated.Request.Status, readCreated.Request.DecidedBy)
+	}
+
+	// Mixed read+write request MUST remain pending human approval.
+	resp, err = reqClient.Post("http://unix/v1/requests", "application/json",
+		strings.NewReader(`{"forge":"github","repo":"pperanich/feed-me","permissions":{"contents":"read","pull_requests":"write"},"ttl_seconds":300,"reason":"open pr"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writeCreated struct {
+		Request   store.Request `json:"request"`
+		ReviewURL string        `json:"review_url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&writeCreated); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if writeCreated.Request.Status != store.StatusPending {
+		t.Fatalf("expected mixed write request to stay pending, got %s", writeCreated.Request.Status)
+	}
+
+	// Mint failure during auto-approve rejects cleanly (502) and does not leave a pending request behind.
+	gh.failNextMint.Store(true)
+	resp, err = reqClient.Post("http://unix/v1/requests", "application/json",
+		strings.NewReader(`{"forge":"github","repo":"pperanich/feed-me","permissions":{"contents":"read"},"ttl_seconds":300,"reason":"transient"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 on auto-approve mint failure, got %d", resp.StatusCode)
+	}
+
+	// Seed a request from a different UID to verify GET /v1/requests enforces UID scoping.
+	if _, err := st.Create("github", "pperanich/feed-me", map[string]string{"contents": "write"}, 300, "other uid", "", cfg.RequesterUID+99); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /v1/requests?status=pending returns only the caller's pending request with review_url and zero secret tokens.
+	resp, err = reqClient.Get("http://unix/v1/requests?status=pending&limit=10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on GET /v1/requests, got %d: %s", resp.StatusCode, string(raw))
+	}
+	if strings.Contains(string(raw), "secret_tok_") {
+		t.Fatalf("plaintext token leaked in requester list response")
+	}
+	var listed struct {
+		Requests []struct {
+			Request   store.Request `json:"request"`
+			ReviewURL string        `json:"review_url"`
+		} `json:"requests"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Requests) != 1 || listed.Requests[0].Request.ID != writeCreated.Request.ID {
+		t.Fatalf("expected only caller pending request %s, got %+v", writeCreated.Request.ID, listed.Requests)
+	}
+	if listed.Requests[0].ReviewURL != "https://git-broker.example.test/requests/"+writeCreated.Request.ID {
+		t.Fatalf("unexpected review_url: %q", listed.Requests[0].ReviewURL)
+	}
+
+	// Invalid status/limit fail closed with 400.
+	for _, bad := range []string{"?status=bogus", "?limit=0", "?limit=999", "?limit=abc"} {
+		resp, err := reqClient.Get("http://unix/v1/requests" + bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d", bad, resp.StatusCode)
+		}
+	}
+
+	// Redeem the auto-approved read lease once, confirming single-use redemption still holds.
+	resp, err = reqClient.Get("http://unix/v1/requests/" + readCreated.Request.ID + "?wait=0s&redeem=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var redeemed store.RedeemResult
+	_ = json.NewDecoder(resp.Body).Decode(&redeemed)
+	_ = resp.Body.Close()
+	if redeemed.Token == "" {
+		t.Fatal("expected token on first redemption of auto-approved read request")
 	}
 }

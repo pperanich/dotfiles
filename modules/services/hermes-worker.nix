@@ -162,7 +162,10 @@
                       }
                     )
                   ];
-                  home.sessionVariables = cfg.extraEnv;
+                  # Escape extraEnv explicitly so quoted or JSON values stay valid in hm-session-vars.sh.
+                  home.sessionVariablesExtra = lib.concatStrings (
+                    lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") cfg.extraEnv
+                  );
                 });
               };
             }

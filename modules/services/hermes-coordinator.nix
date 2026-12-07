@@ -968,14 +968,34 @@ in
                     name: src:
                     let
                       dst = "${hermesHome}/plugins/${name}";
+                      stamp = "${hermesHome}/plugins/.${name}.nix-source";
+                      srcStr = "${src}";
                     in
                     ''
-                      if [ -e ${lib.escapeShellArg dst} ] && [ ! -L ${lib.escapeShellArg dst} ]; then
-                        echo "hermesCoordinator: '${dst}' exists and is not a symlink; remove or migrate before linking." >&2
+                      # Keep a writable copy so desktop_plugin_halves can write .hermes-package.json after copytree.
+                      if [ -e ${lib.escapeShellArg dst} ] && [ ! -L ${lib.escapeShellArg dst} ] && [ ! -f ${lib.escapeShellArg stamp} ]; then
+                        echo "hermesCoordinator: '${dst}' exists and is not Nix-managed; remove or migrate first." >&2
                         exit 1
                       fi
-                      /bin/ln -sfn ${lib.escapeShellArg "${src}"} ${lib.escapeShellArg dst}
-                      /usr/sbin/chown -h ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg dst}
+                      if [ -L ${lib.escapeShellArg dst} ] || [ ! -d ${lib.escapeShellArg dst} ] || [ "$(/bin/cat ${lib.escapeShellArg stamp} 2>/dev/null || true)" != ${lib.escapeShellArg srcStr} ]; then
+                        _p_stage=${lib.escapeShellArg "${hermesHome}/plugins/.${name}.stage"}.$$
+                        _p_prev=${lib.escapeShellArg "${hermesHome}/plugins/.${name}.prev"}.$$
+                        /bin/rm -rf "$_p_stage" "$_p_prev"
+                        /bin/mkdir -p "$_p_stage"
+                        /bin/cp -R ${lib.escapeShellArg "${srcStr}/."} "$_p_stage/"
+                        /bin/chmod -R u+w "$_p_stage"
+                        /usr/sbin/chown -R ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} "$_p_stage"
+                        if [ -L ${lib.escapeShellArg dst} ]; then
+                          /bin/rm -f ${lib.escapeShellArg dst}
+                        elif [ -e ${lib.escapeShellArg dst} ]; then
+                          /bin/mv ${lib.escapeShellArg dst} "$_p_prev"
+                        fi
+                        /bin/mv "$_p_stage" ${lib.escapeShellArg dst}
+                        /bin/rm -rf "$_p_prev"
+                        printf '%s\n' ${lib.escapeShellArg srcStr} > ${lib.escapeShellArg stamp}
+                        /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg stamp}
+                        /bin/chmod 0644 ${lib.escapeShellArg stamp}
+                      fi
                     ''
                   ) cfg.plugins
                 )
@@ -1070,20 +1090,22 @@ in
                         }
                       )
                     ];
-                    home.sessionVariables =
-                      cfg.extraEnv
-                      // {
-                        HERMES_HOME = hermesHome;
-                      }
-                      // lib.optionalAttrs (cfg.androidSdkDir != null) {
-                        ANDROID_HOME = cfg.androidSdkDir;
-                        ANDROID_SDK_ROOT = cfg.androidSdkDir;
-                        ANDROID_USER_HOME = "${cfg.stateDir}/.android";
-                      }
-                      // lib.optionalAttrs cfg.colima.enable {
-                        COLIMA_PROFILE = cfg.colima.profile;
-                        DOCKER_HOST = "unix://${colimaSocket}";
-                      };
+                    home.sessionVariables = {
+                      HERMES_HOME = hermesHome;
+                    }
+                    // lib.optionalAttrs (cfg.androidSdkDir != null) {
+                      ANDROID_HOME = cfg.androidSdkDir;
+                      ANDROID_SDK_ROOT = cfg.androidSdkDir;
+                      ANDROID_USER_HOME = "${cfg.stateDir}/.android";
+                    }
+                    // lib.optionalAttrs cfg.colima.enable {
+                      COLIMA_PROFILE = cfg.colima.profile;
+                      DOCKER_HOST = "unix://${colimaSocket}";
+                    };
+                    # Escape extraEnv explicitly so JSON values are not corrupted by HM double-quoting.
+                    home.sessionVariablesExtra = lib.concatStrings (
+                      lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") cfg.extraEnv
+                    );
                   };
                 };
               }

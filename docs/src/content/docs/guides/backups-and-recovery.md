@@ -51,7 +51,7 @@ All hosts share one Google Cloud project and Desktop OAuth client ([decision 000
    nix shell nixpkgs#rclone -c rclone authorize drive "$req"
    ```
 
-   Store the resulting ini block as `rclone-gdrive-conf` in `sops/machines/<hostname>.yaml` without writing plaintext to disk:
+   Store the resulting ini block as `rclone-gdrive-conf` in `sops/machines/<hostname>.yaml` without writing plaintext to disk (when passed a base64 blob, `rclone authorize` outputs a base64url `eyJ...` blob; base64-decode it and unwrap `.token` if present to get the one-line `{"access_token":...}` JSON):
 
    ```ini
    [gdrive]

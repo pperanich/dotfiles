@@ -609,7 +609,8 @@ in
 
   hardware = {
     enableRedistributableFirmware = true;
-    bluetooth.enable = false;
+    # Override nixpkgs home-assistant enabling bluetooth for default_config/esphome.
+    bluetooth.enable = lib.mkForce false;
   };
 
   # Package configuration

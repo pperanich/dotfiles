@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/config"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/forge"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/giteaproxy"
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/mtls"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/peercred"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/store"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/web"
@@ -70,26 +72,39 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	reqLn, err := listenUnix(cfg.RequestSocket)
-	if err != nil {
-		return fmt.Errorf("listen request socket: %w", err)
+	baseCtx := func(net.Listener) context.Context { return ctx }
+
+	var (
+		reqLn          net.Listener
+		reqSrv         *http.Server
+		webSrv         *http.Server
+		webLn          net.Listener
+		proxySrv       *http.Server
+		remoteReqLn    net.Listener
+		remoteReqSrv   *http.Server
+		remoteProxyLn  net.Listener
+		remoteProxySrv *http.Server
+	)
+
+	if cfg.RequestSocket != "" {
+		reqLn, err = listenUnix(cfg.RequestSocket)
+		if err != nil {
+			return fmt.Errorf("listen request socket: %w", err)
+		}
+		defer os.Remove(cfg.RequestSocket)
+		reqSrv = &http.Server{
+			BaseContext:       baseCtx,
+			ConnContext:       peercred.ConnContext,
+			Handler:           api.NewRequesterHandler(cfg, st),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
 	}
-	defer os.Remove(cfg.RequestSocket)
 
 	admLn, err := listenUnix(cfg.AdminSocket)
 	if err != nil {
 		return fmt.Errorf("listen admin socket: %w", err)
 	}
 	defer os.Remove(cfg.AdminSocket)
-
-	baseCtx := func(net.Listener) context.Context { return ctx }
-
-	reqSrv := &http.Server{
-		BaseContext:       baseCtx,
-		ConnContext:       peercred.ConnContext,
-		Handler:           api.NewRequesterHandler(cfg, st),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
 	admSrv := &http.Server{
 		BaseContext:       baseCtx,
 		ConnContext:       peercred.ConnContext,
@@ -97,11 +112,6 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	var (
-		webSrv   *http.Server
-		webLn    net.Listener
-		proxySrv *http.Server
-	)
 	if cfg.WebSocket != "" {
 		ui, err := web.New(cfg, st)
 		if err != nil {
@@ -120,7 +130,7 @@ func run() error {
 		}
 	}
 
-	if giteaProv != nil {
+	if giteaProv != nil && cfg.Gitea.ProxyListen != "" {
 		gp, err := giteaproxy.New(
 			giteaProv.BaseURL(),
 			cfg.GiteaProxyURL(),
@@ -139,8 +149,55 @@ func run() error {
 		}
 	}
 
-	errCh := make(chan error, 4)
-	go serve("request-sock", reqSrv, peercred.WrapListener(reqLn), errCh)
+	if cfg.RemoteMTLS != nil && cfg.RemoteMTLS.Enabled {
+		tlsCfg, err := mtls.ServerTLSConfig(cfg.RemoteMTLS.CAFile, cfg.RemoteMTLS.CertFile, cfg.RemoteMTLS.KeyFile)
+		if err != nil {
+			return fmt.Errorf("init remote mTLS: %w", err)
+		}
+		rawReqLn, err := net.Listen("tcp", cfg.RemoteMTLS.RequestListen)
+		if err != nil {
+			return fmt.Errorf("listen remote mTLS API %s: %w", cfg.RemoteMTLS.RequestListen, err)
+		}
+		remoteReqLn = tls.NewListener(rawReqLn, tlsCfg)
+		remoteReqSrv = &http.Server{
+			BaseContext:       baseCtx,
+			Handler:           mtls.Middleware(cfg.RemoteMTLS.Principals, api.NewRequesterHandler(cfg, st)),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+
+		if giteaProv != nil && cfg.RemoteMTLS.GiteaProxyListen != "" {
+			rgp, err := giteaproxy.New(
+				giteaProv.BaseURL(),
+				cfg.RemoteGiteaProxyURL(),
+				giteaProv.BotUsername(),
+				giteaProv.BotPassword(),
+				st.LookupProxyLease,
+			)
+			if err != nil {
+				return fmt.Errorf("init remote gitea proxy: %w", err)
+			}
+			rgp.SetCallerFunc(func(r *http.Request) (string, bool) {
+				c, ok := mtls.CallerFromContext(r.Context())
+				return c.ID, ok
+			})
+			rawProxyLn, err := net.Listen("tcp", cfg.RemoteMTLS.GiteaProxyListen)
+			if err != nil {
+				_ = remoteReqLn.Close()
+				return fmt.Errorf("listen remote mTLS Gitea proxy %s: %w", cfg.RemoteMTLS.GiteaProxyListen, err)
+			}
+			remoteProxyLn = tls.NewListener(rawProxyLn, tlsCfg)
+			remoteProxySrv = &http.Server{
+				BaseContext:       baseCtx,
+				Handler:           mtls.Middleware(cfg.RemoteMTLS.Principals, rgp),
+				ReadHeaderTimeout: 15 * time.Second,
+			}
+		}
+	}
+
+	errCh := make(chan error, 6)
+	if reqSrv != nil {
+		go serve("request-sock", reqSrv, peercred.WrapListener(reqLn), errCh)
+	}
 	go serve("admin-sock", admSrv, peercred.WrapListener(admLn), errCh)
 	if webSrv != nil {
 		go serve("web-sock", webSrv, peercred.WrapListener(webLn), errCh)
@@ -152,6 +209,14 @@ func run() error {
 				errCh <- fmt.Errorf("gitea-proxy: %w", err)
 			}
 		}()
+	}
+	if remoteReqSrv != nil {
+		log.Printf("remote mTLS requester API listening on %s", cfg.RemoteMTLS.RequestListen)
+		go serve("remote-mtls-api", remoteReqSrv, remoteReqLn, errCh)
+	}
+	if remoteProxySrv != nil {
+		log.Printf("remote mTLS Gitea proxy listening on %s", cfg.RemoteMTLS.GiteaProxyListen)
+		go serve("remote-mtls-gitea-proxy", remoteProxySrv, remoteProxyLn, errCh)
 	}
 
 	go func() {
@@ -181,13 +246,21 @@ func run() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = reqSrv.Shutdown(shutdownCtx)
+	if reqSrv != nil {
+		_ = reqSrv.Shutdown(shutdownCtx)
+	}
 	_ = admSrv.Shutdown(shutdownCtx)
 	if webSrv != nil {
 		_ = webSrv.Shutdown(shutdownCtx)
 	}
 	if proxySrv != nil {
 		_ = proxySrv.Shutdown(shutdownCtx)
+	}
+	if remoteReqSrv != nil {
+		_ = remoteReqSrv.Shutdown(shutdownCtx)
+	}
+	if remoteProxySrv != nil {
+		_ = remoteProxySrv.Shutdown(shutdownCtx)
 	}
 
 	revokeCtx, revokeCancel := context.WithTimeout(context.Background(), 10*time.Second)

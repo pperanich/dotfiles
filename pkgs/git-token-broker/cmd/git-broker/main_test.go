@@ -123,6 +123,7 @@ func TestRunWithTokenExportsGiteaProxyURLAndRevokes(t *testing.T) {
 	defer srv.Close()
 	go func() { _ = srv.Serve(ln) }()
 
+	t.Setenv("GIT_BROKER_REQUEST_URL", "")
 	t.Setenv("GIT_BROKER_REQUEST_SOCKET", sockPath)
 	outFile := filepath.Join(t.TempDir(), "env.txt")
 	res := store.RedeemResult{
@@ -137,7 +138,7 @@ func TestRunWithTokenExportsGiteaProxyURLAndRevokes(t *testing.T) {
 		GiteaProxyURL: "http://127.0.0.1:9486/",
 	}
 	cmd := []string{"/bin/sh", "-c", `printf '%s|%s' "$GIT_BROKER_GITEA_PROXY_URL" "$GIT_BROKER_TOKEN" > "$1"`, "--", outFile}
-	if err := runWithToken(res, cmd); err != nil {
+	if err := runWithToken(res, cmd, nil); err != nil {
 		t.Fatalf("runWithToken: %v", err)
 	}
 	got, err := os.ReadFile(outFile)
@@ -149,5 +150,49 @@ func TestRunWithTokenExportsGiteaProxyURLAndRevokes(t *testing.T) {
 	}
 	if !revoked.Load() {
 		t.Fatal("expected runWithToken to auto-revoke lease on child exit")
+	}
+}
+
+func TestBuildGitConfigPairsScopedMTLS(t *testing.T) {
+	tf := &tlsFiles{ca: "/sops/ca.crt", cert: "/sops/c.crt", key: "/sops/c.key"}
+	res := store.RedeemResult{
+		Request:       store.Request{Forge: "gitea"},
+		GiteaOrigin:   "https://gitea.example.test",
+		GiteaProxyURL: "https://100.64.0.3:9489",
+	}
+	pairs := buildGitConfigPairs(res, "https://100.64.0.3:9489", "/tmp/helper", tf)
+	found := map[string]string{}
+	for _, p := range pairs {
+		found[p[0]] = p[1]
+	}
+	if found["http.https://100.64.0.3:9489.sslCAInfo"] != "/sops/ca.crt" ||
+		found["http.https://100.64.0.3:9489.sslCert"] != "/sops/c.crt" ||
+		found["http.https://100.64.0.3:9489.sslKey"] != "/sops/c.key" {
+		t.Fatalf("missing origin-scoped TLS config pairs: %v", pairs)
+	}
+	if _, hasGlobal := found["http.sslCAInfo"]; hasGlobal {
+		t.Fatalf("must not set global http.sslCAInfo: %v", pairs)
+	}
+
+	// GitHub leases never get the private broker CA attached.
+	ghPairs := buildGitConfigPairs(store.RedeemResult{Request: store.Request{Forge: "github"}}, "https://github.com", "/tmp/helper", tf)
+	for _, p := range ghPairs {
+		if strings.Contains(p[0], "ssl") {
+			t.Fatalf("unexpected TLS override on github lease: %v", ghPairs)
+		}
+	}
+}
+
+func TestRequesterTransportRejectsInsecureURLOrMissingTLS(t *testing.T) {
+	t.Setenv("GIT_BROKER_REQUEST_URL", "http://100.64.0.3:9488")
+	if _, _, _, err := requesterTransport(0); err == nil {
+		t.Fatal("expected error for non-https GIT_BROKER_REQUEST_URL")
+	}
+	t.Setenv("GIT_BROKER_REQUEST_URL", "https://100.64.0.3:9488")
+	t.Setenv("GIT_BROKER_TLS_CA", "")
+	t.Setenv("GIT_BROKER_TLS_CERT", "")
+	t.Setenv("GIT_BROKER_TLS_KEY", "")
+	if _, _, _, err := requesterTransport(0); err == nil {
+		t.Fatal("expected error when TLS file env vars are missing")
 	}
 }

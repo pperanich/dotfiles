@@ -10,20 +10,35 @@ import (
 	"time"
 
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/config"
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/mtls"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/peercred"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/store"
 )
 
+func resolveRequester(cfg *config.Config, r *http.Request) (mtls.Caller, uint32, bool) {
+	if caller, ok := mtls.CallerFromContext(r.Context()); ok {
+		return caller, 0, true
+	}
+	uid, ok := peercred.FromContext(r.Context())
+	if ok && cfg.RequestSocket != "" && uid == cfg.RequesterUID {
+		return mtls.Caller{
+			ID:     config.LocalRequesterID(uid),
+			Remote: false,
+		}, uid, true
+	}
+	return mtls.Caller{}, 0, false
+}
+
 func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/requests", func(w http.ResponseWriter, r *http.Request) {
-		uid, ok := peercred.FromContext(r.Context())
-		if !ok || uid != cfg.RequesterUID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "unauthorized peer UID"})
+		caller, uid, ok := resolveRequester(cfg, r)
+		if !ok {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "unauthorized requester"})
 			return
 		}
 		if r.Method == http.MethodGet {
-			handleRequesterList(w, r, st, uid)
+			handleRequesterList(w, r, st, caller)
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -42,12 +57,17 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 			return
 		}
-		req, err := st.Create(body.Forge, body.Repo, body.Permissions, body.TTLSeconds, body.Reason, body.BranchHint, uid)
+		var principal *config.PrincipalConfig
+		if caller.Remote {
+			p := caller.Policy
+			principal = &p
+		}
+		req, err := st.CreateForPrincipal(body.Forge, body.Repo, body.Permissions, body.TTLSeconds, body.Reason, body.BranchHint, caller.ID, uid, principal)
 		if err != nil {
 			writeStoreErr(w, err)
 			return
 		}
-		if cfg.CanAutoApproveRead(body.Forge, body.Repo, body.Permissions) {
+		if cfg.CanAutoApproveReadForPrincipal(body.Forge, body.Repo, body.Permissions, principal) {
 			approved, err := st.Approve(r.Context(), req.ID, nil, req.RequestedTTLSec, "auto-approved read-only policy", "policy:auto-approve-read")
 			if err != nil {
 				_, _ = st.Reject(req.ID, "auto-approve read-only mint failed", "policy:auto-approve-read")
@@ -63,9 +83,9 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 	})
 
 	mux.HandleFunc("/v1/requests/", func(w http.ResponseWriter, r *http.Request) {
-		uid, ok := peercred.FromContext(r.Context())
-		if !ok || uid != cfg.RequesterUID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "unauthorized peer UID"})
+		caller, _, ok := resolveRequester(cfg, r)
+		if !ok {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "unauthorized requester"})
 			return
 		}
 		tail := strings.TrimPrefix(r.URL.Path, "/v1/requests/")
@@ -81,7 +101,7 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 				writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 				return
 			}
-			req, err := st.Revoke(r.Context(), id, "requester")
+			req, err := st.RevokeForCaller(r.Context(), id, caller.ID, caller.ID)
 			if err != nil {
 				writeStoreErr(w, err)
 				return
@@ -108,7 +128,7 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 			wait = d
 		}
 		redeem := r.URL.Query().Get("redeem") == "1"
-		res, err := st.WaitAndRedeem(r.Context(), id, wait, redeem)
+		res, err := st.WaitAndRedeemForCaller(r.Context(), id, caller.ID, caller.Remote, wait, redeem)
 		if err != nil {
 			writeStoreErr(w, err)
 			return
@@ -205,8 +225,8 @@ func NewAdminHandler(cfg *config.Config, st *store.Store) http.Handler {
 	return mux
 }
 
-// handleRequesterList exposes read-only request metadata and review URLs for the caller's UID.
-func handleRequesterList(w http.ResponseWriter, r *http.Request, st *store.Store, uid uint32) {
+// handleRequesterList exposes sanitized request metadata and review URLs for the caller.
+func handleRequesterList(w http.ResponseWriter, r *http.Request, st *store.Store, caller mtls.Caller) {
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
 	switch statusFilter {
 	case "", string(store.StatusPending), string(store.StatusApproved),
@@ -231,7 +251,7 @@ func handleRequesterList(w http.ResponseWriter, r *http.Request, st *store.Store
 	all := st.List()
 	items := make([]item, 0, min(len(all), limit))
 	for _, req := range all {
-		if req.RequesterUID != uid {
+		if !caller.Policy.CanListAllMetadata && req.RequesterID != caller.ID {
 			continue
 		}
 		if statusFilter != "" && string(req.Status) != statusFilter {
@@ -264,6 +284,8 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, store.ErrForbidden):
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrInvalidState):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrRateLimited):

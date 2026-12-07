@@ -19,10 +19,14 @@ type Lease struct {
 	Repo        string
 	Permissions map[string]string
 	ExpiresAt   time.Time
+	RequesterID string
 }
 
 // LookupFunc resolves a broker-local proxy token to its currently active Lease.
 type LookupFunc func(rawToken string) (Lease, bool)
+
+// CallerFunc extracts the verified requester ID for binding mTLS proxy requests to their lease.
+type CallerFunc func(r *http.Request) (string, bool)
 
 type Proxy struct {
 	upstream    *url.URL
@@ -30,7 +34,13 @@ type Proxy struct {
 	botUser     string
 	botPass     string
 	lookup      LookupFunc
+	callerID    CallerFunc
 	rp          *httputil.ReverseProxy
+}
+
+// SetCallerFunc enforces that each request's verified principal owns the presented lease token.
+func (p *Proxy) SetCallerFunc(fn CallerFunc) {
+	p.callerID = fn
 }
 
 func New(upstreamBase, proxyOrigin, botUser, botPass string, lookup LookupFunc) (*Proxy, error) {
@@ -74,6 +84,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="git-token-broker"`)
 		http.Error(w, "invalid, revoked, or expired broker lease", http.StatusUnauthorized)
 		return
+	}
+	if p.callerID != nil {
+		caller, ok := p.callerID(r)
+		if !ok || lease.RequesterID == "" || lease.RequesterID != caller {
+			http.Error(w, "broker lease belongs to a different principal", http.StatusForbidden)
+			return
+		}
 	}
 	isAPI, err := authorizeRequest(r, lease)
 	if err != nil {

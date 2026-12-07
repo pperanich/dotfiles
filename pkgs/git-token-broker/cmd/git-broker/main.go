@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -21,7 +22,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/mtls"
 	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/store"
+	"github.com/pperanich/dotfiles/pkgs/git-token-broker/internal/web"
 )
 
 const (
@@ -43,7 +46,7 @@ func main() {
 	case "exec":
 		err = cmdRequest(args, true)
 	case "revoke":
-		err = cmdRevoke(args, requestSocket())
+		err = cmdRequesterRevoke(args)
 	case "list":
 		err = cmdList(args)
 	case "show":
@@ -54,6 +57,8 @@ func main() {
 		err = cmdReject(args)
 	case "admin-revoke":
 		err = cmdRevoke(args, adminSocket())
+	case "hash-password":
+		err = cmdHashPassword()
 	case "-h", "--help", "help":
 		usage()
 		return
@@ -84,7 +89,8 @@ func usage() {
     git-broker show <id>
     git-broker approve <id> [--perm <k:v,...>] [--ttl 10m] [--note <text>]
     git-broker reject <id> --reason <text>
-    git-broker admin-revoke <id>`)
+    git-broker admin-revoke <id>
+    git-broker hash-password < password-file`)
 }
 
 func requestSocket() string {
@@ -99,6 +105,42 @@ func adminSocket() string {
 		return s
 	}
 	return defaultAdminSocket
+}
+
+type tlsFiles struct {
+	ca   string
+	cert string
+	key  string
+}
+
+func requesterTransport(timeout time.Duration) (*http.Client, string, *tlsFiles, error) {
+	rawURL := strings.TrimSpace(os.Getenv("GIT_BROKER_REQUEST_URL"))
+	if rawURL == "" {
+		return unixClient(requestSocket(), timeout), "http://unix", nil, nil
+	}
+	trimmed := strings.TrimRight(rawURL, "/")
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return nil, "", nil, fmt.Errorf("GIT_BROKER_REQUEST_URL must be an https:// URL")
+	}
+	tf := &tlsFiles{
+		ca:   strings.TrimSpace(os.Getenv("GIT_BROKER_TLS_CA")),
+		cert: strings.TrimSpace(os.Getenv("GIT_BROKER_TLS_CERT")),
+		key:  strings.TrimSpace(os.Getenv("GIT_BROKER_TLS_KEY")),
+	}
+	if tf.ca == "" || tf.cert == "" || tf.key == "" {
+		return nil, "", nil, fmt.Errorf("GIT_BROKER_REQUEST_URL requires GIT_BROKER_TLS_CA, GIT_BROKER_TLS_CERT, and GIT_BROKER_TLS_KEY")
+	}
+	tlsCfg, err := mtls.ClientTLSConfig(tf.ca, tf.cert, tf.key)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			TLSClientConfig: tlsCfg,
+		},
+	}, trimmed, tf, nil
 }
 
 func unixClient(sock string, timeout time.Duration) *http.Client {
@@ -197,12 +239,15 @@ func cmdRequest(args []string, runExec bool) error {
 		return fmt.Errorf("invalid --ttl: %w", err)
 	}
 
-	client := unixClient(requestSocket(), 90*time.Second)
+	client, apiBase, tf, err := requesterTransport(90 * time.Second)
+	if err != nil {
+		return err
+	}
 	var created struct {
 		Request   store.Request `json:"request"`
 		ReviewURL string        `json:"review_url"`
 	}
-	if err := doJSON(client, http.MethodPost, "http://unix/v1/requests", map[string]any{
+	if err := doJSON(client, http.MethodPost, apiBase+"/v1/requests", map[string]any{
 		"forge":       *forgeName,
 		"repo":        *repo,
 		"permissions": perms,
@@ -239,7 +284,7 @@ func cmdRequest(args []string, runExec bool) error {
 	}
 
 	deadline := time.Now().Add(*waitTimeout)
-	baseURL := "http://unix/v1/requests/" + url.PathEscape(created.Request.ID)
+	baseURL := apiBase + "/v1/requests/" + url.PathEscape(created.Request.ID)
 	firstWait := "30s"
 	if created.Request.Status == store.StatusApproved {
 		firstWait = "0s"
@@ -276,7 +321,7 @@ func cmdRequest(args []string, runExec bool) error {
 			if res.Token == "" {
 				return fmt.Errorf("request %s token was already redeemed or unavailable", res.Request.ID)
 			}
-			return runWithToken(res, cmdArgs)
+			return runWithToken(res, cmdArgs, tf)
 		}
 	}
 }
@@ -428,17 +473,43 @@ func appendGitConfig(env []string, pairs [][2]string) []string {
 	return append(filtered, fmt.Sprintf("GIT_CONFIG_COUNT=%d", count))
 }
 
-func runWithToken(res store.RedeemResult, cmdArgs []string) error {
+func buildGitConfigPairs(res store.RedeemResult, allowedOrigin, helperPath string, tf *tlsFiles) [][2]string {
+	// Clear global credential.helper first, then bind our exact-host helper strictly to allowedOrigin.
+	gitPairs := [][2]string{
+		{"credential.helper", ""},
+		{"credential." + allowedOrigin + ".helper", helperPath},
+	}
+	if res.Request.Forge == "gitea" && res.GiteaProxyURL != "" && res.GiteaOrigin != "" {
+		gitPairs = append(gitPairs, [2]string{
+			"url." + strings.TrimRight(res.GiteaProxyURL, "/") + "/.insteadOf",
+			strings.TrimRight(res.GiteaOrigin, "/") + "/",
+		})
+	}
+	if res.Request.Forge == "gitea" && strings.HasPrefix(res.GiteaProxyURL, "https://") && tf != nil {
+		gitPairs = append(gitPairs,
+			[2]string{"http." + allowedOrigin + ".sslCAInfo", tf.ca},
+			[2]string{"http." + allowedOrigin + ".sslCert", tf.cert},
+			[2]string{"http." + allowedOrigin + ".sslKey", tf.key},
+		)
+	}
+	return gitPairs
+}
+
+func runWithToken(res store.RedeemResult, cmdArgs []string, tf *tlsFiles) error {
 	allowedOrigin, allowedProto, allowedHost, err := allowedOriginForLease(res)
 	if err != nil {
 		return err
 	}
 
 	revokeOnce := func() {
+		client, apiBase, _, err := requesterTransport(10 * time.Second)
+		if err != nil {
+			return
+		}
 		_ = doJSON(
-			unixClient(requestSocket(), 10*time.Second),
+			client,
 			http.MethodPost,
-			"http://unix/v1/requests/"+url.PathEscape(res.Request.ID)+"/revoke",
+			apiBase+"/v1/requests/"+url.PathEscape(res.Request.ID)+"/revoke",
 			nil,
 			nil,
 		)
@@ -457,17 +528,7 @@ func runWithToken(res store.RedeemResult, cmdArgs []string) error {
 	c.Stderr = os.Stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
-	// Clear global credential.helper first, then bind our exact-host helper strictly to allowedOrigin.
-	gitPairs := [][2]string{
-		{"credential.helper", ""},
-		{"credential." + allowedOrigin + ".helper", helperPath},
-	}
-	if res.Request.Forge == "gitea" && res.GiteaProxyURL != "" && res.GiteaOrigin != "" {
-		gitPairs = append(gitPairs, [2]string{
-			"url." + strings.TrimRight(res.GiteaProxyURL, "/") + "/.insteadOf",
-			strings.TrimRight(res.GiteaOrigin, "/") + "/",
-		})
-	}
+	gitPairs := buildGitConfigPairs(res, allowedOrigin, helperPath, tf)
 
 	env := appendGitConfig(os.Environ(), gitPairs)
 	env = append(env,
@@ -513,6 +574,41 @@ func runWithToken(res store.RedeemResult, cmdArgs []string) error {
 	}
 }
 
+func cmdRequesterRevoke(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("expected request id")
+	}
+	client, apiBase, _, err := requesterTransport(15 * time.Second)
+	if err != nil {
+		return err
+	}
+	var out map[string]any
+	endpoint := apiBase + "/v1/requests/" + url.PathEscape(args[0]) + "/revoke"
+	if err := doJSON(client, http.MethodPost, endpoint, nil, &out); err != nil {
+		return err
+	}
+	fmt.Printf("Revoked %s\n", args[0])
+	return nil
+}
+
+func cmdHashPassword() error {
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read password from stdin: %w", err)
+	}
+	pw := strings.TrimRight(line, "\r\n")
+	if pw == "" {
+		return fmt.Errorf("empty password on stdin")
+	}
+	encoded, err := web.HashPassword(pw)
+	if err != nil {
+		return err
+	}
+	fmt.Println(encoded)
+	return nil
+}
+
 func cmdRevoke(args []string, sock string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("expected request id")
@@ -534,7 +630,11 @@ func cmdList(_ []string) error {
 		return err
 	}
 	for _, r := range out.Requests {
-		fmt.Printf("%-16s  %-8s  %-6s  %-24s  %s\n", r.ID, r.Status, r.Forge, r.Repo, r.Reason)
+		who := r.RequesterID
+		if who == "" {
+			who = fmt.Sprintf("uid:%d", r.RequesterUID)
+		}
+		fmt.Printf("%-16s  %-8s  %-6s  %-20s  %-24s  %s\n", r.ID, r.Status, r.Forge, who, r.Repo, r.Reason)
 	}
 	return nil
 }

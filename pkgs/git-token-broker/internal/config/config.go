@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -13,19 +15,58 @@ import (
 var repoSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 type Config struct {
-	RequestSocket  string        `json:"request_socket"`
-	AdminSocket    string        `json:"admin_socket"`
-	WebSocket      string        `json:"web_socket"`
-	WebAllowedUIDs []uint32      `json:"web_allowed_uids,omitempty"`
-	PublicURL      string        `json:"public_url"`
-	StateDir       string        `json:"state_dir"`
-	RequesterUID   uint32        `json:"requester_uid"`
-	AdminUIDs      []uint32      `json:"admin_uids"`
-	CSRFSecretFile string        `json:"csrf_secret_file"`
-	DefaultTTLSec  int           `json:"default_ttl_seconds"`
-	MaxTTLSec      int           `json:"max_ttl_seconds"`
-	GitHub         *GitHubConfig `json:"github,omitempty"`
-	Gitea          *GiteaConfig  `json:"gitea,omitempty"`
+	RequestSocket  string            `json:"request_socket,omitempty"`
+	AdminSocket    string            `json:"admin_socket"`
+	WebSocket      string            `json:"web_socket"`
+	WebAllowedUIDs []uint32          `json:"web_allowed_uids,omitempty"`
+	PublicURL      string            `json:"public_url"`
+	StateDir       string            `json:"state_dir"`
+	RequesterUID   uint32            `json:"requester_uid,omitempty"`
+	AdminUIDs      []uint32          `json:"admin_uids"`
+	CSRFSecretFile string            `json:"csrf_secret_file"`
+	DefaultTTLSec  int               `json:"default_ttl_seconds"`
+	MaxTTLSec      int               `json:"max_ttl_seconds"`
+	RemoteMTLS     *RemoteMTLSConfig `json:"remote_mtls,omitempty"`
+	WebAuth        *WebAuthConfig    `json:"web_auth,omitempty"`
+	GitHub         *GitHubConfig     `json:"github,omitempty"`
+	Gitea          *GiteaConfig      `json:"gitea,omitempty"`
+}
+
+type RemoteMTLSConfig struct {
+	Enabled             bool                       `json:"enabled"`
+	RequestListen       string                     `json:"request_listen"`
+	GiteaProxyListen    string                     `json:"gitea_proxy_listen,omitempty"`
+	GiteaProxyPublicURL string                     `json:"gitea_proxy_public_url,omitempty"`
+	CAFile              string                     `json:"ca_file"`
+	CertFile            string                     `json:"cert_file"`
+	KeyFile             string                     `json:"key_file"`
+	Principals          map[string]PrincipalConfig `json:"principals"`
+}
+
+type PrincipalConfig struct {
+	Enabled            bool     `json:"enabled"`
+	AllowedRepos       []string `json:"allowed_repos,omitempty"`
+	AutoApproveRead    *bool    `json:"auto_approve_read,omitempty"`
+	CanListAllMetadata bool     `json:"can_list_all_metadata,omitempty"`
+	AllowedCertSHA256  []string `json:"allowed_cert_sha256,omitempty"`
+}
+
+type WebAuthConfig struct {
+	Enabled           bool   `json:"enabled"`
+	Username          string `json:"username,omitempty"`
+	PasswordHashFile  string `json:"password_hash_file"`
+	SessionSecretFile string `json:"session_secret_file"`
+	TOTPSecretFile    string `json:"totp_secret_file,omitempty"`
+	SessionTTLSec     int    `json:"session_ttl_seconds,omitempty"`
+	IdleTTLSec        int    `json:"idle_ttl_seconds,omitempty"`
+}
+
+func LocalRequesterID(uid uint32) string {
+	return fmt.Sprintf("local:uid:%d", uid)
+}
+
+func MTLSRequesterID(cn string) string {
+	return "mtls:" + cn
 }
 
 type GitHubConfig struct {
@@ -81,8 +122,12 @@ func IsValidRepo(repo string) bool {
 }
 
 func (c *Config) NormalizeAndValidate() error {
-	if c.RequesterUID == 0 {
-		return fmt.Errorf("requester_uid must be a non-root UID")
+	remoteEnabled := c.RemoteMTLS != nil && c.RemoteMTLS.Enabled
+	if c.RequestSocket == "" && !remoteEnabled {
+		return fmt.Errorf("request_socket or remote_mtls.enabled is required")
+	}
+	if c.RequestSocket != "" && c.RequesterUID == 0 {
+		return fmt.Errorf("requester_uid must be a non-root UID when request_socket is set")
 	}
 	if c.DefaultTTLSec <= 0 {
 		c.DefaultTTLSec = 900
@@ -100,10 +145,10 @@ func (c *Config) NormalizeAndValidate() error {
 		c.PublicURL = strings.TrimRight(c.PublicURL, "/")
 	}
 	if c.WebSocket != "" && len(c.WebAllowedUIDs) == 0 {
-		// Default to root (Caddy LaunchDaemon) only; never allow requester UID on web.sock.
+		// Default to root (Caddy) only; never allow requester UID on web.sock.
 		c.WebAllowedUIDs = []uint32{0}
 	}
-	if slices.Contains(c.WebAllowedUIDs, c.RequesterUID) {
+	if c.RequesterUID != 0 && slices.Contains(c.WebAllowedUIDs, c.RequesterUID) {
 		return fmt.Errorf("web_allowed_uids must not include requester_uid (%d)", c.RequesterUID)
 	}
 	if c.GitHub != nil && c.GitHub.Enabled {
@@ -131,16 +176,18 @@ func (c *Config) NormalizeAndValidate() error {
 		if !c.Gitea.AllowInsecureHTTP && !strings.HasPrefix(c.Gitea.BaseURL, "https://") {
 			return fmt.Errorf("gitea base_url must use https://")
 		}
-		if c.Gitea.ProxyListen == "" {
+		if c.Gitea.ProxyListen == "" && c.RequestSocket != "" {
 			c.Gitea.ProxyListen = "127.0.0.1:9486"
 		}
-		host, _, err := net.SplitHostPort(c.Gitea.ProxyListen)
-		if err != nil {
-			return fmt.Errorf("invalid gitea proxy_listen %q: %w", c.Gitea.ProxyListen, err)
-		}
-		ip := net.ParseIP(host)
-		if ip == nil || !ip.IsLoopback() {
-			return fmt.Errorf("gitea proxy_listen %q must bind a loopback IP", c.Gitea.ProxyListen)
+		if c.Gitea.ProxyListen != "" {
+			host, _, err := net.SplitHostPort(c.Gitea.ProxyListen)
+			if err != nil {
+				return fmt.Errorf("invalid gitea proxy_listen %q: %w", c.Gitea.ProxyListen, err)
+			}
+			ip := net.ParseIP(host)
+			if ip == nil || !ip.IsLoopback() {
+				return fmt.Errorf("gitea proxy_listen %q must bind a loopback IP", c.Gitea.ProxyListen)
+			}
 		}
 		for _, r := range c.Gitea.AllowedRepos {
 			if !IsValidRepo(r) {
@@ -148,7 +195,111 @@ func (c *Config) NormalizeAndValidate() error {
 			}
 		}
 	}
+	if remoteEnabled {
+		if err := c.validateRemoteMTLS(); err != nil {
+			return err
+		}
+	}
+	if c.WebAuth != nil && c.WebAuth.Enabled {
+		if err := c.validateWebAuth(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func validateExplicitBindAddr(label, addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return fmt.Errorf("invalid %s %q", label, addr)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsUnspecified() {
+		return fmt.Errorf("%s %q must bind an explicit non-wildcard IP", label, addr)
+	}
+	return nil
+}
+
+func (c *Config) validateRemoteMTLS() error {
+	rm := c.RemoteMTLS
+	if err := validateExplicitBindAddr("remote_mtls.request_listen", rm.RequestListen); err != nil {
+		return err
+	}
+	if rm.CAFile == "" || rm.CertFile == "" || rm.KeyFile == "" {
+		return fmt.Errorf("remote_mtls requires ca_file, cert_file, and key_file")
+	}
+	if c.Gitea != nil && c.Gitea.Enabled {
+		if err := validateExplicitBindAddr("remote_mtls.gitea_proxy_listen", rm.GiteaProxyListen); err != nil {
+			return err
+		}
+		if rm.GiteaProxyListen == rm.RequestListen {
+			return fmt.Errorf("remote_mtls.gitea_proxy_listen must differ from request_listen")
+		}
+		rm.GiteaProxyPublicURL = strings.TrimRight(strings.TrimSpace(rm.GiteaProxyPublicURL), "/")
+		u, err := url.Parse(rm.GiteaProxyPublicURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("remote_mtls.gitea_proxy_public_url %q must be an https:// origin", rm.GiteaProxyPublicURL)
+		}
+	}
+	for cn, p := range rm.Principals {
+		if strings.TrimSpace(cn) == "" {
+			return fmt.Errorf("remote_mtls principal CN cannot be empty")
+		}
+		for _, repo := range p.AllowedRepos {
+			if !IsValidRepo(repo) {
+				return fmt.Errorf("invalid allowed_repo %q for principal %q", repo, cn)
+			}
+			inGH := c.GitHub != nil && c.GitHub.Enabled && slices.Contains(c.GitHub.AllowedRepos, repo)
+			inGT := c.Gitea != nil && c.Gitea.Enabled && slices.Contains(c.Gitea.AllowedRepos, repo)
+			if !inGH && !inGT {
+				return fmt.Errorf("principal %q allowed_repo %q is not in any enabled forge allowlist", cn, repo)
+			}
+		}
+		norm := make([]string, 0, len(p.AllowedCertSHA256))
+		for _, raw := range p.AllowedCertSHA256 {
+			cleaned := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), ":", ""))
+			if len(cleaned) != 64 {
+				return fmt.Errorf("invalid sha256 fingerprint %q for principal %q", raw, cn)
+			}
+			if _, err := hex.DecodeString(cleaned); err != nil {
+				return fmt.Errorf("invalid sha256 fingerprint %q for principal %q: %w", raw, cn, err)
+			}
+			norm = append(norm, cleaned)
+		}
+		p.AllowedCertSHA256 = norm
+		rm.Principals[cn] = p
+	}
+	return nil
+}
+
+func (c *Config) validateWebAuth() error {
+	wa := c.WebAuth
+	if strings.TrimSpace(wa.Username) == "" {
+		wa.Username = "operator"
+	}
+	if wa.PasswordHashFile == "" || wa.SessionSecretFile == "" {
+		return fmt.Errorf("web_auth requires password_hash_file and session_secret_file")
+	}
+	if wa.SessionTTLSec <= 0 {
+		wa.SessionTTLSec = 12 * 3600
+	}
+	if wa.SessionTTLSec < 300 || wa.SessionTTLSec > 7*24*3600 {
+		return fmt.Errorf("web_auth.session_ttl_seconds %d out of range [300, 604800]", wa.SessionTTLSec)
+	}
+	if wa.IdleTTLSec <= 0 {
+		wa.IdleTTLSec = 2 * 3600
+	}
+	if wa.IdleTTLSec < 60 || wa.IdleTTLSec > wa.SessionTTLSec {
+		return fmt.Errorf("web_auth.idle_ttl_seconds %d out of range [60, %d]", wa.IdleTTLSec, wa.SessionTTLSec)
+	}
+	return nil
+}
+
+func (c *Config) RemoteGiteaProxyURL() string {
+	if c.Gitea == nil || !c.Gitea.Enabled || c.RemoteMTLS == nil || !c.RemoteMTLS.Enabled {
+		return ""
+	}
+	return c.RemoteMTLS.GiteaProxyPublicURL
 }
 
 func (c *Config) GiteaProxyURL() string {
@@ -170,6 +321,10 @@ func (c *Config) IsWebAllowedUID(uid uint32) bool {
 }
 
 func (c *Config) ValidateRequest(forgeName, repo string, perms map[string]string, ttlSec int) (int, error) {
+	return c.ValidateRequestForPrincipal(forgeName, repo, perms, ttlSec, nil)
+}
+
+func (c *Config) ValidateRequestForPrincipal(forgeName, repo string, perms map[string]string, ttlSec int, p *PrincipalConfig) (int, error) {
 	if !IsValidRepo(repo) {
 		return 0, fmt.Errorf("invalid repo %q: expected owner/name", repo)
 	}
@@ -205,6 +360,9 @@ func (c *Config) ValidateRequest(forgeName, repo string, perms map[string]string
 	if !slices.Contains(allowedRepos, repo) {
 		return 0, fmt.Errorf("repo %q is not allowlisted for forge %q", repo, forgeName)
 	}
+	if p != nil && len(p.AllowedRepos) > 0 && !slices.Contains(p.AllowedRepos, repo) {
+		return 0, fmt.Errorf("repo %q is not allowlisted for this principal", repo)
+	}
 	for perm, level := range perms {
 		levels, ok := allowedPerms[perm]
 		if !ok || !slices.Contains(levels, level) {
@@ -216,6 +374,13 @@ func (c *Config) ValidateRequest(forgeName, repo string, perms map[string]string
 
 // CanAutoApproveRead reports whether a request is strictly read-only on a forge with auto_approve_read enabled.
 func (c *Config) CanAutoApproveRead(forgeName, repo string, perms map[string]string) bool {
+	return c.CanAutoApproveReadForPrincipal(forgeName, repo, perms, nil)
+}
+
+func (c *Config) CanAutoApproveReadForPrincipal(forgeName, repo string, perms map[string]string, p *PrincipalConfig) bool {
+	if p != nil && p.AutoApproveRead != nil && !*p.AutoApproveRead {
+		return false
+	}
 	if len(perms) == 0 {
 		return false
 	}
@@ -236,7 +401,7 @@ func (c *Config) CanAutoApproveRead(forgeName, repo string, perms map[string]str
 	default:
 		return false
 	}
-	_, err := c.ValidateRequest(forgeName, repo, perms, c.DefaultTTLSec)
+	_, err := c.ValidateRequestForPrincipal(forgeName, repo, perms, c.DefaultTTLSec, p)
 	return err == nil
 }
 

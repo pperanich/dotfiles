@@ -37,6 +37,7 @@ const (
 
 var (
 	ErrNotFound     = errors.New("request not found")
+	ErrForbidden    = errors.New("request belongs to another principal")
 	ErrInvalidState = errors.New("request is not in a valid state for this operation")
 	ErrRateLimited  = errors.New("too many pending or recent requests")
 )
@@ -60,7 +61,8 @@ type Request struct {
 	TokenUsername        string            `json:"token_username,omitempty"`
 	TokenFingerprint     string            `json:"token_fingerprint,omitempty"`
 	TokenRedeemed        bool              `json:"token_redeemed"`
-	RequesterUID         uint32            `json:"requester_uid"`
+	RequesterUID         uint32            `json:"requester_uid,omitempty"`
+	RequesterID          string            `json:"requester_id,omitempty"`
 	DecidedBy            string            `json:"decided_by,omitempty"`
 }
 
@@ -139,13 +141,20 @@ func (s *Store) ReviewURL(id string) string {
 }
 
 func (s *Store) Create(forgeName, repo string, perms map[string]string, ttlSec int, reason, branchHint string, uid uint32) (*Request, error) {
+	return s.CreateForPrincipal(forgeName, repo, perms, ttlSec, reason, branchHint, config.LocalRequesterID(uid), uid, nil)
+}
+
+func (s *Store) CreateForPrincipal(forgeName, repo string, perms map[string]string, ttlSec int, reason, branchHint, requesterID string, uid uint32, principal *config.PrincipalConfig) (*Request, error) {
+	if requesterID == "" {
+		return nil, fmt.Errorf("requester_id is required")
+	}
 	if len(reason) == 0 || len(reason) > 1000 {
 		return nil, fmt.Errorf("reason must be 1..1000 characters")
 	}
 	if len(branchHint) > 200 {
 		return nil, fmt.Errorf("branch_hint too long")
 	}
-	normalizedTTL, err := s.cfg.ValidateRequest(forgeName, repo, perms, ttlSec)
+	normalizedTTL, err := s.cfg.ValidateRequestForPrincipal(forgeName, repo, perms, ttlSec, principal)
 	if err != nil {
 		return nil, err
 	}
@@ -192,6 +201,7 @@ func (s *Store) Create(forgeName, repo string, perms map[string]string, ttlSec i
 		Status:               StatusPending,
 		CreatedAt:            now,
 		RequesterUID:         uid,
+		RequesterID:          requesterID,
 	}
 
 	s.requests[id] = req
@@ -200,7 +210,7 @@ func (s *Store) Create(forgeName, repo string, perms map[string]string, ttlSec i
 		return nil, err
 	}
 	s.createTimes = append(s.createTimes, now)
-	s.auditLocked("created", id, fmt.Sprintf("uid:%d", uid), fmt.Sprintf("%s %s ttl=%ds", forgeName, repo, normalizedTTL))
+	s.auditLocked("created", id, requesterID, fmt.Sprintf("%s %s ttl=%ds", forgeName, repo, normalizedTTL))
 	return cloneRequest(req), nil
 }
 
@@ -253,16 +263,26 @@ func (s *Store) LookupProxyLease(rawToken string) (giteaproxy.Lease, bool) {
 		Repo:        r.Repo,
 		Permissions: cloneMap(r.ApprovedPermissions),
 		ExpiresAt:   *r.ExpiresAt,
+		RequesterID: r.RequesterID,
 	}, true
 }
 
 // WaitAndRedeem blocks up to wait until the request leaves pending, redeeming the token at most once.
 func (s *Store) WaitAndRedeem(ctx context.Context, id string, wait time.Duration, redeem bool) (RedeemResult, error) {
+	return s.WaitAndRedeemForCaller(ctx, id, "", false, wait, redeem)
+}
+
+// WaitAndRedeemForCaller enforces principal ownership when callerID is non-empty and picks the matching proxy URL.
+func (s *Store) WaitAndRedeemForCaller(ctx context.Context, id, callerID string, remote bool, wait time.Duration, redeem bool) (RedeemResult, error) {
 	s.mu.Lock()
 	r, ok := s.requests[id]
 	if !ok {
 		s.mu.Unlock()
 		return RedeemResult{}, ErrNotFound
+	}
+	if callerID != "" && r.RequesterID != callerID {
+		s.mu.Unlock()
+		return RedeemResult{}, ErrForbidden
 	}
 	if r.Status == StatusPending && wait > 0 {
 		ch := s.waiters[id]
@@ -286,6 +306,10 @@ func (s *Store) WaitAndRedeem(ctx context.Context, id string, wait time.Duration
 			s.mu.Unlock()
 			return RedeemResult{}, ErrNotFound
 		}
+		if callerID != "" && r.RequesterID != callerID {
+			s.mu.Unlock()
+			return RedeemResult{}, ErrForbidden
+		}
 	}
 
 	now := s.now().UTC()
@@ -296,7 +320,11 @@ func (s *Store) WaitAndRedeem(ctx context.Context, id string, wait time.Duration
 			delete(s.redeemTokens, id)
 			r.TokenRedeemed = true
 			_ = s.persistLocked()
-			s.auditLocked("redeemed", id, fmt.Sprintf("uid:%d", r.RequesterUID), "one-time token redeemed")
+			actor := r.RequesterID
+			if actor == "" {
+				actor = config.LocalRequesterID(r.RequesterUID)
+			}
+			s.auditLocked("redeemed", id, actor, "one-time token redeemed")
 		}
 	}
 	res := RedeemResult{
@@ -306,7 +334,11 @@ func (s *Store) WaitAndRedeem(ctx context.Context, id string, wait time.Duration
 	}
 	if r.Forge == "gitea" && s.cfg.Gitea != nil && s.cfg.Gitea.Enabled {
 		res.GiteaOrigin = s.cfg.Gitea.BaseURL
-		res.GiteaProxyURL = s.cfg.GiteaProxyURL()
+		if remote {
+			res.GiteaProxyURL = s.cfg.RemoteGiteaProxyURL()
+		} else {
+			res.GiteaProxyURL = s.cfg.GiteaProxyURL()
+		}
 	}
 	s.mu.Unlock()
 	return res, nil
@@ -434,11 +466,23 @@ func (s *Store) Reject(id, reason, actor string) (*Request, error) {
 }
 
 func (s *Store) Revoke(ctx context.Context, id, actor string) (*Request, error) {
+	return s.revoke(ctx, id, "", actor)
+}
+
+func (s *Store) RevokeForCaller(ctx context.Context, id, callerID, actor string) (*Request, error) {
+	return s.revoke(ctx, id, callerID, actor)
+}
+
+func (s *Store) revoke(ctx context.Context, id, callerID, actor string) (*Request, error) {
 	s.mu.Lock()
 	r, ok := s.requests[id]
 	if !ok {
 		s.mu.Unlock()
 		return nil, ErrNotFound
+	}
+	if callerID != "" && r.RequesterID != callerID {
+		s.mu.Unlock()
+		return nil, ErrForbidden
 	}
 	if r.Status != StatusApproved {
 		s.mu.Unlock()
@@ -637,6 +681,9 @@ func (s *Store) load() error {
 	}
 	now := s.now().UTC()
 	for _, r := range list {
+		if r.RequesterID == "" && r.RequesterUID != 0 {
+			r.RequesterID = config.LocalRequesterID(r.RequesterUID)
+		}
 		// Unredeemed/in-flight tokens are never persisted; mark pre-restart approved leases expired.
 		if r.Status == StatusApproved {
 			r.Status = StatusExpired

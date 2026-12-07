@@ -237,9 +237,8 @@ in
       jwtSecret = "honcho/jwt-secret";
     };
 
-    # Flip enable = true after enrolling git-broker/* keys in sops/machines/pp-ms1.yaml.
     gitTokenBroker = {
-      enable = false;
+      enable = true;
       requesterUid = config.my.hermesCoordinator.uid;
       requesterGroup = config.my.hermesCoordinator.group;
       adminUids = [ 501 ];
@@ -247,17 +246,14 @@ in
         publicUrl = "https://${mkSub "git-broker"}";
         csrfSecret = "git-broker/csrf-secret";
       };
+      # Flip enable = true after creating a GitHub App for dotfiles and enrolling git-broker/github-private-key.
       github = {
-        enable = true;
+        enable = false;
         appId = "";
         installationId = 0;
         privateKeySecret = "git-broker/github-private-key";
         allowedRepos = [
-          "pperanich/feed-me"
           "pperanich/dotfiles"
-          "pperanich/ferro"
-          "pperanich/fuji-recipe-lab"
-          "pperanich/passage"
         ];
       };
       gitea = {
@@ -304,12 +300,11 @@ in
       sccacheWebdav.enable = true;
     };
 
-    # Flip enable = true after enrolling restic-gdrive-password and rclone-gdrive-conf
-    # in sops/machines/pp-ms1.yaml and running manual `restic init` once.
     backup.googleDrive = {
-      enable = false;
+      enable = true;
       passwordSecret = "restic-gdrive-password";
       rcloneConfigSecret = "rclone-gdrive-conf";
+      healthchecksPingUrlSecret = "healthchecks-gdrive-ping-url";
       paths = [
         "/var/backups/sqlite"
         "/Users/hermes/.hermes"

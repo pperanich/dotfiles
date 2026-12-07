@@ -183,7 +183,10 @@ in
         "hass"
         "docuseal"
       ];
-      blackbox.authHttpTargets = [ "https://${mkSub "scan"}" ];
+      blackbox.authHttpTargets = [
+        "https://${mkSub "scan"}"
+        "https://${mkSub "git-broker"}"
+      ];
       # One probe through the router Caddy → NAS Caddy leg (the tailnet
       # client path). Regular probes resolve via split-horizon straight to
       # the NAS and never exercise it.

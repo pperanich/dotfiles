@@ -10,6 +10,13 @@ honcho:
     jwt-secret: ENC[AES256_GCM,data:+Uk5iCf6fzvxxMqs7oK/f332bsTFC7Pc09YVFtFMcehE3TzzgclLPZWEggNd40FUpe/KJyR85vskXEp17JqGwg==,iv:mu49qwqmQMmwWdS7SzQnbyY+eVxV+PYBJoUitAjlmos=,tag:fB6KjJuye+GoIF3nN1F7cw==,type:str]
     hermes-jwt: ENC[AES256_GCM,data:JS4zLNL5VI0GJbOvUNmQXreMCNXhzrvRbfc5mJOzpPjzsvGxTH2Otfi/95Qk3Lkc5ZQkCVkDWamieiQjdMGPCwwTyL0myBHxnFQCMrpGRgSlrNhGvdSHMDLhxz4Uc3Y9Alt+UEvY5z3F8fEVBxFRYcWFGYZnbJq9fepXnhf1BlZvQrNflBhkWQ==,iv:5rB2JDMhjxTquLEjuL7GZ+lgqURH02RIcvZE8G7yEU4=,tag:Q+h8MhYWwbIGJi2MQLAKYQ==,type:str]
 gitea-runner-token: ENC[AES256_GCM,data:S7YyFG0ZiP8oIYoQjZoAQFI2wvKlE1xBJw/GCxkkqf4MAYOx96tXmA==,iv:FpTfATRdb52A9iOcNuJx4s7ROMaZcvB4sCmT8CRHgJU=,tag:zqmQ1T+Bpntan2mwZKN0NQ==,type:str]
+rclone-gdrive-conf: ENC[AES256_GCM,data:FnVmM31kPBQ0xV1XlokGsuK7cxLnidVM6tHOusPQgXEAgSvgN81ALNjWVNY5HLMFAA0N17VBtjecf/Jvk1OrUSnQ+L+L9NyUY96eURWTK8/0KhH3W7gzQVy7aXiCER4gvEO6wE+eWWP+ZlGEchA1nJFehSr13JrAN9HrE3ZNVl39wmtkosDPCPEETg1XldAS7LFqyZjndWBJFm4RSfGQpAJ/ikJtKKronT14hcbh5I3O/csi3WOsb5GIN7qtKnGHi638/hL6ne0f4GV2MNwD0Yo3du3GayE5LIzxRJmcYJ7ML0Yoj6VG3JslSOHn3oS8D3hPeFEy96wNW+PND8ROl0/15tlsVh2lbbh6eZM/DOFcC4ECH/E5aZGV2jhVtQeb9PTYChUdyukAPRIXRTZR+OyUhXXmzBXmVShHh4v0toT1PxDo/5Mu8UlyUv+/IFlTs/DfxkrTyZ2U/NKaUyQvBeTqXe4CE+kani1JBiWdr2OUdhWUTol7Sl50O1XbAZwGLa3ldfhmtcV7NC9yozKyeYhpxV3TGfdwioFkkIqHHhN2ZceJVU7kNrDubSST4tTRaddrH7uRrRT5WHYUKjt3vaNoMK3bDR4slUFwSAkvb18aI0lmK+Rybi8ffKvdpHnxhxmsVEBJ8DVSsBoXF5hQDkw+nS3nm9UuUC+bNbiprMxQKQJA390Jlu4OoNzHHCJochOgLE7dBAvbTDepai6D82iQVbbFf+2e1Lhg2DDELQiIGzzsFSoEBHh25+e7d3pWAbOacx7fhKcGkDUx5+XMqfkjkiu+hYu/BNvsgvSjWEzgEaaxMU38N8CFRm5Z6bj3nUg0VyJkvuLFMHZweT3qX5o4XuMqRbwlX07q/NZ+dW6kI0yQsqEP5oBrSa0G7ajgykMIS8ogYYiNvTChz4RxdHhzjlLGnPTZbHXodGrgNFhSL/8OE5Y9rI1QwJ5NB0c8o/JgfJ0tRdLgxSaUuPSE/L6nNhkn9b+b1rWNFp8nLOgDIUuAFSFmF0i2ggecUL/pmdYj4jQw4+7ZK+uxCwYZEUv0q56F8eDUxrihYvoO/TsACRxuKyiuAXIyu2TZMiEybjCuXAlNSMhDSpGARPPZusHcWrV44GBO35rqcMsmcjmv55Dd+q9T/Vt7WUv8AF9Y5PeD8MCTBk8VFPWdtSSUqgB+McxfzfVx3aEH8Abup0bv,iv:b04sFA/bvea7et3kvb9znLzPd5xtfqWbFqQOIncLcx4=,tag:1xcPPt2g9GQ35dvv6/XulA==,type:str]
+restic-gdrive-password: ENC[AES256_GCM,data:uBSxkykSiaefe9hDLgfwhTpaKSJf4Z4I6qmOzNbSQriWUZ3A5xJGyqmKq2M=,iv:Ro60gITkXP6c50Ewjj1tomHD8uGgtUssIv6VI08zLfc=,tag:62kR3DmLdYe36iPQzrBGzw==,type:str]
+healthchecks-gdrive-ping-url: ENC[AES256_GCM,data:X2MCOzAdqYsXbPFfTNtABdfDYOERJzimQyQ3xiLdDZompCvnAzDO11yuBNw=,iv:d9XwLkK7UVjASDvvtkMxZrkPqrExGRHShBsrYvFRanE=,tag:OB6msUAn6XPLkiumw0pr9Q==,type:str]
+git-broker:
+    gitea-bot-password: ENC[AES256_GCM,data:LI01ahjlZ9BYvQW7xumlqE0fnHCydUBD8rOjrupnsbU=,iv:swO+wQKQWyBSaYpKjb8UlBWqSQ6sgFRMNXOW7atZzxY=,tag:uTEQDwOOtG+M7sgy5o9N3A==,type:str]
+    csrf-secret: ENC[AES256_GCM,data:l+5FdWKz0vmgouOA8DZ7Oohjgwl5gVwz9aIjlA2nH4SPAiKM/hPCJ7rhKxoi9moNuqMEPw0Qh2UN/jBFM7UY8Q==,iv:GaYX7J9CSw+iMT60RVpLG8AQyJPl301yr2AR+jUc4B8=,tag:ITGDQaELsQ478wB1JdsC9Q==,type:str]
+    basic-auth: ENC[AES256_GCM,data:u8JJr05P07IU8afxQ3w9DOrp+Ub9563zbPEQDE05o5/tCyd36vO57Qua5aqhf6gBA6sOj722UY4RSCS6,iv:WNmiuA9AYS+TUakmGJoyu8gcwhbodVIG4KSK6F/55IU=,tag:d/zgL97xdntpGjsxFqmiVw==,type:str]
 sops:
     age:
         - enc: |
@@ -50,7 +57,7 @@ sops:
             2yrICTZdaiuJrXGf99XF4pR5QtmOP5j2cfACS5BQ7lT1BO4BaTyrEg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1v9ykxe8vjhvd6mhl882h25m66etq8jyn6uzj39ya77fyfrxnxa6quw2c89
-    lastmodified: "2026-12-02T13:57:09Z"
-    mac: ENC[AES256_GCM,data:+a0FM0awo9hQD+RzC2mTX6XvEwKs1s7bxt+LasfSrTaZWlnNmqX8wY4SL3HMLusz/GrUiJoWoM53J79/kqYy5jDt/AmSDMaRuYQILIz7CVDHvMyiV1EC7JxSHS2xltz2ol39j8SPa40L4wVCHf/Z+6nsoDLxjPf3ex6VPqFgnkU=,iv:YOmaGiL1TiPG74FdtrJTyZuR8qxRDeldAcYDL5aWYQo=,tag:zfS4wFZeDMv1KAJlbikj8w==,type:str]
+    lastmodified: "2026-12-07T02:43:17Z"
+    mac: ENC[AES256_GCM,data:l/6vaP412iaIxfCWF3j0gjJqeeXtJiOTyxB1AlXmdEvw7rPrNLgVMRhBcx9gh1JPQK3syPSv+E5MVY18pI3Q5Vyydi/kjgipRFeFAfU8bL3c0HipHBcduagUJ8zO0sX1tvMyYgpKIyc4YDNulTf1F3Fyqldu67x3RMpuqxjjCQ8=,iv:C8v7oPI1QRXsZSBuqqzrinZYCbfofJb4TwbXECZoJSc=,tag:HfGPNuhafHdS8gC+rWpdVA==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

@@ -1131,6 +1131,19 @@ in
                   '';
                 };
               };
+
+              # Managed scope (/etc/hermes/.env) delivers HONCHO_API_KEY to all multiplexed profiles.
+              system.activationScripts.postActivation.text = lib.mkOrder 1900 ''
+                /usr/bin/install -d -m 0755 /etc/hermes
+                /bin/ln -sfn ${lib.escapeShellArg honchoEnvPath} /etc/hermes/.env
+              '';
+            })
+            (lib.mkIf (!cfg.honcho.enable) {
+              system.activationScripts.postActivation.text = lib.mkOrder 1900 ''
+                if [ -L /etc/hermes/.env ]; then
+                  /bin/rm -f /etc/hermes/.env
+                fi
+              '';
             })
             (lib.mkIf cfg.qmd.enable {
               launchd.daemons.hermes-qmd = {

@@ -499,13 +499,13 @@ in
 
         envArgs = lib.concatLists (lib.mapAttrsToList (k: v: [ "${k}=${v}" ]) sharedEnv);
 
-        hermesCtl = pkgs.writeShellScriptBin "hermes-ctl" ''
+        hermesCtlExec = pkgs.writeShellScript "hermes-ctl-exec" ''
           set -euo pipefail
-          if [ "''${1:-}" = "gui-status" ]; then
-            uid=$(/usr/bin/id -u)
-            if [ "$uid" -ne 0 ] && [ "$uid" -ne ${toString cfg.uid} ]; then
-              exec /usr/bin/sudo "$0" "$@"
-            fi
+          if [ "$#" -eq 0 ]; then
+            echo "usage: hermes-ctl <gui-status | command [args...]>" >&2
+            exit 2
+          fi
+          if [ "$1" = "gui-status" ]; then
             echo "UID ${toString cfg.uid} Aqua session:"
             /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1 && echo "  gui/${toString cfg.uid}: active" || echo "  gui/${toString cfg.uid}: INACTIVE"
             /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 && echo "  org.nixos.hermes-rex: loaded" || echo "  org.nixos.hermes-rex: NOT loaded"
@@ -522,20 +522,27 @@ in
             ''}
             exit 0
           fi
+          ${lib.concatMapStringsSep "\n" (e: "export ${lib.escapeShellArg e}") envArgs}
+          ${lib.optionalString cfg.honcho.enable ''
+            if [ -r ${lib.escapeShellArg honchoEnvPath} ]; then
+              while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+                case "$_k" in "" | \#*) continue ;; esac
+                export "$_k=$_v"
+              done < ${lib.escapeShellArg honchoEnvPath}
+              unset _k _v
+            fi
+          ''}
+          cd ${lib.escapeShellArg workspaceDir}
+          exec "$@"
+        '';
+
+        hermesCtl = pkgs.writeShellScriptBin "hermes-ctl" ''
+          set -euo pipefail
+          if [ "$(/usr/bin/id -u)" -eq ${toString cfg.uid} ]; then
+            exec ${hermesCtlExec} "$@"
+          fi
           cd /
-          exec /usr/bin/sudo -Hu ${lib.escapeShellArg cfg.user} \
-            /usr/bin/env ${lib.escapeShellArgs envArgs} \
-            /bin/sh -c '${lib.optionalString cfg.honcho.enable ''
-              if [ -r "$2" ]; then
-                while IFS="=" read -r _k _v || [ -n "$_k" ]; do
-                  case "$_k" in "" | \#*) continue ;; esac
-                  export "$_k=$_v"
-                done < "$2"
-                unset _k _v
-              fi
-            ''}cd "$1" && shift 2 && exec "$@"' _ ${lib.escapeShellArg workspaceDir} ${
-              lib.escapeShellArg (if cfg.honcho.enable then honchoEnvPath else "")
-            } "$@"
+          exec /usr/bin/sudo -Hu ${lib.escapeShellArg cfg.user} ${hermesCtlExec} "$@"
         '';
 
         pfAnchorName = "org.homelab.hermes-egress";
@@ -687,6 +694,11 @@ in
             type = types.str;
             default = "/var/lib/hermes";
             description = "Private 0700 home and state directory for the Hermes user.";
+          };
+          operatorUsers = mkOption {
+            type = types.listOf (types.strMatching "[a-z_][a-z0-9_-]*");
+            default = [ ];
+            description = "Local macOS users allowed to invoke hermes-ctl as the Hermes service user without a sudo password.";
           };
           androidSdkDir = mkOption {
             type = types.nullOr types.str;
@@ -875,6 +887,13 @@ in
               };
 
               environment.systemPackages = [ hermesCtl ];
+
+              # Permit named operator users to drop to cfg.user via the immutable hermes-ctl helper without root.
+              security.sudo.extraConfig = lib.mkIf (cfg.operatorUsers != [ ]) (
+                lib.concatMapStringsSep "\n" (
+                  user: "${user} ALL=(${cfg.user}) NOPASSWD: ${hermesCtlExec}"
+                ) cfg.operatorUsers
+              );
 
               sops = {
                 secrets.${cfg.passwordHashSecret} = { };

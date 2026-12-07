@@ -3229,6 +3229,15 @@ Model ID for the ChatGPT subscription.
 - **Type**: `string`
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.operatorUsers`
+
+Local macOS users allowed to invoke hermes-ctl as the Hermes service user without a sudo password.
+
+- **Type**: `list of string matching the pattern [a-z_][a-z0-9_-]*`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.passwordHashSecret`
 
 SOPS key for the Hermes scrypt password verifier.

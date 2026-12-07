@@ -124,6 +124,7 @@ in
       model = "gpt-6.2-sol";
       publicUrl = "https://${mkSub "hermes"}";
       username = "operator";
+      operatorUsers = [ "pperanich" ];
       passwordHashSecret = "hermes/web-password-hash";
       signingKeySecret = "hermes/web-signing-key";
       workerEndpoint = "http://${rexWorker.users.hermes}@${rexWorker.address}:${toString rexWorker.port}";

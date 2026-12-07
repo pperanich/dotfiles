@@ -24,7 +24,7 @@ in
   services.homepage-dashboard = {
     enable = true;
     # Internal-only — not exposed to WAN, Caddy handles access control
-    allowedHosts = "*";
+    allowedHosts = mkSub "home";
     settings = {
       title = "Homelab";
       favicon = "https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/homepage.png";

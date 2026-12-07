@@ -17,9 +17,8 @@ Open work across the repository. Remove items when complete, and record dropped 
 ## Security
 
 - Rotate the 16 values in `feed-me`'s `.env.sops` (readable by the retired shared SSH key).
-- Per-person logins for apps that lack them: Homepage and ntopng have none, scanservjs and Radicale share one `basic_auth` hash, and the Vaultwarden admin page has only its token. Kanidm was tried and withdrawn ([decision 0002](/decisions/0002-kanidm-identity-provider/)).
+- Per-person logins / MFA for apps that lack them: Homepage has no login, scanservjs and Radicale use separate Caddy `basic_auth` SOPS keys (verify their underlying passwords differ), and the Vaultwarden admin page uses only its Argon2 token. `git-broker` uses built-in PBKDF2 session cookies with optional TOTP. Kanidm was tried and withdrawn ([decision 0002](/decisions/0002-kanidm-identity-provider/)).
 - Mail: tighten SPF from `~all` and DMARC from `p=none` once Resend delivery is confirmed.
-- Homepage: replace `allowedHosts = "*"` in `machines/pp-router1/homepage.nix` with real host names.
 - Review `enp2s0` on `pp-nas1`'s `br0` bridge (`machines/pp-nas1/configuration.nix`): anything plugged into `enp2s0` joins the main LAN; remove `enp2s0` from `br0` unless a downstream device still needs it.
 - Decide whether hosts get distinct sudo passwords ([decision 0006](/decisions/0006-credentials-left-unrotated/) keeps the current one).
 - Move `permittedInsecurePackages` out of `modules/system/base.nix` into the owning module or machine (design rules 1 and 3 in [Authoring Modules](/tooling/authoring-modules/)).
@@ -29,7 +28,7 @@ Open work across the repository. Remove items when complete, and record dropped 
 - **NAS disk encryption**: Starts from local branch `nas-zfs-encryption`. Fix its migration script so it does not leave the space reservation dropped with a partial copy if the baseline copy fails, and rehearse on a throwaway pool first.
 - **`pp-rpi1` bring-up**: Re-image `pp-rpi1`, add its deploy node to `modules/flake-parts/deploy.nix`, and decide where its closures build.
 - **Rex on `pp-ml1` over the tailnet**: Revisit when Headscale 0.30.0 lands `tailscale cert` and HTTPS `tailscale serve` ([juanfont/headscale#3554](https://github.com/juanfont/headscale/pull/3554)), which the Rex Mac app's built-in Tailscale requires. Requires `dns.base_domain` to become a public domain (renaming `<host>.pp-ts`) and a DNS-01 provider (Cloudflare is built in). Linux hosts keep their `tailnet://` listener because `Serve` cannot identify tagged callers.
-- **`git-token-broker` on `pp-wsl1` (optional)**: Live on `pp-ms1` for Gitea (7 repos, `autoApproveRead`) and GitHub (`pperanich/dotfiles`), with OSC 7501 `blocked`/`clear`, `GIT_BROKER_GITEA_PROXY_URL`, read-only `GET /v1/requests`, and cockpit review links; decide later whether `pp-wsl1` also needs a `nixos.gitTokenBroker` module (reusing `peercred_linux.go`).
+- **`git-token-broker` optional TOTP & legacy key cleanup**: Optional RFC 6238 TOTP (`my.gitTokenBroker.web.auth.totpSecretSecret`) is wired in `nixos.gitTokenBroker` on `pp-nas1` when ready to enroll in Vaultwarden. Remove retired `sunshine-basic-auth` from `sops/machines/pp-router1.yaml` once Sunshine direct login is verified.
 
 ## Code Health
 

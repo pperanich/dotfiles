@@ -25,6 +25,13 @@ creation_rules:
           - *yubikey0-slot1
           - *yubikey1-slot1
           - *pp-router1
+  # Private mTLS CA for git-token-broker (admin + YubiKeys only; never on servers or workers)
+  - path_regex: (^|sops/)git-broker-ca\.yaml$
+    key_groups:
+      - age:
+          - *pperanich-admin
+          - *yubikey0-slot1
+          - *yubikey1-slot1
   # Per-machine compartments (one file per host)
   - path_regex: (^|sops/)machines/pp-router1\.yaml$
     key_groups:

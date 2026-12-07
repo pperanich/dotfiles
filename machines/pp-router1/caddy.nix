@@ -41,7 +41,10 @@ let
       config.my.headscale.routerTailscaleIpv4
       config.my.headscale.routerTailscaleIpv6
     ];
-    inherit extraConfig;
+    extraConfig = ''
+      header Strict-Transport-Security "max-age=31536000"
+      ${extraConfig}
+    '';
   };
 
   # Simple reverse proxy vhost (LAN + Tailscale)
@@ -75,7 +78,6 @@ in
 {
   my.caddyDns01 = {
     enable = true;
-    secrets = [ "sunshine-basic-auth" ];
   };
 
   # Per-request metrics (latency/status per vhost) on the admin endpoint,
@@ -114,7 +116,7 @@ in
         "paperless" # document archive (pp-nas1)
         "docuseal" # document signing (pp-nas1)
         "hermes" # coding coordinator (pp-ms1)
-        "git-broker" # human-approved Git token broker (pp-ms1)
+        "git-broker" # human-approved Git token broker (pp-nas1)
         "dav" # radicale caldav/carddav (pp-nas1)
         "hass" # home assistant (pp-nas1)
         "home" # dashboard (pp-router1)
@@ -178,6 +180,24 @@ in
           }
         '';
 
+        # Dedicated tailnet-only Gitea port so tag:dev nodes never reach other :443 vhosts.
+        "https://${mkSub "gitea"}:${toString config.my.headscale.devGiteaPort}" = {
+          listenAddresses = [
+            config.my.headscale.routerTailscaleIpv4
+            config.my.headscale.routerTailscaleIpv6
+          ];
+          logFormat = mkLogFile "access-gitea-dev";
+          extraConfig = ''
+            header Strict-Transport-Security "max-age=31536000"
+            reverse_proxy http://localhost:${toString config.my.gitea.port} {
+              header_up X-Forwarded-Proto {scheme}
+            }
+            request_body {
+              max_size 5G
+            }
+          '';
+        };
+
         # git-pages static site hosting (LAN + Tailscale; pages.<domain>/<repo>/).
         # Health path lets Blackbox verify DNS and CertExpiringSoon without an index site.
         "${config.my.gitPages.domain}" = mkVhost ''
@@ -211,14 +231,13 @@ in
           }
         '';
 
-        # Sunshine web UI on pp-wd1 (self-signed HTTPS, Basic Auth injected from sops)
+        # Sunshine web UI on pp-wd1 (self-signed HTTPS; caller authenticates directly to Sunshine).
         "${mkSub "sunshine"}" = mkVhost ''
           reverse_proxy https://pp-wd1.${config.my.router.dhcp.domainName}:47990 {
             transport http {
               tls_insecure_skip_verify
             }
             header_up Host {host}
-            header_up Authorization "Basic ${config.my.caddyDns01.placeholders."sunshine-basic-auth"}"
           }
         '';
 
@@ -265,9 +284,11 @@ in
         "${mkSub "jellyfin"}" = mkNasProxy (mkSub "jellyfin") "";
         "${mkSub "navidrome"}" = mkNasProxy (mkSub "navidrome") "";
 
+        # Central Git token broker (pp-nas1)
+        "${mkSub "git-broker"}" = mkNasProxy (mkSub "git-broker") "";
+
         # --- Mac Studio services (pp-ms1) ---
         "${mkSub "hermes"}" = mkUpstreamTlsProxy ms1Host (mkSub "hermes") "";
-        "${mkSub "git-broker"}" = mkUpstreamTlsProxy ms1Host (mkSub "git-broker") "";
 
         # --- Headscale control plane (public WAN :9443 via gray-cloud DDNS) ---
         # Unbound listenAddresses so WAN clients reach :9443 directly while all
@@ -290,6 +311,7 @@ in
           logFormat = mkLogFile "public-site";
           extraConfig = ''
             ${lib.optionalString caddyCrowdsecEnabled "crowdsec"}
+            header Strict-Transport-Security "max-age=31536000"
             root * ${pkgs.personal-site}
             file_server
           '';
@@ -301,6 +323,7 @@ in
           logFormat = mkLogFile "public-vaultwarden";
           extraConfig = ''
             ${lib.optionalString caddyCrowdsecEnabled "crowdsec"}
+            header Strict-Transport-Security "max-age=31536000"
             # Block /admin from public access (Cloudflare Tunnel)
             handle /admin* {
               respond "Forbidden" 403

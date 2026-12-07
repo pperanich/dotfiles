@@ -34,7 +34,7 @@ in
     caddyDns01
     hermesCoordinator
     honcho
-    gitTokenBroker
+    gitBrokerClient
     giteaRunner
     backup
   ];
@@ -109,7 +109,7 @@ in
       extraPythonPackages = pyPkgs: [
         (pkgs.honcho-ai.override { targetPythonPackages = pyPkgs; })
       ];
-      extraAgentsMd = lib.optionalString config.my.gitTokenBroker.enable ''
+      extraAgentsMd = lib.optionalString config.my.gitBrokerClient.enable ''
         You hold no ambient push credentials. When asked to push a branch or open a PR, request a
         human-approved scoped lease via `git-broker exec --forge <github|gitea> --repo <owner/repo>
         --perm contents:write,pull_requests:write --ttl 15m --reason "<why>" -- <git/gh command>`.
@@ -191,24 +191,26 @@ in
           }
         ];
       };
-      extraEnv.REX_COCKPIT_HOSTS = builtins.toJSON [
-        {
-          id = "pp-ms1";
-          label = "Mac Studio (Local)";
-          server = null;
-          default_cwd = "${config.my.hermesCoordinator.stateDir}/repos";
-          worktree_root = "${config.my.hermesCoordinator.stateDir}/repos/.worktrees";
-          enabled = true;
-        }
-        {
-          id = "pp-wsl1";
-          label = "WSL2 Linux Worker";
-          server = config.my.hermesCoordinator.workerEndpoint;
-          default_cwd = "/home/hermes/repos";
-          worktree_root = "/home/hermes/repos/.worktrees";
-          enabled = true;
-        }
-      ];
+      extraEnv = config.my.gitBrokerClient.envVars // {
+        REX_COCKPIT_HOSTS = builtins.toJSON [
+          {
+            id = "pp-ms1";
+            label = "Mac Studio (Local)";
+            server = null;
+            default_cwd = "${config.my.hermesCoordinator.stateDir}/repos";
+            worktree_root = "${config.my.hermesCoordinator.stateDir}/repos/.worktrees";
+            enabled = true;
+          }
+          {
+            id = "pp-wsl1";
+            label = "WSL2 Linux Worker";
+            server = config.my.hermesCoordinator.workerEndpoint;
+            default_cwd = "/home/hermes/repos";
+            worktree_root = "/home/hermes/repos/.worktrees";
+            enabled = true;
+          }
+        ];
+      };
       pf = {
         enable = true;
         allowedDnsServers = [
@@ -219,6 +221,14 @@ in
         allowedTcpEndpoints = [
           {
             inherit (rexWorker) address port;
+          }
+          {
+            address = "100.64.0.3";
+            port = 9488;
+          }
+          {
+            address = "100.64.0.3";
+            port = 9489;
           }
         ];
       };
@@ -237,41 +247,15 @@ in
       jwtSecret = "honcho/jwt-secret";
     };
 
-    gitTokenBroker = {
+    # Remote TLS 1.3 mTLS client pointing at the central git-token-broker on pp-nas1.
+    gitBrokerClient = {
       enable = true;
-      requesterUid = config.my.hermesCoordinator.uid;
-      requesterGroup = config.my.hermesCoordinator.group;
-      adminUids = [ 501 ];
-      web = {
-        publicUrl = "https://${mkSub "git-broker"}";
-        csrfSecret = "git-broker/csrf-secret";
-      };
-      github = {
-        enable = true;
-        appId = "6092524";
-        installationId = 189898765;
-        privateKeySecret = "git-broker/github-private-key";
-        allowedRepos = [
-          "pperanich/dotfiles"
-        ];
-      };
-      gitea = {
-        enable = true;
-        baseUrl = "https://${mkSub "gitea"}";
-        proxyListen = "127.0.0.1:9486";
-        botUsername = "hermes-bot";
-        botPasswordSecret = "git-broker/gitea-bot-password";
-        autoApproveRead = true;
-        allowedRepos = [
-          "pperanich/feed-me"
-          "pperanich/dotfiles"
-          "pperanich/ferro"
-          "pperanich/fuji-recipe-lab"
-          "pperanich/passage"
-          "pperanich/hermes-wiki"
-          "pperanich/hermes-rex-cockpit"
-        ];
-      };
+      user = config.my.hermesCoordinator.user;
+      group = config.my.hermesCoordinator.group;
+      requestUrl = "https://100.64.0.3:9488";
+      caCertSecret = "git-broker/ca-cert";
+      clientCertSecret = "git-broker/client-cert";
+      clientKeySecret = "git-broker/client-key";
     };
 
     giteaRunner = {
@@ -307,7 +291,6 @@ in
       paths = [
         "/var/backups/sqlite"
         "/Users/hermes/.hermes"
-        "/var/lib/git-token-broker/state"
       ];
       exclude = [
         "state.db"
@@ -327,7 +310,6 @@ in
 
     caddyDns01 = {
       enable = true;
-      secrets = lib.optionals config.my.gitTokenBroker.enable [ "git-broker/basic-auth" ];
       globalConfig = ''
         auto_https disable_redirects
         servers {
@@ -337,21 +319,12 @@ in
       '';
       virtualHosts = {
         "${mkSub "hermes"}" = {
+          # Bind strictly to LAN IP so isolated hermes UID cannot reach Caddy over 127.0.0.1:443.
+          listenAddresses = [ "10.0.0.50" ];
           extraConfig = ''
+            header Strict-Transport-Security "max-age=31536000"
             request_header -X-Forwarded-Prefix
             reverse_proxy 127.0.0.1:${toString config.my.hermesCoordinator.port} {
-              header_up X-Forwarded-For {client_ip}
-            }
-          '';
-        };
-      }
-      // lib.optionalAttrs config.my.gitTokenBroker.enable {
-        "${mkSub "git-broker"}" = {
-          extraConfig = ''
-            basic_auth {
-              operator ${config.my.caddyDns01.placeholders."git-broker/basic-auth"}
-            }
-            reverse_proxy unix/${config.my.gitTokenBroker.web.socketPath} {
               header_up X-Forwarded-For {client_ip}
             }
           '';

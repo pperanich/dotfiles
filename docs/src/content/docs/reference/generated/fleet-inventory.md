@@ -23,7 +23,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | `audiobookshelf.prestonperanich.com` | Audiobookshelf (Audiobooks & podcasts) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://audiobookshelf.prestonperanich.com` |
 | `dav.prestonperanich.com` | Radicale (Calendar & contacts sync) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | - |
 | `docuseal.prestonperanich.com` | DocuSeal (Document signing) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://docuseal.prestonperanich.com` |
-| `git-broker.prestonperanich.com` | Git Token Broker (Scoped Git approval queue) | LAN + Tailnet (pp-ms1 split-horizon) | `10.0.0.50` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://git-broker.prestonperanich.com (auth)` |
+| `git-broker.prestonperanich.com` | Git Token Broker (Scoped Git approval queue) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://git-broker.prestonperanich.com/login` |
 | `gitea.prestonperanich.com` | Gitea (Self-hosted git) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://gitea.prestonperanich.com` |
 | `grafana.prestonperanich.com` | Grafana (Metrics, logs & alerts), Alertmanager (Alert routing & silences) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://grafana.prestonperanich.com` |
 | `hass.prestonperanich.com` | Home Assistant (Home automation) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://hass.prestonperanich.com` |
@@ -69,10 +69,11 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | 1 | `accept` | `any` | `tag:admin` | `*:*` |
 | 2 | `accept` | `any` | `tag:agent-host` | `tag:router:22`, `tag:router:53`, `tag:router:443`, `tag:nas:22`, `tag:nas:443`, `tag:dev:22` |
 | 3 | `accept` | `any` | `tag:mobile` | `tag:admin:7297`, `tag:agent-host:443`, `tag:agent-host:7297`, `tag:agent-host:7298`, `tag:router:53`, `tag:router:443`, `tag:router:7297`, `tag:nas:443`, `tag:nas:7297`, `tag:dev:7297`, `tag:dev:7298` |
-| 4 | `accept` | `any` | `tag:dev` | `tag:router:53`, `tag:router:443` |
+| 4 | `accept` | `any` | `tag:dev` | `tag:router:53`, `tag:router:8444` |
 | 5 | `accept` | `any` | `tag:iot`, `tag:server` | `tag:router:53` |
 | 6 | `accept` | `tcp` | `tag:router` | `tag:nas:22`, `tag:nas:443`, `tag:agent-host:443` |
 | 7 | `accept` | `tcp` | `tag:agent-host` | `100.64.0.4:7297` |
+| 8 | `accept` | `tcp` | `tag:agent-host`, `tag:dev` | `tag:nas:9488`, `tag:nas:9489` |
 
 ### Tag Owners and Groups
 

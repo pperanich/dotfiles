@@ -1,5 +1,6 @@
 {
   inputs,
+  config,
   lib,
   modules,
   pkgs,
@@ -28,6 +29,7 @@ in
 
     # Isolated Linux coding worker for the Hermes coordinator
     hermesWorker
+    gitBrokerClient
 
     # Offsite Google Drive Restic backup (docs/src/content/docs/guides/backups-and-recovery.md)
     backup
@@ -58,12 +60,43 @@ in
     ];
   };
 
+  my.gitBrokerClient = {
+    enable = true;
+    user = "hermes";
+    group = "users";
+    requestUrl = "https://100.64.0.3:9488";
+    caCertSecret = "git-broker/ca-cert";
+    clientCertSecret = "git-broker/client-cert";
+    clientKeySecret = "git-broker/client-key";
+  };
+
   my.hermesWorker = {
     enable = true;
     users = workers;
     wslConfinement = true;
     gitUserName = "Preston Peranich";
     gitUserEmail = "pperanich@gmail.com";
+    extraEnv = config.my.gitBrokerClient.envVars;
+    egressFirewall = {
+      enable = true;
+      allowedDnsServers = [
+        "10.255.255.254"
+        "10.0.0.1"
+        "fd12:3456:789a:bcde::1"
+        "100.100.100.100"
+      ];
+      allowedTcpEndpoints = [
+        {
+          address = "100.64.0.3";
+          port = 9488;
+        }
+        {
+          address = "100.64.0.3";
+          port = 9489;
+        }
+      ];
+      blockedLoopbackPorts = [ 47990 ];
+    };
   };
 
   users.users.sccache = {

@@ -71,13 +71,13 @@ _: {
             ];
           }
 
-          # Untrusted/semi-trusted dev environments: Gitea/HTTPS + DNS only, no SSH
+          # Untrusted/semi-trusted dev environments: DNS + dedicated Gitea listener only, no :443 admin vhosts
           {
             action = "accept";
             src = [ "tag:dev" ];
             dst = [
               "tag:router:53"
-              "tag:router:443"
+              "tag:router:${toString cfg.devGiteaPort}"
             ];
           }
 
@@ -124,6 +124,12 @@ _: {
           type = lib.types.port;
           default = 9443;
           description = "Public HTTPS port terminated by the reverse proxy.";
+        };
+
+        devGiteaPort = lib.mkOption {
+          type = lib.types.port;
+          default = 8444;
+          description = "Dedicated tailnet HTTPS port on the router exposing Gitea alone to tag:dev nodes.";
         };
 
         listenAddress = lib.mkOption {

@@ -36,6 +36,7 @@ in
     navidrome
     audiobookshelf
     docuseal
+    gitTokenBroker
     webosDevmodeRenew
 
     # Disk health + host metrics (scraped by pp-router1's Prometheus)
@@ -191,6 +192,67 @@ in
       secretKeyBaseFile = config.sops.secrets.docuseal-secret-key-base.path;
     };
 
+    # Central privilege-separated Git token broker serving workers over Tailscale mTLS.
+    gitTokenBroker = {
+      enable = true;
+      adminUids = [ 1000 ];
+      adminGroup = "wheel";
+      web = {
+        publicUrl = "https://${mkSub "git-broker"}";
+        csrfSecret = "git-broker/csrf-secret";
+        auth = {
+          enable = true;
+          username = "operator";
+          passwordHashSecret = "git-broker/web-password-hash";
+          sessionSecretSecret = "git-broker/web-session-secret";
+        };
+      };
+      remoteMtls = {
+        enable = true;
+        requestListen = "100.64.0.3:9488";
+        giteaProxyListen = "100.64.0.3:9489";
+        giteaProxyPublicUrl = "https://100.64.0.3:9489";
+        caCertSecret = "git-broker/ca-cert";
+        tlsCertSecret = "git-broker/tls-cert";
+        tlsKeySecret = "git-broker/tls-key";
+        principals = {
+          "pp-ms1/hermes" = {
+            enabled = true;
+            canListAllMetadata = true;
+          };
+          "pp-wsl1/hermes" = {
+            enabled = true;
+            canListAllMetadata = false;
+          };
+        };
+      };
+      github = {
+        enable = true;
+        appId = "6092524";
+        installationId = 189898765;
+        privateKeySecret = "git-broker/github-private-key";
+        allowedRepos = [
+          "pperanich/dotfiles"
+        ];
+      };
+      gitea = {
+        enable = true;
+        baseUrl = "https://${mkSub "gitea"}";
+        botUsername = "hermes-bot";
+        botPasswordSecret = "git-broker/gitea-bot-password";
+        autoApproveRead = true;
+        allowedRepos = [
+          "pperanich/feed-me"
+          "pperanich/dotfiles"
+          "pperanich/ferro"
+          "pperanich/fuji-recipe-lab"
+          "pperanich/passage"
+          "pperanich/hermes-wiki"
+          "pperanich/hermes-rex-cockpit"
+        ];
+      };
+    };
+
     # Ship service journals to the router's Loki so fleet alerts have log
     # context. IP instead of hostname: log delivery must not depend on DNS.
     logShipping = {
@@ -199,6 +261,7 @@ in
         "sshd"
         "smartd"
         "caddy"
+        "git-token-broker"
         "docuseal"
         "jellyfin"
         "navidrome"
@@ -477,6 +540,7 @@ in
         '';
         mkLocalProxy = port: extra: {
           extraConfig = ''
+            header Strict-Transport-Security "max-age=31536000"
             reverse_proxy 127.0.0.1:${toString port} {
               header_up X-Forwarded-For {client_ip}
             }
@@ -515,10 +579,20 @@ in
         "${mkSub "audiobookshelf"}" = mkLocalProxy config.my.audiobookshelf.port (mkUpload "10G");
         "${mkSub "paperless"}" = mkLocalProxy config.my.paperless.port (mkUpload "1G");
         "${mkSub "docuseal"}" = mkLocalProxy config.my.docuseal.port (mkUpload "1G");
+        # Central Git token broker review UI (session + optional TOTP auth inside daemon).
+        "${mkSub "git-broker"}" = {
+          extraConfig = ''
+            header Strict-Transport-Security "max-age=31536000"
+            reverse_proxy unix/${config.my.gitTokenBroker.web.socketPath} {
+              header_up X-Forwarded-For {client_ip}
+            }
+          '';
+        };
         # Radicale: Caddy owns authentication; header_up overrides any
         # client-supplied X-Remote-User, which Radicale trusts blindly
         "${mkSub "dav"}" = {
           extraConfig = ''
+            header Strict-Transport-Security "max-age=31536000"
             redir /.well-known/caldav / 301
             redir /.well-known/carddav / 301
             basic_auth {

@@ -79,12 +79,9 @@ _: {
       };
 
       config = lib.mkIf enabled {
-        # Export firewall rules for injection into firewall.nix
+        # ntopng stays loopback-behind-Caddy TLS; do not expose plaintext HTTP on LAN.
         my.router._internal.monitoringFirewall = {
-          inputRules = ''
-            # ntopng web UI - LAN only
-            iifname "${lanIface}" tcp dport ${toString monCfg.httpPort} accept comment "ntopng web UI"
-          '';
+          inputRules = "";
         };
 
         # ntopng for traffic analysis

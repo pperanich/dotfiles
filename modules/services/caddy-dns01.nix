@@ -125,11 +125,30 @@ in
             }
           ''
           + lib.concatStringsSep "\n\n" (
-            lib.mapAttrsToList (host: vhost: ''
-              ${host} {
-                ${vhost.extraConfig}
-              }
-            '') cfg.virtualHosts
+            lib.mapAttrsToList (
+              host: vhost:
+              let
+                safeHost = lib.replaceStrings [ "/" ":" " " ] [ "_" "_" "_" ] host;
+              in
+              ''
+                ${host} {
+                  ${lib.optionalString (
+                    vhost.listenAddresses != [ ]
+                  ) "bind ${lib.concatStringsSep " " vhost.listenAddresses}"}
+                  ${lib.optionalString vhost.accessLog ''
+                    log {
+                      output file ${cfg.logDir}/access-${safeHost}.log {
+                        mode 0640
+                        roll_size 20MiB
+                        roll_keep 5
+                      }
+                      format json
+                    }
+                  ''}
+                  ${vhost.extraConfig}
+                }
+              ''
+            ) cfg.virtualHosts
           )
         );
         loadEnvLoop = file: ''
@@ -183,10 +202,22 @@ in
           virtualHosts = lib.mkOption {
             type = lib.types.attrsOf (
               lib.types.submodule {
-                options.extraConfig = lib.mkOption {
-                  type = lib.types.lines;
-                  default = "";
-                  description = "Caddyfile body for this virtual host.";
+                options = {
+                  listenAddresses = lib.mkOption {
+                    type = lib.types.listOf lib.types.str;
+                    default = [ ];
+                    description = "Optional explicit bind addresses for this virtual host.";
+                  };
+                  accessLog = lib.mkOption {
+                    type = lib.types.bool;
+                    default = true;
+                    description = "Write rotated JSON access logs for this virtual host.";
+                  };
+                  extraConfig = lib.mkOption {
+                    type = lib.types.lines;
+                    default = "";
+                    description = "Caddyfile body for this virtual host.";
+                  };
                 };
               }
             );

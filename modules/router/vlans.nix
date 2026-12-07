@@ -55,7 +55,6 @@ _: {
           iifname "${iface}" icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept comment "ICMP ${net.name}"
           ${lib.optionalString (net.isolation == "none") ''
             iifname "${iface}" tcp dport 22 accept comment "SSH from ${net.name}"
-            iifname "${iface}" tcp dport 3000 accept comment "ntopng from ${net.name}"
           ''}
         '';
 

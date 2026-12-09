@@ -72,6 +72,11 @@ let
                   default = null;
                   description = "Optional override; false disables read auto-approval for this principal.";
                 };
+                autoApproveWrite = mkOption {
+                  type = types.nullOr types.bool;
+                  default = null;
+                  description = "Optional override; false disables guarded Gitea branch/PR write auto-approval for this principal.";
+                };
                 canListAllMetadata = mkOption {
                   type = types.bool;
                   default = false;
@@ -232,6 +237,8 @@ let
               "read"
               "write"
             ];
+            actions = [ "read" ];
+            statuses = [ "read" ];
           };
           description = "Hard Gitea permission ceiling enforced per-repo by giteaproxy.";
         };
@@ -239,6 +246,29 @@ let
           type = types.bool;
           default = false;
           description = "Automatically approve strictly read-only requests on allowlisted Gitea repos.";
+        };
+        protectedBranches = mkOption {
+          type = types.listOf types.str;
+          default = [
+            "main"
+            "master"
+          ];
+          description = "Branch names protected from auto-approved Gitea pushes (case-insensitive refs/heads/<name>).";
+        };
+        autoApproveBranchPush = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Automatically approve Gitea contents:write leases guarded to non-protected refs/heads/* branches.";
+        };
+        autoApprovePullRequests = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Automatically approve Gitea pull_requests:write leases (merge stays forbidden; /update blocked under branch guard).";
+        };
+        autoApproveDenyBranchDelete = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Deny remote branch deletions (zero target OID) on branch-guarded auto-approved Gitea leases.";
         };
       };
     };
@@ -287,6 +317,7 @@ let
             }
             // lib.optionalAttrs (p.allowedRepos != [ ]) { allowed_repos = p.allowedRepos; }
             // lib.optionalAttrs (p.autoApproveRead != null) { auto_approve_read = p.autoApproveRead; }
+            // lib.optionalAttrs (p.autoApproveWrite != null) { auto_approve_write = p.autoApproveWrite; }
             // lib.optionalAttrs (p.allowedCertSha256 != [ ]) { allowed_cert_sha256 = p.allowedCertSha256; }
           ) cfg.remoteMtls.principals;
         }
@@ -330,6 +361,10 @@ let
           allowed_repos = cfg.gitea.allowedRepos;
           allowed_permissions = cfg.gitea.allowedPermissions;
           auto_approve_read = cfg.gitea.autoApproveRead;
+          protected_branches = cfg.gitea.protectedBranches;
+          auto_approve_branch_push = cfg.gitea.autoApproveBranchPush;
+          auto_approve_pull_requests = cfg.gitea.autoApprovePullRequests;
+          auto_approve_deny_branch_delete = cfg.gitea.autoApproveDenyBranchDelete;
         };
       }
     );
@@ -379,6 +414,11 @@ let
             && cfg.gitea.allowedRepos != [ ]
           );
         message = "my.gitTokenBroker.gitea requires botPasswordSecret, an https:// baseUrl, and allowedRepos.";
+      }
+      {
+        assertion =
+          (!cfg.gitea.enable) || (!cfg.gitea.autoApproveBranchPush) || (cfg.gitea.protectedBranches != [ ]);
+        message = "my.gitTokenBroker.gitea.autoApproveBranchPush requires a non-empty protectedBranches list.";
       }
       {
         assertion =

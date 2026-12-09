@@ -110,10 +110,14 @@ in
         (pkgs.honcho-ai.override { targetPythonPackages = pyPkgs; })
       ];
       extraAgentsMd = lib.optionalString config.my.gitBrokerClient.enable ''
-        You hold no ambient push credentials. When asked to push a branch or open a PR, request a
-        human-approved scoped lease via `git-broker exec --forge <github|gitea> --repo <owner/repo>
-        --perm contents:write,pull_requests:write --ttl 15m --reason "<why>" -- <git/gh command>`.
-        If a request is rejected, read the feedback and adjust before requesting again.
+        You hold no ambient push credentials. Always fetch latest `origin/main` before branching.
+        On Gitea (`--forge gitea`), `git-broker exec` auto-approves read leases (`contents:read`,
+        `actions:read`, `statuses:read`), pushes to non-`main`/`master` branches (`contents:write`,
+        branch deletes and tags blocked), and opening/updating/reviewing PRs (`pull_requests:write`,
+        PR merges forbidden). Pushes to `main`/`master` (`--branch main`), tag pushes (`--branch
+        refs/tags/...`), branch deletes, `issues:write`, and all GitHub (`--forge github`) leases
+        still require explicit human approval. If a request is rejected, read the feedback and
+        adjust before requesting again.
       '';
       colima = {
         enable = true;

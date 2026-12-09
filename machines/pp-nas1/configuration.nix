@@ -241,6 +241,13 @@ in
         botUsername = "hermes-bot";
         botPasswordSecret = "git-broker/gitea-bot-password";
         autoApproveRead = true;
+        autoApproveBranchPush = true;
+        autoApprovePullRequests = true;
+        protectedBranches = [
+          "main"
+          "master"
+        ];
+        autoApproveDenyBranchDelete = true;
         allowedRepos = [
           "pperanich/feed-me"
           "pperanich/dotfiles"

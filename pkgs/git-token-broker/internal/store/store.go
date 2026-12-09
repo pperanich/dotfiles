@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,15 @@ type Request struct {
 	RequesterUID         uint32            `json:"requester_uid,omitempty"`
 	RequesterID          string            `json:"requester_id,omitempty"`
 	DecidedBy            string            `json:"decided_by,omitempty"`
+	BranchGuard          bool              `json:"branch_guard,omitempty"`
+	ProtectedBranches    []string          `json:"protected_branches,omitempty"`
+	DenyBranchDelete     bool              `json:"deny_branch_delete,omitempty"`
+}
+
+type ApproveOptions struct {
+	BranchGuard       bool
+	ProtectedBranches []string
+	DenyBranchDelete  bool
 }
 
 type AuditEvent struct {
@@ -259,11 +269,25 @@ func (s *Store) LookupProxyLease(rawToken string) (giteaproxy.Lease, bool) {
 	if !s.now().UTC().Before(*r.ExpiresAt) {
 		return giteaproxy.Lease{}, false
 	}
+	var protRefs []string
+	if len(r.ProtectedBranches) > 0 {
+		protRefs = make([]string, 0, len(r.ProtectedBranches))
+		for _, b := range r.ProtectedBranches {
+			if strings.HasPrefix(b, "refs/") {
+				protRefs = append(protRefs, b)
+			} else {
+				protRefs = append(protRefs, "refs/heads/"+b)
+			}
+		}
+	}
 	return giteaproxy.Lease{
-		Repo:        r.Repo,
-		Permissions: cloneMap(r.ApprovedPermissions),
-		ExpiresAt:   *r.ExpiresAt,
-		RequesterID: r.RequesterID,
+		Repo:             r.Repo,
+		Permissions:      cloneMap(r.ApprovedPermissions),
+		ExpiresAt:        *r.ExpiresAt,
+		RequesterID:      r.RequesterID,
+		BranchGuard:      r.BranchGuard,
+		ProtectedRefs:    protRefs,
+		DenyBranchDelete: r.DenyBranchDelete,
 	}, true
 }
 
@@ -344,9 +368,14 @@ func (s *Store) WaitAndRedeemForCaller(ctx context.Context, id, callerID string,
 	return res, nil
 }
 
-// Approve validates narrowing and mints an upstream/proxy token.
+// Approve validates narrowing and mints an upstream/proxy token without auto-approve branch guards.
 // Passing nil for approvedPerms defaults to requested permissions; an explicit empty map fails closed.
 func (s *Store) Approve(ctx context.Context, id string, approvedPerms map[string]string, approvedTTLSec int, note, actor string) (*Request, error) {
+	return s.ApproveWithOptions(ctx, id, approvedPerms, approvedTTLSec, note, actor, ApproveOptions{})
+}
+
+// ApproveWithOptions validates narrowing, records optional proxy guard flags, and mints a token.
+func (s *Store) ApproveWithOptions(ctx context.Context, id string, approvedPerms map[string]string, approvedTTLSec int, note, actor string, opts ApproveOptions) (*Request, error) {
 	s.mu.Lock()
 	r, ok := s.requests[id]
 	if !ok {
@@ -417,6 +446,9 @@ func (s *Store) Approve(ctx context.Context, id string, approvedPerms map[string
 	r.TokenUsername = minted.Username
 	r.TokenFingerprint = fp
 	r.DecidedBy = actor
+	r.BranchGuard = opts.BranchGuard
+	r.ProtectedBranches = slices.Clone(opts.ProtectedBranches)
+	r.DenyBranchDelete = opts.DenyBranchDelete
 
 	if err := s.persistLocked(); err != nil {
 		*r = prev
@@ -432,7 +464,11 @@ func (s *Store) Approve(ctx context.Context, id string, approvedPerms map[string
 		s.proxyTokens[sum] = id
 		s.proxyHashByID[id] = sum
 	}
-	s.auditLocked("approved", id, actor, fmt.Sprintf("ttl=%ds fp=%s", ttlSec, fp))
+	detail := fmt.Sprintf("ttl=%ds fp=%s", ttlSec, fp)
+	if opts.BranchGuard {
+		detail += " branch_guard=true"
+	}
+	s.auditLocked("approved", id, actor, detail)
 	s.notifyLocked(id)
 	return cloneRequest(r), nil
 }
@@ -795,5 +831,6 @@ func cloneRequest(r *Request) *Request {
 	cp := *r
 	cp.RequestedPermissions = cloneMap(r.RequestedPermissions)
 	cp.ApprovedPermissions = cloneMap(r.ApprovedPermissions)
+	cp.ProtectedBranches = slices.Clone(r.ProtectedBranches)
 	return &cp
 }

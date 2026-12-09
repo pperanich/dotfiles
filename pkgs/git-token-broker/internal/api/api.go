@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,10 +68,24 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 			writeStoreErr(w, err)
 			return
 		}
-		if cfg.CanAutoApproveReadForPrincipal(body.Forge, body.Repo, body.Permissions, principal) {
+		switch cfg.AutoApprovePolicyForPrincipal(body.Forge, body.Repo, body.Permissions, body.BranchHint, principal) {
+		case config.AutoApproveRead:
 			approved, err := st.Approve(r.Context(), req.ID, nil, req.RequestedTTLSec, "auto-approved read-only policy", "policy:auto-approve-read")
 			if err != nil {
 				_, _ = st.Reject(req.ID, "auto-approve read-only mint failed", "policy:auto-approve-read")
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "auto-approve token mint failed"})
+				return
+			}
+			req = approved
+		case config.AutoApproveBranchPR:
+			opts := store.ApproveOptions{
+				BranchGuard:       true,
+				ProtectedBranches: slices.Clone(cfg.Gitea.ProtectedBranches),
+				DenyBranchDelete:  cfg.Gitea.DenyBranchDeleteEnabled(),
+			}
+			approved, err := st.ApproveWithOptions(r.Context(), req.ID, nil, req.RequestedTTLSec, "auto-approved non-main branch push / PR policy", "policy:auto-approve-branch-pr", opts)
+			if err != nil {
+				_, _ = st.Reject(req.ID, "auto-approve branch/PR mint failed", "policy:auto-approve-branch-pr")
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "auto-approve token mint failed"})
 				return
 			}

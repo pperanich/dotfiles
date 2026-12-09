@@ -2,6 +2,7 @@ package giteaproxy
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -16,10 +17,13 @@ var numericSegment = regexp.MustCompile(`^[0-9]+$`)
 
 // Lease represents an active, unexpired Gitea broker grant bound to one repository and permission set.
 type Lease struct {
-	Repo        string
-	Permissions map[string]string
-	ExpiresAt   time.Time
-	RequesterID string
+	Repo             string
+	Permissions      map[string]string
+	ExpiresAt        time.Time
+	RequesterID      string
+	BranchGuard      bool
+	ProtectedRefs    []string
+	DenyBranchDelete bool
 }
 
 // LookupFunc resolves a broker-local proxy token to its currently active Lease.
@@ -65,6 +69,8 @@ func New(upstreamBase, proxyOrigin, botUser, botPass string, lookup LookupFunc) 
 			pr.Out.Host = up.Host
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del("X-HTTP-Method-Override")
+			pr.Out.Header.Del("X-Method-Override")
 			pr.Out.SetBasicAuth(p.botUser, p.botPass)
 		},
 		ModifyResponse: p.modifyResponse,
@@ -92,10 +98,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	isAPI, err := authorizeRequest(r, lease)
+	isAPI, isReceivePack, err := authorizeRequest(r, lease)
 	if err != nil {
+		log.Printf("giteaproxy: denied %s %s caller=%s repo=%s: %v", r.Method, r.URL.Path, lease.RequesterID, lease.Repo, err)
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
+	}
+	if isReceivePack && lease.BranchGuard {
+		if err := inspectReceivePack(r, lease); err != nil {
+			log.Printf("giteaproxy: denied %s %s caller=%s repo=%s: %v", r.Method, r.URL.Path, lease.RequesterID, lease.Repo, err)
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 	}
 	if isAPI && r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, maxAPIBodyBytes)
@@ -166,11 +180,11 @@ func hasWrite(perms map[string]string, key string) bool {
 	return perms[key] == "write"
 }
 
-// authorizeRequest validates path, query, and method against lease scope; returns isAPI.
-func authorizeRequest(r *http.Request, lease Lease) (bool, error) {
+// authorizeRequest validates path, query, and method against lease scope; returns (isAPI, isReceivePack, err).
+func authorizeRequest(r *http.Request, lease Lease) (bool, bool, error) {
 	rawPath := r.URL.EscapedPath()
 	if hasRawTraversal(rawPath) || hasRawTraversal(r.URL.Path) {
-		return false, fmt.Errorf("disallowed path encoding or traversal")
+		return false, false, fmt.Errorf("disallowed path encoding or traversal")
 	}
 	path := r.URL.Path
 	gitPrefixDot := "/" + lease.Repo + ".git/"
@@ -191,71 +205,88 @@ func authorizeRequest(r *http.Request, lease Lease) (bool, error) {
 		switch sub {
 		case "info/refs":
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				return false, fmt.Errorf("method %s not allowed on info/refs", r.Method)
+				return false, false, fmt.Errorf("method %s not allowed on info/refs", r.Method)
 			}
 			q, err := url.ParseQuery(r.URL.RawQuery)
 			if err != nil {
-				return false, fmt.Errorf("malformed query on info/refs")
+				return false, false, fmt.Errorf("malformed query on info/refs")
 			}
 			services := q["service"]
 			if len(services) != 1 {
-				return false, fmt.Errorf("expected exactly one service query parameter")
+				return false, false, fmt.Errorf("expected exactly one service query parameter")
 			}
 			switch services[0] {
 			case "git-upload-pack":
 				if !hasRead(lease.Permissions, "contents") {
-					return false, fmt.Errorf("lease lacks contents:read for git-upload-pack")
+					return false, false, fmt.Errorf("lease lacks contents:read for git-upload-pack")
 				}
-				return false, nil
+				return false, false, nil
 			case "git-receive-pack":
 				if !hasWrite(lease.Permissions, "contents") {
-					return false, fmt.Errorf("lease lacks contents:write for git-receive-pack")
+					return false, false, fmt.Errorf("lease lacks contents:write for git-receive-pack")
 				}
-				return false, nil
+				return false, false, nil
 			default:
-				return false, fmt.Errorf("unsupported git service %q", services[0])
+				return false, false, fmt.Errorf("unsupported git service %q", services[0])
 			}
 		case "git-upload-pack":
 			if r.Method != http.MethodPost {
-				return false, fmt.Errorf("method %s not allowed on git-upload-pack", r.Method)
+				return false, false, fmt.Errorf("method %s not allowed on git-upload-pack", r.Method)
 			}
 			if !hasRead(lease.Permissions, "contents") {
-				return false, fmt.Errorf("lease lacks contents:read for git-upload-pack")
+				return false, false, fmt.Errorf("lease lacks contents:read for git-upload-pack")
 			}
-			return false, nil
+			return false, false, nil
 		case "git-receive-pack":
 			if r.Method != http.MethodPost {
-				return false, fmt.Errorf("method %s not allowed on git-receive-pack", r.Method)
+				return false, false, fmt.Errorf("method %s not allowed on git-receive-pack", r.Method)
 			}
 			if !hasWrite(lease.Permissions, "contents") {
-				return false, fmt.Errorf("lease lacks contents:write for git-receive-pack")
+				return false, false, fmt.Errorf("lease lacks contents:write for git-receive-pack")
 			}
-			return false, nil
+			return false, true, nil
 		default:
-			return false, fmt.Errorf("disallowed git path %q", sub)
+			return false, false, fmt.Errorf("disallowed git path %q", sub)
 		}
 	}
 
 	// 2. Repo-scoped Gitea REST API with explicit subpath/method allowlists.
 	if path == apiRepo {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			return true, nil
+			return true, false, nil
 		}
-		return true, fmt.Errorf("write access to repository metadata is forbidden")
+		return true, false, fmt.Errorf("write access to repository metadata is forbidden")
 	}
 
 	if path == apiRepo+"/pulls" || strings.HasPrefix(path, apiRepo+"/pulls/") {
-		return true, authorizePullsAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/pulls"), lease.Permissions)
+		return true, false, authorizePullsAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/pulls"), lease)
 	}
 
 	if path == apiRepo+"/issues" || strings.HasPrefix(path, apiRepo+"/issues/") {
-		return true, authorizeIssuesAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/issues"), lease.Permissions)
+		return true, false, authorizeIssuesAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/issues"), lease.Permissions)
 	}
 
-	return false, fmt.Errorf("path %q outside approved repo %q scope", path, lease.Repo)
+	if strings.HasPrefix(path, apiRepo+"/actions/") {
+		return true, false, authorizeActionsAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/actions"), lease.Permissions)
+	}
+
+	if strings.HasPrefix(path, apiRepo+"/statuses/") {
+		return true, false, authorizeStatusesAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/statuses"), lease.Permissions)
+	}
+
+	if path == apiRepo+"/commits" || strings.HasPrefix(path, apiRepo+"/commits/") {
+		return true, false, authorizeCommitsAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/commits"), lease.Permissions)
+	}
+
+	if strings.HasPrefix(path, apiRepo+"/git/commits/") {
+		return true, false, authorizeGitCommitsAPI(r.Method, strings.TrimPrefix(path, apiRepo+"/git/commits"), lease.Permissions)
+	}
+
+	return false, false, fmt.Errorf("path %q outside approved repo %q scope", path, lease.Repo)
 }
 
-func authorizePullsAPI(method, tail string, perms map[string]string) error {
+func authorizePullsAPI(method, tail string, lease Lease) error {
+	perms := lease.Permissions
 	if method == http.MethodGet || method == http.MethodHead {
 		if !hasRead(perms, "pull_requests") {
 			return fmt.Errorf("lease lacks pull_requests:read")
@@ -291,6 +322,9 @@ func authorizePullsAPI(method, tail string, perms map[string]string) error {
 			}
 		case "update":
 			if method == http.MethodPost {
+				if lease.BranchGuard {
+					return fmt.Errorf("updating a PR branch via API is forbidden on branch-guarded leases; rebase locally and push")
+				}
 				if !hasWrite(perms, "contents") {
 					return fmt.Errorf("updating a PR branch requires contents:write")
 				}

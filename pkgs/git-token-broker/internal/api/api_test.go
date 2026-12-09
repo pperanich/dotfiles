@@ -616,3 +616,180 @@ func TestRequesterListAndAutoApproveRead(t *testing.T) {
 		t.Fatal("expected token on first redemption of auto-approved read request")
 	}
 }
+
+func TestGiteaBranchAndPRAutoApprovePolicy(t *testing.T) {
+	dir := t.TempDir()
+	sockDir := shortSockDir(t)
+	csrfPath := filepath.Join(dir, "csrf")
+	if err := os.WriteFile(csrfPath, []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	myUID := uint32(os.Getuid())
+	if myUID == 0 {
+		myUID = 502
+	}
+
+	// AutoApproveBranchPush without protected branches must fail config validation.
+	invalidCfg := &config.Config{
+		RequestSocket:  filepath.Join(sockDir, "bad.s"),
+		AdminSocket:    filepath.Join(sockDir, "bada.s"),
+		StateDir:       filepath.Join(dir, "badstate"),
+		RequesterUID:   myUID,
+		AdminUIDs:      []uint32{myUID},
+		CSRFSecretFile: csrfPath,
+		Gitea: &config.GiteaConfig{
+			Enabled:               true,
+			BaseURL:               "https://gitea.example.test",
+			BotUsername:           "hermes-bot",
+			BotPasswordFile:       "/dev/null",
+			AllowedRepos:          []string{"pperanich/feed-me"},
+			AutoApproveBranchPush: true,
+		},
+	}
+	if err := invalidCfg.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected auto_approve_branch_push without protected_branches to fail validation")
+	}
+
+	cfg := &config.Config{
+		RequestSocket:  filepath.Join(sockDir, "r.s"),
+		AdminSocket:    filepath.Join(sockDir, "a.s"),
+		PublicURL:      "https://git-broker.example.test",
+		StateDir:       filepath.Join(dir, "state"),
+		RequesterUID:   myUID,
+		AdminUIDs:      []uint32{myUID},
+		CSRFSecretFile: csrfPath,
+		DefaultTTLSec:  600,
+		MaxTTLSec:      1800,
+		GitHub: &config.GitHubConfig{
+			Enabled:        true,
+			AppID:          "1",
+			InstallationID: 1,
+			PrivateKeyFile: "/dev/null",
+			AllowedRepos:   []string{"pperanich/dotfiles"},
+			AllowedPermissions: map[string][]string{
+				"contents":      {"read", "write"},
+				"pull_requests": {"read", "write"},
+			},
+		},
+		Gitea: &config.GiteaConfig{
+			Enabled:                 true,
+			BaseURL:                 "https://gitea.example.test",
+			BotUsername:             "hermes-bot",
+			BotPasswordFile:         "/dev/null",
+			AllowedRepos:            []string{"pperanich/feed-me"},
+			AutoApproveRead:         true,
+			ProtectedBranches:       []string{"main", "refs/heads/master"},
+			AutoApproveBranchPush:   true,
+			AutoApprovePullRequests: true,
+			AllowedPermissions: map[string][]string{
+				"contents":      {"read", "write"},
+				"pull_requests": {"read", "write"},
+				"issues":        {"read", "write"},
+				"actions":       {"read"},
+				"statuses":      {"read"},
+			},
+		},
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatalf("normalize config: %v", err)
+	}
+
+	gh := &fakeForge{name: "github"}
+	gt := &fakeForge{name: "gitea"}
+	st, err := store.New(cfg, forge.NewRegistry(gh, gt))
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+
+	reqLn, err := net.Listen("unix", cfg.RequestSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reqLn.Close()
+	reqSrv := &http.Server{ConnContext: peercred.ConnContext, Handler: api.NewRequesterHandler(cfg, st)}
+	defer reqSrv.Close()
+	go func() { _ = reqSrv.Serve(peercred.WrapListener(reqLn)) }()
+
+	reqClient := unixClient(cfg.RequestSocket)
+	postReq := func(payload string) store.Request {
+		t.Helper()
+		resp, err := reqClient.Post("http://unix/v1/requests", "application/json", strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			raw, _ := io.ReadAll(resp.Body)
+			t.Fatalf("expected 201 for %s, got %d: %s", payload, resp.StatusCode, string(raw))
+		}
+		var out struct {
+			Request store.Request `json:"request"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Request
+	}
+
+	// 1. Read-only CI lease auto-approves under read policy without branch guard.
+	ciReq := postReq(`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"actions":"read","statuses":"read"},"reason":"ci logs"}`)
+	if ciReq.Status != store.StatusApproved || ciReq.DecidedBy != "policy:auto-approve-read" || ciReq.BranchGuard {
+		t.Fatalf("unexpected ci read decision: %+v", ciReq)
+	}
+
+	// 2. Non-main push + PR + CI read auto-approves with BranchGuard + DenyBranchDelete enabled.
+	brReq := postReq(`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write","pull_requests":"write","actions":"read"},"branch_hint":"feat/ci-fix","reason":"push and pr"}`)
+	if brReq.Status != store.StatusApproved || brReq.DecidedBy != "policy:auto-approve-branch-pr" || !brReq.BranchGuard || !brReq.DenyBranchDelete {
+		t.Fatalf("unexpected branch/PR auto-approve decision: %+v", brReq)
+	}
+	res, err := st.WaitAndRedeem(context.Background(), brReq.ID, 0, true)
+	if err != nil || res.Token == "" {
+		t.Fatalf("redeem guarded lease: err=%v tok=%q", err, res.Token)
+	}
+	lease, ok := st.LookupProxyLease(res.Token)
+	if !ok || !lease.BranchGuard || !lease.DenyBranchDelete || len(lease.ProtectedRefs) != 2 {
+		t.Fatalf("unexpected proxy lease guard metadata: ok=%v lease=%+v", ok, lease)
+	}
+
+	// 3. Protected branch hints, tag hints, HEAD, issues:write, and GitHub stay pending.
+	for _, payload := range []string{
+		`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write"},"branch_hint":"main","reason":"push main"}`,
+		`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write"},"branch_hint":"refs/heads/main","reason":"push main ref"}`,
+		`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write"},"branch_hint":"MAIN","reason":"push MAIN"}`,
+		`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write"},"branch_hint":"master","reason":"push master"}`,
+		`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write"},"branch_hint":"refs/tags/v1.0.0","reason":"push tag"}`,
+		`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write"},"branch_hint":"HEAD","reason":"push HEAD"}`,
+		`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"issues":"write"},"branch_hint":"feat/x","reason":"comment issue"}`,
+		`{"forge":"github","repo":"pperanich/dotfiles","permissions":{"contents":"write"},"branch_hint":"feat/x","reason":"github push"}`,
+	} {
+		r := postReq(payload)
+		if r.Status != store.StatusPending {
+			t.Errorf("expected pending for %s, got %s (%s)", payload, r.Status, r.DecidedBy)
+		}
+	}
+
+	// 4. Principal override auto_approve_write=false keeps Gitea write pending.
+	falseVal := false
+	p := &config.PrincipalConfig{Enabled: true, AutoApproveWrite: &falseVal}
+	if kind := cfg.AutoApprovePolicyForPrincipal("gitea", "pperanich/feed-me", map[string]string{"contents": "write"}, "feat/x", p); kind != config.AutoApproveNone {
+		t.Fatalf("expected AutoApproveNone when principal auto_approve_write=false, got %q", kind)
+	}
+
+	// 5. Explicit human approval clears BranchGuard so an approved --branch main request can execute.
+	mainReq := postReq(`{"forge":"gitea","repo":"pperanich/feed-me","permissions":{"contents":"write"},"branch_hint":"main","reason":"approved main fix"}`)
+	approvedMain, err := st.Approve(context.Background(), mainReq.ID, nil, 300, "operator approved", "admin-cli")
+	if err != nil {
+		t.Fatalf("human approve main: %v", err)
+	}
+	if approvedMain.BranchGuard {
+		t.Fatalf("expected human approval to leave BranchGuard false, got %+v", approvedMain)
+	}
+	mainRedeem, err := st.WaitAndRedeem(context.Background(), mainReq.ID, 0, true)
+	if err != nil || mainRedeem.Token == "" {
+		t.Fatalf("redeem main lease: err=%v", err)
+	}
+	mainLease, ok := st.LookupProxyLease(mainRedeem.Token)
+	if !ok || mainLease.BranchGuard {
+		t.Fatalf("expected unguarded proxy lease after human approval: ok=%v lease=%+v", ok, mainLease)
+	}
+}

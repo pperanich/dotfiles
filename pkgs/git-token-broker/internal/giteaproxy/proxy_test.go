@@ -144,3 +144,110 @@ func TestGiteaProxyScopeAndPermissionEnforcement(t *testing.T) {
 		t.Fatalf("expected 401 immediately after revocation, got %d", rec.Code)
 	}
 }
+
+func TestGiteaProxyCIAndCommitReadAllowlists(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	leases := map[string]Lease{
+		"ci_read": {
+			Repo:        "pperanich/feed-me",
+			Permissions: map[string]string{"actions": "read", "statuses": "read"},
+			ExpiresAt:   time.Now().Add(time.Hour),
+		},
+		"contents_only": {
+			Repo:        "pperanich/feed-me",
+			Permissions: map[string]string{"contents": "read"},
+			ExpiresAt:   time.Now().Add(time.Hour),
+		},
+		"all_read_plus_write": {
+			Repo:        "pperanich/feed-me",
+			Permissions: map[string]string{"actions": "read", "statuses": "read", "contents": "write"},
+			ExpiresAt:   time.Now().Add(time.Hour),
+		},
+	}
+
+	proxy, err := New(upstream.URL, "http://127.0.0.1:9486", "hermes-bot", "pass", func(tok string) (Lease, bool) {
+		l, ok := leases[tok]
+		return l, ok
+	})
+	if err != nil {
+		t.Fatalf("New proxy: %v", err)
+	}
+
+	do := func(method, target, tok string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, target, nil)
+		req.Header.Set("Authorization", "token "+tok)
+		proxy.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	allowed := []struct{ method, path, tok string }{
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs", "ci_read"},
+		{http.MethodHead, "/api/v1/repos/pperanich/feed-me/actions/runs/42", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/jobs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/logs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/attempts/1", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/attempts/1/jobs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/jobs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/jobs/9", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/jobs/9/logs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/tasks", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/workflows", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/workflows/ci.yml", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/workflows/ci.yml/runs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/statuses/deadbeef", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits/main/status", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits/feat/ci-fix/statuses", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits", "contents_only"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits/deadbeef/pull", "contents_only"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/git/commits/deadbeef", "contents_only"},
+	}
+	for _, tc := range allowed {
+		if code := do(tc.method, tc.path, tc.tok); code != http.StatusOK {
+			t.Errorf("expected 200 for %s %s (%s), got %d", tc.method, tc.path, tc.tok, code)
+		}
+	}
+
+	forbidden := []struct{ method, path, tok string }{
+		// Missing required scope.
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs", "contents_only"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits/main/status", "contents_only"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/statuses/deadbeef", "contents_only"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/git/commits/deadbeef", "ci_read"},
+		// Sensitive actions endpoints denied even with all scopes.
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/secrets", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/secrets/FOO", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/variables", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/variables/FOO", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runners", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runners/1", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts/1/zip", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/artifacts", "all_read_plus_write"},
+		// Write mutations denied.
+		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/actions/runs/42/rerun", "all_read_plus_write"},
+		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/actions/runs/42/cancel", "all_read_plus_write"},
+		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/actions/runners/registration-token", "all_read_plus_write"},
+		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/actions/workflows/ci.yml/dispatches", "all_read_plus_write"},
+		{http.MethodDelete, "/api/v1/repos/pperanich/feed-me/actions/runs/42", "all_read_plus_write"},
+		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/statuses/deadbeef", "all_read_plus_write"},
+		// Cross-repo and malformed segments denied.
+		{http.MethodGet, "/api/v1/repos/pperanich/dotfiles/actions/runs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/notanumber", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/statuses/not-hex!", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/git/commits/deadbeef.patch", "all_read_plus_write"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/branches", "all_read_plus_write"},
+	}
+	for _, tc := range forbidden {
+		if code := do(tc.method, tc.path, tc.tok); code != http.StatusForbidden {
+			t.Errorf("expected 403 for %s %s (%s), got %d", tc.method, tc.path, tc.tok, code)
+		}
+	}
+}

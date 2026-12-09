@@ -2494,6 +2494,9 @@ Hard Gitea permission ceiling enforced per-repo by giteaproxy.
 
 ```nix
 {
+  actions = [
+    "read"
+  ];
   contents = [
     "read"
     "write"
@@ -2506,6 +2509,9 @@ Hard Gitea permission ceiling enforced per-repo by giteaproxy.
     "read"
     "write"
   ];
+  statuses = [
+    "read"
+  ];
 }
 ```
 
@@ -2515,6 +2521,30 @@ Explicit owner/repo allowlist for Gitea requests.
 
 - **Type**: `list of string`
 - **Default**: `[ ]`
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.autoApproveBranchPush`
+
+Automatically approve Gitea contents:write leases guarded to non-protected refs/heads/* branches.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.autoApproveDenyBranchDelete`
+
+Deny remote branch deletions (zero target OID) on branch-guarded auto-approved Gitea leases.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.autoApprovePullRequests`
+
+Automatically approve Gitea pull_requests:write leases (merge stays forbidden; /update blocked under branch guard).
+
+- **Type**: `boolean`
+- **Default**: `false`
 - **Declared in**: `modules/services/git-token-broker.nix`
 
 #### `my.gitTokenBroker.gitea.autoApproveRead`
@@ -2557,6 +2587,22 @@ Whether to enable lease-enforcing Gitea proxy backed by broker bot credentials.
 - **Default**: `false`
 - **Example**: `true`
 - **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.protectedBranches`
+
+Branch names protected from auto-approved Gitea pushes (case-insensitive refs/heads/&lt;name&gt;).
+
+- **Type**: `list of string`
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+**Default:**
+
+```nix
+[
+  "main"
+  "master"
+]
+```
 
 #### `my.gitTokenBroker.gitea.proxyListen`
 
@@ -2764,6 +2810,14 @@ Optional narrower owner/repo allowlist for this principal.
 #### `my.gitTokenBroker.remoteMtls.principals.<name>.autoApproveRead`
 
 Optional override; false disables read auto-approval for this principal.
+
+- **Type**: `null or boolean`
+- **Default**: `null`
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.remoteMtls.principals.<name>.autoApproveWrite`
+
+Optional override; false disables guarded Gitea branch/PR write auto-approval for this principal.
 
 - **Type**: `null or boolean`
 - **Default**: `null`

@@ -47,6 +47,7 @@ type PrincipalConfig struct {
 	Enabled            bool     `json:"enabled"`
 	AllowedRepos       []string `json:"allowed_repos,omitempty"`
 	AutoApproveRead    *bool    `json:"auto_approve_read,omitempty"`
+	AutoApproveWrite   *bool    `json:"auto_approve_write,omitempty"`
 	CanListAllMetadata bool     `json:"can_list_all_metadata,omitempty"`
 	AllowedCertSHA256  []string `json:"allowed_cert_sha256,omitempty"`
 }
@@ -82,16 +83,46 @@ type GitHubConfig struct {
 }
 
 type GiteaConfig struct {
-	Enabled            bool                `json:"enabled"`
-	BaseURL            string              `json:"base_url"`
-	ProxyListen        string              `json:"proxy_listen"`
-	AllowInsecureHTTP  bool                `json:"allow_insecure_http,omitempty"`
-	BotUsername        string              `json:"bot_username"`
-	BotPasswordFile    string              `json:"bot_password_file"`
-	AllowedRepos       []string            `json:"allowed_repos"`
-	AllowedPermissions map[string][]string `json:"allowed_permissions"`
-	AutoApproveRead    bool                `json:"auto_approve_read,omitempty"`
+	Enabled                     bool                `json:"enabled"`
+	BaseURL                     string              `json:"base_url"`
+	ProxyListen                 string              `json:"proxy_listen"`
+	AllowInsecureHTTP           bool                `json:"allow_insecure_http,omitempty"`
+	BotUsername                 string              `json:"bot_username"`
+	BotPasswordFile             string              `json:"bot_password_file"`
+	AllowedRepos                []string            `json:"allowed_repos"`
+	AllowedPermissions          map[string][]string `json:"allowed_permissions"`
+	AutoApproveRead             bool                `json:"auto_approve_read,omitempty"`
+	ProtectedBranches           []string            `json:"protected_branches,omitempty"`
+	AutoApproveBranchPush       bool                `json:"auto_approve_branch_push,omitempty"`
+	AutoApprovePullRequests     bool                `json:"auto_approve_pull_requests,omitempty"`
+	AutoApproveDenyBranchDelete *bool               `json:"auto_approve_deny_branch_delete,omitempty"`
 }
+
+func (g *GiteaConfig) DenyBranchDeleteEnabled() bool {
+	if g == nil || g.AutoApproveDenyBranchDelete == nil {
+		return true
+	}
+	return *g.AutoApproveDenyBranchDelete
+}
+
+func (g *GiteaConfig) ProtectedRefList() []string {
+	if g == nil || len(g.ProtectedBranches) == 0 {
+		return nil
+	}
+	refs := make([]string, 0, len(g.ProtectedBranches))
+	for _, b := range g.ProtectedBranches {
+		refs = append(refs, "refs/heads/"+b)
+	}
+	return refs
+}
+
+type AutoApproveKind string
+
+const (
+	AutoApproveNone     AutoApproveKind = ""
+	AutoApproveRead     AutoApproveKind = "read"
+	AutoApproveBranchPR AutoApproveKind = "branch-pr"
+)
 
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -193,6 +224,18 @@ func (c *Config) NormalizeAndValidate() error {
 			if !IsValidRepo(r) {
 				return fmt.Errorf("invalid gitea allowed_repo %q", r)
 			}
+		}
+		normProt, err := normalizeProtectedBranches(c.Gitea.ProtectedBranches)
+		if err != nil {
+			return err
+		}
+		c.Gitea.ProtectedBranches = normProt
+		if c.Gitea.AutoApproveBranchPush && len(c.Gitea.ProtectedBranches) == 0 {
+			return fmt.Errorf("gitea.auto_approve_branch_push requires at least one protected branch")
+		}
+		if c.Gitea.AutoApproveDenyBranchDelete == nil {
+			deny := true
+			c.Gitea.AutoApproveDenyBranchDelete = &deny
 		}
 	}
 	if remoteEnabled {
@@ -403,6 +446,93 @@ func (c *Config) CanAutoApproveReadForPrincipal(forgeName, repo string, perms ma
 	}
 	_, err := c.ValidateRequestForPrincipal(forgeName, repo, perms, c.DefaultTTLSec, p)
 	return err == nil
+}
+
+// AutoApprovePolicyForPrincipal classifies whether a request qualifies for read or guarded Gitea branch/PR auto-approval.
+func (c *Config) AutoApprovePolicyForPrincipal(forgeName, repo string, perms map[string]string, branchHint string, p *PrincipalConfig) AutoApproveKind {
+	if c.CanAutoApproveReadForPrincipal(forgeName, repo, perms, p) {
+		return AutoApproveRead
+	}
+	if forgeName != "gitea" || c.Gitea == nil || !c.Gitea.Enabled || len(perms) == 0 {
+		return AutoApproveNone
+	}
+	if p != nil && p.AutoApproveWrite != nil && !*p.AutoApproveWrite {
+		return AutoApproveNone
+	}
+	if _, err := c.ValidateRequestForPrincipal(forgeName, repo, perms, c.DefaultTTLSec, p); err != nil {
+		return AutoApproveNone
+	}
+	hasWrite := false
+	for perm, level := range perms {
+		switch level {
+		case "read":
+			if !c.Gitea.AutoApproveRead || (p != nil && p.AutoApproveRead != nil && !*p.AutoApproveRead) {
+				return AutoApproveNone
+			}
+		case "write":
+			hasWrite = true
+			switch perm {
+			case "contents":
+				if !c.Gitea.AutoApproveBranchPush || len(c.Gitea.ProtectedBranches) == 0 {
+					return AutoApproveNone
+				}
+				if isHumanGatedBranchHint(branchHint, c.Gitea.ProtectedBranches) {
+					return AutoApproveNone
+				}
+			case "pull_requests":
+				if !c.Gitea.AutoApprovePullRequests {
+					return AutoApproveNone
+				}
+			default:
+				return AutoApproveNone
+			}
+		default:
+			return AutoApproveNone
+		}
+	}
+	if !hasWrite {
+		return AutoApproveNone
+	}
+	return AutoApproveBranchPR
+}
+
+func normalizeProtectedBranches(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		b := strings.TrimSpace(item)
+		b = strings.TrimPrefix(b, "refs/heads/")
+		if b == "" || strings.HasPrefix(b, "refs/") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
+			strings.Contains(b, "..") || strings.Contains(b, "//") || strings.ContainsAny(b, " \t\r\n*?[~^:\\\x00\x7f") {
+			return nil, fmt.Errorf("invalid gitea protected_branches entry %q", item)
+		}
+		key := strings.ToLower(b)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func isHumanGatedBranchHint(hint string, protected []string) bool {
+	trimmed := strings.TrimSpace(hint)
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(trimmed, "HEAD") {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "refs/") && !strings.HasPrefix(trimmed, "refs/heads/") {
+		return true
+	}
+	name := strings.TrimPrefix(trimmed, "refs/heads/")
+	for _, prot := range protected {
+		if strings.EqualFold(name, prot) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateNarrow ensures operator approval never widens beyond requested or policy ceilings.

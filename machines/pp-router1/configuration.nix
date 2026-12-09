@@ -98,6 +98,9 @@ in
           dst = [
             "tag:nas:9488"
             "tag:nas:9489"
+            # FeedMe CI release gates (GlitchTip API proxy + Prometheus).
+            "tag:nas:8181"
+            "tag:nas:9095"
           ];
         }
       ];

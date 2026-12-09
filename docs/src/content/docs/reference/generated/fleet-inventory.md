@@ -73,7 +73,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | 5 | `accept` | `any` | `tag:iot`, `tag:server` | `tag:router:53` |
 | 6 | `accept` | `tcp` | `tag:router` | `tag:nas:22`, `tag:nas:443`, `tag:agent-host:443` |
 | 7 | `accept` | `tcp` | `tag:agent-host` | `100.64.0.4:7297` |
-| 8 | `accept` | `tcp` | `tag:agent-host`, `tag:dev` | `tag:nas:9488`, `tag:nas:9489` |
+| 8 | `accept` | `tcp` | `tag:agent-host`, `tag:dev` | `tag:nas:9488`, `tag:nas:9489`, `tag:nas:8181`, `tag:nas:9095` |
 
 ### Tag Owners and Groups
 

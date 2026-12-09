@@ -146,7 +146,27 @@ func TestGiteaProxyScopeAndPermissionEnforcement(t *testing.T) {
 }
 
 func TestGiteaProxyCIAndCommitReadAllowlists(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "i_like_gitea=secret; HttpOnly")
+		switch r.URL.Path {
+		case "/api/v1/repos/pperanich/feed-me/actions/artifacts/102/zip":
+			http.Redirect(w, r, "http://"+r.Host+"/api/actions_pipeline/internal/signed-blob-102", http.StatusFound)
+			return
+		case "/api/actions_pipeline/internal/signed-blob-102":
+			w.Header().Set("Content-Type", "application/zip")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("PK\x03\x04artifact-zip"))
+			return
+		case "/api/v1/repos/pperanich/feed-me/actions/artifacts/666/zip":
+			http.Redirect(w, r, "https://evil.example.test/steal.zip", http.StatusFound)
+			return
+		case "/api/v1/repos/pperanich/feed-me/actions/artifacts/777/zip":
+			http.Redirect(w, r, "/api/actions_pipeline/hop2", http.StatusFound)
+			return
+		case "/api/actions_pipeline/hop2":
+			http.Redirect(w, r, "/api/actions_pipeline/hop3", http.StatusFound)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	}))
@@ -178,12 +198,15 @@ func TestGiteaProxyCIAndCommitReadAllowlists(t *testing.T) {
 		t.Fatalf("New proxy: %v", err)
 	}
 
-	do := func(method, target, tok string) int {
+	doRec := func(method, target, tok string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, target, nil)
 		req.Header.Set("Authorization", "token "+tok)
 		proxy.ServeHTTP(rec, req)
-		return rec.Code
+		return rec
+	}
+	do := func(method, target, tok string) int {
+		return doRec(method, target, tok).Code
 	}
 
 	allowed := []struct{ method, path, tok string }{
@@ -191,11 +214,14 @@ func TestGiteaProxyCIAndCommitReadAllowlists(t *testing.T) {
 		{http.MethodHead, "/api/v1/repos/pperanich/feed-me/actions/runs/42", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/jobs", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/logs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/artifacts", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/attempts/1", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/attempts/1/jobs", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/jobs", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/jobs/9", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/jobs/9/logs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts/102", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/tasks", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/workflows", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/workflows/ci.yml", "ci_read"},
@@ -213,9 +239,25 @@ func TestGiteaProxyCIAndCommitReadAllowlists(t *testing.T) {
 		}
 	}
 
+	// Same-origin artifact zip redirect is followed server-side without leaking Location or Set-Cookie.
+	zipRec := doRec(http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts/102/zip", "ci_read")
+	if zipRec.Code != http.StatusOK || zipRec.Body.String() != "PK\x03\x04artifact-zip" {
+		t.Fatalf("expected proxied artifact zip, got %d %q", zipRec.Code, zipRec.Body.String())
+	}
+	if zipRec.Header().Get("Set-Cookie") != "" || zipRec.Header().Get("Location") != "" {
+		t.Fatalf("artifact zip leaked cookie/location: cookie=%q loc=%q", zipRec.Header().Get("Set-Cookie"), zipRec.Header().Get("Location"))
+	}
+	// External and multi-hop artifact redirects fail closed with 502.
+	for _, badID := range []string{"666", "777"} {
+		if code := do(http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts/"+badID+"/zip", "ci_read"); code != http.StatusBadGateway {
+			t.Errorf("expected 502 blocking artifact %s redirect, got %d", badID, code)
+		}
+	}
+
 	forbidden := []struct{ method, path, tok string }{
 		// Missing required scope.
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs", "contents_only"},
+		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts/102/zip", "contents_only"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits/main/status", "contents_only"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/statuses/deadbeef", "contents_only"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/commits", "ci_read"},
@@ -227,10 +269,9 @@ func TestGiteaProxyCIAndCommitReadAllowlists(t *testing.T) {
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/variables/FOO", "all_read_plus_write"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runners", "all_read_plus_write"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runners/1", "all_read_plus_write"},
-		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts", "all_read_plus_write"},
-		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/artifacts/1/zip", "all_read_plus_write"},
-		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/42/artifacts", "all_read_plus_write"},
+		{http.MethodGet, "/api/actions_pipeline/internal/signed-blob-102", "all_read_plus_write"},
 		// Write mutations denied.
+		{http.MethodDelete, "/api/v1/repos/pperanich/feed-me/actions/artifacts/102", "all_read_plus_write"},
 		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/actions/runs/42/rerun", "all_read_plus_write"},
 		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/actions/runs/42/cancel", "all_read_plus_write"},
 		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/actions/runners/registration-token", "all_read_plus_write"},
@@ -239,6 +280,7 @@ func TestGiteaProxyCIAndCommitReadAllowlists(t *testing.T) {
 		{http.MethodPost, "/api/v1/repos/pperanich/feed-me/statuses/deadbeef", "all_read_plus_write"},
 		// Cross-repo and malformed segments denied.
 		{http.MethodGet, "/api/v1/repos/pperanich/dotfiles/actions/runs", "ci_read"},
+		{http.MethodGet, "/api/v1/repos/pperanich/dotfiles/actions/artifacts/102/zip", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/notanumber", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/actions/runs/", "ci_read"},
 		{http.MethodGet, "/api/v1/repos/pperanich/feed-me/statuses/not-hex!", "ci_read"},

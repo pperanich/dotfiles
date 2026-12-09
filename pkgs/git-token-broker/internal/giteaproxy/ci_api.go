@@ -42,7 +42,7 @@ func isSafeRefPath(ref string) bool {
 	return true
 }
 
-// authorizeActionsAPI allowlists strictly read-only CI routes (never secrets, variables, runners, or artifacts).
+// authorizeActionsAPI allowlists strictly read-only CI routes (never secrets, variables, or runners).
 func authorizeActionsAPI(method, tail string, perms map[string]string) error {
 	if !isReadMethod(method) {
 		return fmt.Errorf("method %s not allowed on /actions", method)
@@ -57,21 +57,25 @@ func authorizeActionsAPI(method, tail string, perms map[string]string) error {
 	switch len(segs) {
 	case 1:
 		switch segs[0] {
-		case "runs", "jobs", "tasks", "workflows":
+		case "runs", "jobs", "tasks", "workflows", "artifacts":
 			return nil
 		}
 	case 2:
-		if (segs[0] == "runs" || segs[0] == "jobs") && numericSegment.MatchString(segs[1]) {
+		if (segs[0] == "runs" || segs[0] == "jobs" || segs[0] == "artifacts") && numericSegment.MatchString(segs[1]) {
 			return nil
 		}
 		if segs[0] == "workflows" && isSafeWorkflowID(segs[1]) {
 			return nil
 		}
 	case 3:
-		if segs[0] == "runs" && numericSegment.MatchString(segs[1]) && (segs[2] == "jobs" || segs[2] == "logs") {
+		if segs[0] == "runs" && numericSegment.MatchString(segs[1]) &&
+			(segs[2] == "jobs" || segs[2] == "logs" || segs[2] == "artifacts") {
 			return nil
 		}
 		if segs[0] == "jobs" && numericSegment.MatchString(segs[1]) && segs[2] == "logs" {
+			return nil
+		}
+		if segs[0] == "artifacts" && numericSegment.MatchString(segs[1]) && segs[2] == "zip" {
 			return nil
 		}
 		if segs[0] == "workflows" && isSafeWorkflowID(segs[1]) && segs[2] == "runs" {
@@ -87,6 +91,16 @@ func authorizeActionsAPI(method, tail string, perms map[string]string) error {
 		}
 	}
 	return fmt.Errorf("disallowed actions API path /actions%s", tail)
+}
+
+func isArtifactZipPath(path, repo string) bool {
+	prefix := "/api/v1/repos/" + repo + "/actions/artifacts/"
+	rest, ok := strings.CutPrefix(path, prefix)
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/zip")
+	return ok && numericSegment.MatchString(id)
 }
 
 func authorizeStatusesAPI(method, tail string, perms map[string]string) error {

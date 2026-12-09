@@ -1089,6 +1089,7 @@ in
                         }
                       )
                     ];
+                    home.packages = [ hermesPkg ] ++ colimaPackages ++ cfg.extraPackages;
                     home.sessionVariables = {
                       HERMES_HOME = hermesHome;
                     }

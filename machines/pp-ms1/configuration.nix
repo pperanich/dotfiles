@@ -114,10 +114,13 @@ in
         On Gitea (`--forge gitea`), `git-broker exec` auto-approves read leases (`contents:read`,
         `actions:read`, `statuses:read`), pushes to non-`main`/`master` branches (`contents:write`,
         branch deletes and tags blocked), and opening/updating/reviewing PRs (`pull_requests:write`,
-        PR merges forbidden). Pushes to `main`/`master` (`--branch main`), tag pushes (`--branch
-        refs/tags/...`), branch deletes, `issues:write`, and all GitHub (`--forge github`) leases
-        still require explicit human approval. If a request is rejected, read the feedback and
-        adjust before requesting again.
+        PR merges forbidden). For Gitea REST API calls inside `git-broker exec` (including PRs,
+        `/actions/runs`, `/actions/jobs/{id}/logs`, and `/actions/artifacts/{id}/zip`), pass mTLS
+        client certs `--cacert "$GIT_BROKER_TLS_CA" --cert "$GIT_BROKER_TLS_CERT" --key "$GIT_BROKER_TLS_KEY"`
+        and `-H "Authorization: token $GIT_BROKER_TOKEN"` against `"$GIT_BROKER_GITEA_PROXY_URL/api/v1/repos/..."`.
+        Pushes to `main`/`master` (`--branch main`), tag pushes (`--branch refs/tags/...`), branch
+        deletes, `issues:write`, and all GitHub (`--forge github`) leases still require explicit
+        human approval. If a request is rejected, read the feedback and adjust before requesting again.
       '';
       colima = {
         enable = true;

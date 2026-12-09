@@ -2,6 +2,7 @@ package giteaproxy
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -33,13 +34,14 @@ type LookupFunc func(rawToken string) (Lease, bool)
 type CallerFunc func(r *http.Request) (string, bool)
 
 type Proxy struct {
-	upstream    *url.URL
-	proxyOrigin *url.URL
-	botUser     string
-	botPass     string
-	lookup      LookupFunc
-	callerID    CallerFunc
-	rp          *httputil.ReverseProxy
+	upstream       *url.URL
+	proxyOrigin    *url.URL
+	botUser        string
+	botPass        string
+	lookup         LookupFunc
+	callerID       CallerFunc
+	rp             *httputil.ReverseProxy
+	artifactClient *http.Client
 }
 
 // SetCallerFunc enforces that each request's verified principal owns the presented lease token.
@@ -62,6 +64,12 @@ func New(upstreamBase, proxyOrigin, botUser, botPass string, lookup LookupFunc) 
 		botUser:     botUser,
 		botPass:     botPass,
 		lookup:      lookup,
+		artifactClient: &http.Client{
+			Timeout: 5 * time.Minute,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 	p.rp = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -111,10 +119,90 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if isAPI && isArtifactZipPath(r.URL.Path, lease.Repo) {
+		p.serveArtifactZip(w, r)
+		return
+	}
 	if isAPI && r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, maxAPIBodyBytes)
 	}
 	p.rp.ServeHTTP(w, r)
+}
+
+// serveArtifactZip follows at most one same-origin upstream redirect so signed blob URLs stay private.
+func (p *Proxy) serveArtifactZip(w http.ResponseWriter, r *http.Request) {
+	firstURL := p.upstream.ResolveReference(&url.URL{Path: r.URL.Path, RawQuery: r.URL.RawQuery})
+	req1, err := http.NewRequestWithContext(r.Context(), r.Method, firstURL.String(), nil)
+	if err != nil {
+		http.Error(w, "invalid artifact request", http.StatusBadRequest)
+		return
+	}
+	req1.SetBasicAuth(p.botUser, p.botPass)
+	if acc := r.Header.Get("Accept"); acc != "" {
+		req1.Header.Set("Accept", acc)
+	}
+	resp, err := p.artifactClient.Do(req1)
+	if err != nil {
+		http.Error(w, "upstream artifact request failed", http.StatusBadGateway)
+		return
+	}
+	if isRedirectStatus(resp.StatusCode) {
+		loc := resp.Header.Get("Location")
+		_ = resp.Body.Close()
+		target, err := p.resolveSameOriginRedirect(loc)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		req2, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
+		if err != nil {
+			http.Error(w, "invalid artifact redirect", http.StatusBadGateway)
+			return
+		}
+		req2.SetBasicAuth(p.botUser, p.botPass)
+		resp, err = p.artifactClient.Do(req2)
+		if err != nil {
+			http.Error(w, "upstream artifact download failed", http.StatusBadGateway)
+			return
+		}
+		if isRedirectStatus(resp.StatusCode) {
+			_ = resp.Body.Close()
+			http.Error(w, "upstream artifact redirect chain blocked", http.StatusBadGateway)
+			return
+		}
+	}
+	defer resp.Body.Close()
+	for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Disposition", "ETag", "Last-Modified"} {
+		if v := resp.Header.Get(hdr); v != "" {
+			w.Header().Set(hdr, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func isRedirectStatus(code int) bool {
+	return code == http.StatusMovedPermanently || code == http.StatusFound ||
+		code == http.StatusSeeOther || code == http.StatusTemporaryRedirect || code == http.StatusPermanentRedirect
+}
+
+func (p *Proxy) resolveSameOriginRedirect(loc string) (*url.URL, error) {
+	if loc == "" {
+		return nil, fmt.Errorf("missing upstream artifact redirect location")
+	}
+	parsed, err := url.Parse(loc)
+	if err != nil {
+		return nil, fmt.Errorf("invalid upstream artifact redirect location")
+	}
+	if !parsed.IsAbs() && parsed.Host == "" {
+		return p.upstream.ResolveReference(parsed), nil
+	}
+	if strings.EqualFold(parsed.Scheme, p.upstream.Scheme) && strings.EqualFold(parsed.Host, p.upstream.Host) {
+		return parsed, nil
+	}
+	return nil, fmt.Errorf("blocked upstream artifact redirect to external host %q", parsed.Host)
 }
 
 func (p *Proxy) modifyResponse(resp *http.Response) error {

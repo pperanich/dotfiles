@@ -68,6 +68,9 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			os.Exit(exitErr.ExitCode())
@@ -83,6 +86,11 @@ func usage() {
     git-broker request --forge <github|gitea> --repo <owner/repo> --perm <k:v,...> [--ttl 15m] [--branch <name>] --reason <text> [--wait]
     git-broker exec    --forge <github|gitea> --repo <owner/repo> --perm <k:v,...> [--ttl 15m] [--branch <name>] --reason <text> -- <command...>
     git-broker revoke <id>
+
+  Gitea API via exec:
+    Exports GIT_BROKER_GITEA_PROXY_URL and GIT_BROKER_TOKEN. HTTP clients (e.g. curl) hitting
+    the Gitea proxy must pass mTLS files GIT_BROKER_TLS_CA, GIT_BROKER_TLS_CERT, and
+    GIT_BROKER_TLS_KEY plus header "Authorization: token $GIT_BROKER_TOKEN".
 
   Operator (admin):
     git-broker list

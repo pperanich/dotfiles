@@ -102,7 +102,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Own nixpkgs: its patchelf patch targets 0.19.2 and fails on ours (docs/src/content/docs/decisions/0009-hermes-agent-keeps-its-own-nixpkgs.md).
-    hermes-agent.url = "github:NousResearch/hermes-agent/v0.23.6";
+    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.0";
 
     nix-apple-fonts.url = "github:pperanich/nix-apple-fonts";
     llm-agents.url = "github:numtide/llm-agents.nix";
@@ -111,9 +111,9 @@
       url = "git+ssh://git@gitea.prestonperanich.com/pperanich/hermes-rex-cockpit.git?ref=main";
       flake = false;
     };
-    # Pinned to the exact commit reviewed in Hermes v0.23.3's plugin catalog (release v3.7.0).
+    # Pinned to the exact commit reviewed in Hermes v1.0.0's plugin catalog (hermes-plugin-honcho 1.3.0).
     honcho = {
-      url = "github:plastic-labs/honcho/894b88321872e01702a1aa638ddfdde6ad60f173";
+      url = "github:plastic-labs/honcho/b36280b3f83aa12b53b81b04dd66c95a4e7a2143";
       flake = false;
     };
 

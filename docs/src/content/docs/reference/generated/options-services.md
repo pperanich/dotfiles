@@ -4080,7 +4080,7 @@ Home directory containing .colima/&lt;profile&gt;/docker.sock and colima-shared.
 OCI image for Honcho API and deriver containers.
 
 - **Type**: `string`
-- **Default**: `"ghcr.io/plastic-labs/honcho:v3.7.0"`
+- **Default**: `"ghcr.io/plastic-labs/honcho:v3.8.0"`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/honcho.nix`
 

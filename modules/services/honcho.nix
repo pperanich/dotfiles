@@ -192,7 +192,7 @@
         };
         image = mkOption {
           type = types.str;
-          default = "ghcr.io/plastic-labs/honcho:v3.7.0";
+          default = "ghcr.io/plastic-labs/honcho:v3.8.0";
           description = "OCI image for Honcho API and deriver containers.";
         };
         postgresImage = mkOption {

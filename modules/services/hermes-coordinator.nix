@@ -141,7 +141,7 @@ in
         inherit (lib) mkOption types;
         inherit (pkgs.stdenv.hostPlatform) system;
 
-        # Upstream v0.23.6 pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
+        # Upstream v1.0.0 pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
         baseHermesPkg = inputs.hermes-agent.packages.${system}.default;
         hermesPkg = baseHermesPkg.override (prev: {
           version = hermesVersion lib;
@@ -156,7 +156,7 @@ in
                   (prev.callPackage ({ fetchPnpmDeps }: fetchPnpmDeps) { }) (
                     drvArgs
                     // {
-                      hash = "sha256-w9iAUM/4/ASx8XT5+Fx92PyfwRwplpmleWX5JrUbT7s=";
+                      hash = "sha256-1vjeGjq9WRgVFvdCnkXhMfb5apuwP9tTDPlswMxtF+w=";
                     }
                   );
               }

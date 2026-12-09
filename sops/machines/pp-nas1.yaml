@@ -27,6 +27,8 @@ git-broker:
     gitea-bot-password: ENC[AES256_GCM,data:AjFkiC2xuKfsuZBI0O6fjKTAvc0ZGar2NEKXhfQ7fhw=,iv:2GL56PM7FJ2cfZPlp/f1PbzIICVsimiUeWDuUUNMLbg=,tag:ZDBQcxRkaANsC9w7byNAWg==,type:str]
     web-session-secret: ENC[AES256_GCM,data:dzPb5gMdVZdCaAEuMZ+qQGi6HdZa41iTOKcTM3fkbDVIBUIENMyor4+zNG0YOaH9OjsPby/HOZfJ4Jt83hpSfA==,iv:FMAKsCmjTBxuQ6xzVakqlehd3tRgBBSo/eeD28gur2g=,tag:SUl6AumqU2JX5W9gHHwMmA==,type:str]
     web-password-hash: ENC[AES256_GCM,data:Qf4jD61sr13JExuFXz/XQDgsrO+nr2vIXmliRmqE9rKeArzzCt/E6FT8+Xvkzi/t7Gk5KyTSH9XmgHtYlBftSf+A3qw7WKualXD/TQrV5jQNnI9KYpoP,iv:u8dSMKGoonyxOSGR7G8h5b9TzouUje1vGbcPG3Q/CT0=,tag:QXcMqCGDVk2TN0K/6n409A==,type:str]
+feedme-staging-metrics-token: ENC[AES256_GCM,data:efpqwLjezH8E7ip8O/TDqHAyzDC0tPjG9mxwC/QKNpWXaurXMVXIYHikDYCaLrVY,iv:AVZdYZPfz2XJuJxEojxWoebCsTvaTDR2hpTcXV6TDkk=,tag:r1hAUbhfcewGCxI+QXrypw==,type:str]
+feedme-dev-metrics-token: ENC[AES256_GCM,data:/lMKTTku4Bz8XNG0nKGbNPbTSCseXvQcTunqQMS3kN+TtY78YtlVB4NQFYeGLKlp,iv:2hTnt+dlZSS02L2tNLgFSaRSxgJt5VwgEitzwQKka18=,tag:sHbhkFR3JYWOZ9Da6RLH+g==,type:str]
 sops:
     age:
         - enc: |
@@ -67,7 +69,7 @@ sops:
             udt4Fafzs+w7yqmF3x2fawwnriSy+U8jB9qU9fCG/JQgPTI/hRuPnA==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1vk22wnz747vrmyeft860uyazt7xa0zpj3ku0xsvn8lgn7rw7hqcqedwzd2
-    lastmodified: "2026-12-07T04:05:06Z"
-    mac: ENC[AES256_GCM,data:sWOXi9I5yEB362dFIdifiMqlVVR7mn6/QCq9cgsYHqu/UY7MqFw+2vAe86zSYdBJAJ/+yc3jO50rnzx+w7dosAOd9u48WYZHEeDg8oeB7naXTDBJWZ8cCpIb/G82BPTn8czO9txhXJOffWm+g74QrNH2rszyAaRWI1exE5jiIek=,iv:ZrSaFA89NV+MzBge+LdvVn1BRPbkEPwVDE2UcGqmpzw=,tag:fyRYgRXCY9IntyuDWW5B3A==,type:str]
+    lastmodified: "2026-12-09T22:43:42Z"
+    mac: ENC[AES256_GCM,data:glPqdk0ujQ1qX6hjd+9L1CiBC86tIx+PwWFrGWybo/+rs3kSjRannbmbW5g+5xKpAl9qq+2KpzD9egXux9vkJ4bQ+0y4d3FDKBUBcGipfu+zPJ0epCLn2kprSzFwcvfJdJZSwhJg9wz1rd8oMa/CeX3JMtWnu1SIWcvBStWKYo0=,iv:VyHlpUN94E2PGU/wdULT8yX2Et7PD2ncVikjI0eCNdY=,tag:fhOaQepxQuLXKttAvcADJw==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

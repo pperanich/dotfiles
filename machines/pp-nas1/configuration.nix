@@ -411,6 +411,11 @@ in
         ip saddr 10.0.0.1 tcp dport { 9633, 9640, 9641 } accept
       '';
       allowedTCPPorts = [ 443 ];
+      # Tailscale-only access for FeedMe CI promotion gates (Prometheus + GlitchTip proxy).
+      interfaces.tailscale0.allowedTCPPorts = [
+        8181
+        9095
+      ];
     };
     # Containers get internet egress only: no new connections to private/ULA/
     # link-local/multicast/CGNAT/Tailscale ranges or to this host's own services,
@@ -570,6 +575,13 @@ in
             metrics /metrics
           '';
         };
+        # Tailscale-only GlitchTip API proxy for FeedMe CI release gates (firewalled to tailscale0).
+        "http://:8181" = {
+          logFormat = null;
+          extraConfig = ''
+            reverse_proxy 127.0.0.1:${toString config.services.feedmeOps.glitchtip.port}
+          '';
+        };
         "${mkSub "jellyfin"}" = mkLocalProxy 8096 "";
         "${mkSub "navidrome"}" = mkLocalProxy config.my.navidrome.port "";
         "${mkSub "scan"}" = mkLocalProxy config.my.scanservjs.port (
@@ -710,6 +722,11 @@ in
     monitoring = {
       enable = true;
       prodMetricsTokenSecret = "feedme-prod-metrics-token";
+      stagingApiHost = "api-staging.feedme.kitchen";
+      stagingMetricsTokenSecret = "feedme-staging-metrics-token";
+      devApiHost = "api-dev.feedme.kitchen";
+      devMetricsTokenSecret = "feedme-dev-metrics-token";
+      prometheus.listenAddress = "0.0.0.0";
       grafana = {
         adminPasswordSecret = "feedme-grafana-admin-password";
         secretKeySecret = "feedme-grafana-secret-key";

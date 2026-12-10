@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import ssl
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,6 +87,14 @@ class TestGiteaCiWatch(unittest.TestCase):
             out = ci.run_watch(["pperanich/dotfiles"], state_path, fetcher=boom)
             self.assertIn("Gitea Watch Errors", out)
             self.assertIn("broker unreachable", out)
+
+    def test_build_mtls_context_clears_strict_flag(self) -> None:
+        ctx = ci.build_mtls_context()
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+        strict = getattr(ssl, "VERIFY_X509_STRICT", 0)
+        if strict:
+            self.assertEqual(ctx.verify_flags & strict, 0)
 
 
 class TestWikiGardenCheck(unittest.TestCase):

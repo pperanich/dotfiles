@@ -61,7 +61,17 @@ _: {
           listenPort = lib.mkOption {
             type = lib.types.port;
             default = 2525;
-            description = "Loopback SMTP port where the mail bridge listens.";
+            description = "SMTP port where the mail bridge listens.";
+          };
+          listenAddresses = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ "127.0.0.1" ];
+            description = "Addresses where hermes-mail-bridge listens.";
+          };
+          relayHost = lib.mkOption {
+            type = lib.types.str;
+            default = "localhost";
+            description = "Hostname Stalwart resolves for the local webhook bridge relay.";
           };
         };
       };
@@ -167,7 +177,7 @@ _: {
                 webhook_ingress = {
                   type = "relay";
                   protocol = "smtp";
-                  address = "127.0.0.1";
+                  address = cfg.webhookIngress.relayHost;
                   port = cfg.webhookIngress.listenPort;
                   tls.implicit = false;
                 };
@@ -193,19 +203,29 @@ _: {
           };
         };
 
-        systemd.services.hermes-mail-bridge = lib.mkIf cfg.webhookIngress.enable {
-          description = "Signed Stalwart SMTP-to-webhook bridge for Hermes";
-          after = [ "network-online.target" ];
-          wants = [ "network-online.target" ];
-          wantedBy = [ "multi-user.target" ];
-          serviceConfig = {
-            DynamicUser = true;
-            Restart = "on-failure";
-            RestartSec = "5s";
-            LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.webhookIngress.secretSecret}.path}";
-            ExecStart = "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay mail-bridge --listen 127.0.0.1:${toString cfg.webhookIngress.listenPort} --target-url ${lib.escapeShellArg cfg.webhookIngress.targetUrl} --secret-file %d/webhook-secret";
+        systemd.services.hermes-mail-bridge =
+          let
+            listenFlags = lib.concatMapStringsSep " " (
+              addr:
+              let
+                fmt = if lib.hasInfix ":" addr then "[${addr}]" else addr;
+              in
+              "--listen ${lib.escapeShellArg "${fmt}:${toString cfg.webhookIngress.listenPort}"}"
+            ) cfg.webhookIngress.listenAddresses;
+          in
+          lib.mkIf cfg.webhookIngress.enable {
+            description = "Signed Stalwart SMTP-to-webhook bridge for Hermes";
+            after = [ "network-online.target" ];
+            wants = [ "network-online.target" ];
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              DynamicUser = true;
+              Restart = "on-failure";
+              RestartSec = "5s";
+              LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.webhookIngress.secretSecret}.path}";
+              ExecStart = "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay mail-bridge ${listenFlags} --target-url ${lib.escapeShellArg cfg.webhookIngress.targetUrl} --secret-file %d/webhook-secret";
+            };
           };
-        };
       };
     };
 }

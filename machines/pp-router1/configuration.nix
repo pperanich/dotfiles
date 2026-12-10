@@ -164,6 +164,11 @@ in
         enable = true;
         domain = publicDomain;
         localPartPrefix = "hermes";
+        listenAddresses = [
+          "10.0.0.1"
+          "fd12:3456:789a:bcde::1"
+        ];
+        relayHost = "pp-router1.home.arpa";
         targetUrl = "https://${mkSub "hermes"}/p/personal/webhooks/mail";
         secretSecret = "hermes-webhooks/mail-secret";
       };

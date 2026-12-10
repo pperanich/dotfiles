@@ -29,6 +29,30 @@ class TestSignV2(unittest.TestCase):
         ).hexdigest()
         self.assertEqual(sig, expected)
 
+    def test_expand_listen_specs_ipv4_and_ipv6(self) -> None:
+        self.assertEqual(
+            relay.expand_listen_specs(
+                ["10.0.0.1:2525", "[fd12:3456:789a:bcde::1]:2525"], "127.0.0.1:2525"
+            ),
+            [("10.0.0.1", 2525), ("fd12:3456:789a:bcde::1", 2525)],
+        )
+        args = relay.build_parser().parse_args(
+            [
+                "mail-bridge",
+                "--listen",
+                "10.0.0.1:2525",
+                "--listen",
+                "[fd12:3456:789a:bcde::1]:2525",
+                "--target-url",
+                "https://hermes.example/p/personal/webhooks/mail",
+                "--secret-file",
+                "/tmp/secret",
+            ]
+        )
+        self.assertEqual(
+            args.listen, ["10.0.0.1:2525", "[fd12:3456:789a:bcde::1]:2525"]
+        )
+
 
 class _RecordingReceiver(ThreadingHTTPServer):
     def __init__(self) -> None:

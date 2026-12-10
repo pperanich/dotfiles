@@ -28,12 +28,25 @@ def _fetch_json(url: str, token: str, ctx: ssl.SSLContext) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def build_mtls_context(
+    cafile: str | None = None,
+    certfile: str | None = None,
+    keyfile: str | None = None,
+) -> ssl.SSLContext:
+    """Create an mTLS SSLContext tolerating custom CAs without Authority Key Identifier."""
+    ctx = ssl.create_default_context(cafile=cafile)
+    ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
+    if certfile and keyfile:
+        ctx.load_cert_chain(certfile=certfile, keyfile=keyfile)
+    return ctx
+
+
 def fetch_repo_via_env(repo: str) -> dict[str, Any]:
     """Fetch recent workflow runs and open PRs using GIT_BROKER_* env vars."""
     proxy_url = os.environ["GIT_BROKER_GITEA_PROXY_URL"].rstrip("/")
     token = os.environ["GIT_BROKER_TOKEN"]
-    ctx = ssl.create_default_context(cafile=os.environ["GIT_BROKER_TLS_CA"])
-    ctx.load_cert_chain(
+    ctx = build_mtls_context(
+        cafile=os.environ["GIT_BROKER_TLS_CA"],
         certfile=os.environ["GIT_BROKER_TLS_CERT"],
         keyfile=os.environ["GIT_BROKER_TLS_KEY"],
     )
@@ -54,7 +67,7 @@ def broker_fetch_repo(repo: str) -> dict[str, Any]:
         "--repo",
         repo,
         "--perm",
-        "actions:read,statuses:read,contents:read",
+        "actions:read,pull_requests:read,statuses:read,contents:read",
         "--ttl",
         "2m",
         "--reason",

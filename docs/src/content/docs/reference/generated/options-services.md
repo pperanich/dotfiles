@@ -4956,9 +4956,25 @@ Whether to enable routing matching local recipient addresses to a signed webhook
 - **Platform**: NixOS
 - **Declared in**: `modules/services/stalwart.nix`
 
+#### `my.stalwart.webhookIngress.listenAddresses`
+
+Addresses where hermes-mail-bridge listens.
+
+- **Type**: `list of string`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+**Default:**
+
+```nix
+[
+  "127.0.0.1"
+]
+```
+
 #### `my.stalwart.webhookIngress.listenPort`
 
-Loopback SMTP port where the mail bridge listens.
+SMTP port where the mail bridge listens.
 
 - **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
 - **Default**: `2525`
@@ -4971,6 +4987,15 @@ Exact local-part or plus-address prefix routed to the webhook bridge.
 
 - **Type**: `string`
 - **Default**: `"hermes"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+#### `my.stalwart.webhookIngress.relayHost`
+
+Hostname Stalwart resolves for the local webhook bridge relay.
+
+- **Type**: `string`
+- **Default**: `"localhost"`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/stalwart.nix`
 

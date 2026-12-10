@@ -324,15 +324,33 @@ def run_alertmanager_bridge(args: argparse.Namespace) -> int:
     return 0
 
 
+def expand_listen_specs(specs: list[str] | None, default: str) -> list[tuple[str, int]]:
+    items = specs or [default]
+    result: list[tuple[str, int]] = []
+    for item in items:
+        for part in item.split(","):
+            part = part.strip()
+            if part:
+                result.append(parse_host_port(part))
+    return result
+
+
 async def _serve_mail_bridge(args: argparse.Namespace) -> None:
-    host, port = parse_host_port(args.listen)
-    server = await asyncio.start_server(
-        lambda r, w: handle_smtp_client(r, w, args.target_url, args.secret_file),
-        host,
-        port,
-    )
-    async with server:
-        await server.serve_forever()
+    targets = expand_listen_specs(args.listen, "127.0.0.1:2525")
+    servers = [
+        await asyncio.start_server(
+            lambda r, w: handle_smtp_client(r, w, args.target_url, args.secret_file),
+            host,
+            port,
+        )
+        for host, port in targets
+    ]
+    try:
+        await asyncio.gather(*(s.serve_forever() for s in servers))
+    finally:
+        for s in servers:
+            s.close()
+        await asyncio.gather(*(s.wait_closed() for s in servers), return_exceptions=True)
 
 
 def run_mail_bridge(args: argparse.Namespace) -> int:
@@ -346,14 +364,17 @@ def run_mail_bridge(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hermes-webhook-relay")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name, default_listen in (
-        ("alertmanager-bridge", "127.0.0.1:9097"),
-        ("mail-bridge", "127.0.0.1:2525"),
-    ):
-        p = sub.add_parser(name)
-        p.add_argument("--listen", default=default_listen)
-        p.add_argument("--target-url", required=True)
-        p.add_argument("--secret-file", required=True)
+
+    am = sub.add_parser("alertmanager-bridge")
+    am.add_argument("--listen", default="127.0.0.1:9097")
+    am.add_argument("--target-url", required=True)
+    am.add_argument("--secret-file", required=True)
+
+    mb = sub.add_parser("mail-bridge")
+    mb.add_argument("--listen", action="append", default=[])
+    mb.add_argument("--target-url", required=True)
+    mb.add_argument("--secret-file", required=True)
+
     return parser
 
 

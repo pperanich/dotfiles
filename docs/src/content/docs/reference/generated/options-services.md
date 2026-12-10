@@ -3201,7 +3201,7 @@ System user/group Gitea runs as. Doubles as the SSH login (git@host).
 
 #### `my.gitea.webhook.allowedHostList`
 
-Hosts or IPs Gitea webhooks are permitted to deliver to (webhook.ALLOWED_HOST_LIST).
+Hosts or IPs Gitea webhooks are permitted to deliver to (security.ALLOWED_HOST_LIST).
 
 - **Type**: `list of string`
 - **Default**: `[ ]`

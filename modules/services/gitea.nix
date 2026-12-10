@@ -90,7 +90,7 @@ _: {
           allowedHostList = lib.mkOption {
             type = lib.types.listOf lib.types.str;
             default = [ ];
-            description = "Hosts or IPs Gitea webhooks are permitted to deliver to (webhook.ALLOWED_HOST_LIST).";
+            description = "Hosts or IPs Gitea webhooks are permitted to deliver to (security.ALLOWED_HOST_LIST).";
           };
         };
       };
@@ -128,6 +128,9 @@ _: {
             };
             security = {
               DISABLE_GIT_HOOKS = lib.mkDefault true;
+            }
+            // lib.optionalAttrs (cfg.webhook.allowedHostList != [ ]) {
+              ALLOWED_HOST_LIST = lib.concatStringsSep "," cfg.webhook.allowedHostList;
             };
             # Bare `uses: actions/checkout@v4` resolves against github.com.
             actions = {
@@ -146,9 +149,6 @@ _: {
               SMTP_PORT = 25;
               FROM = "${cfg.mail.fromName} <${cfg.mail.from}>";
             };
-          }
-          // lib.optionalAttrs (cfg.webhook.allowedHostList != [ ]) {
-            webhook.ALLOWED_HOST_LIST = lib.concatStringsSep "," cfg.webhook.allowedHostList;
           };
         };
 

@@ -350,8 +350,8 @@ _: {
 
         stateDir = lib.mkOption {
           type = lib.types.str;
-          default = "/var/lib/gitea-runner";
-          description = "Private 0700 home, workdir, and cache root for the runner user.";
+          default = "/private/var/lib/gitea-runner";
+          description = "Private 0700 home, workdir, and cache root for the runner user. Uses the canonical /private/var path so git includeIf.gitdir rules written by actions/checkout match realpath on macOS.";
         };
 
         developerGroup = lib.mkOption {
@@ -450,7 +450,7 @@ _: {
                 /usr/sbin/dseditgroup -o edit -a ${lib.escapeShellArg cfg.user} -t user _developer
               ''
               + ''
-                /usr/bin/install -d -m 0755 /var/lib
+                /usr/bin/install -d -m 0755 /private/var/lib
                 /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
                   ${lib.escapeShellArg cfg.stateDir} \
                   ${lib.escapeShellArg workDir} \

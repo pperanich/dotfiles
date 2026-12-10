@@ -1132,6 +1132,52 @@ Isolated VLAN interfaces whose blocked internal HTTPS attempts trigger Loki aler
 ]
 ```
 
+#### `my.observability.alerts.webhook.enable`
+
+Whether to enable forwarding Alertmanager alerts to a signed webhook endpoint via loopback bridge.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/observability.nix`
+
+#### `my.observability.alerts.webhook.listenPort`
+
+Loopback HTTP port where the Alertmanager bridge listens.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `9097`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/observability.nix`
+
+#### `my.observability.alerts.webhook.secretSecret`
+
+SOPS key holding the HMAC V2 secret shared with the webhook receiver.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/observability.nix`
+
+#### `my.observability.alerts.webhook.sendResolved`
+
+Whether Alertmanager forwards resolved notifications to the webhook.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/observability.nix`
+
+#### `my.observability.alerts.webhook.targetUrl`
+
+Destination HTTPS webhook URL for the Alertmanager bridge.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/observability.nix`
+
 #### `my.observability.blackbox.authHttpTargets`
 
 HTTP endpoints behind basic auth, probed in the same job; a 401 counts as up.
@@ -3153,6 +3199,15 @@ System user/group Gitea runs as. Doubles as the SSH login (git@host).
 - **Platform**: NixOS
 - **Declared in**: `modules/services/gitea.nix`
 
+#### `my.gitea.webhook.allowedHostList`
+
+Hosts or IPs Gitea webhooks are permitted to deliver to (webhook.ALLOWED_HOST_LIST).
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
 ### `my.giteaRunner`
 
 #### `my.giteaRunner.androidSdkDir`
@@ -3311,10 +3366,10 @@ Low-water mark in GiB pruned down to once maxSizeGiB is exceeded.
 
 #### `my.giteaRunner.stateDir`
 
-Private 0700 home, workdir, and cache root for the runner user.
+Private 0700 home, workdir, and cache root for the runner user. Uses the canonical /private/var path so git includeIf.gitdir rules written by actions/checkout match realpath on macOS.
 
 - **Type**: `string`
-- **Default**: `"/var/lib/gitea-runner"`
+- **Default**: `"/private/var/lib/gitea-runner"`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
@@ -3655,6 +3710,15 @@ Loopback HTTP port of the Hermes Webapp.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.profileScripts`
+
+Per-profile executable scripts copied as regular files into ~/.hermes/profiles/&lt;profile&gt;/scripts/&lt;name&gt;.
+
+- **Type**: `attribute set of attribute set of absolute path`
+- **Default**: `{ }`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.publicUrl`
 
 Private HTTPS origin served by Caddy.
@@ -3751,6 +3815,15 @@ Optional tailnet TCP port for remote attach via Tailscale WhoIs (admits peers pe
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.scripts`
+
+Executable scripts copied as regular files into ~/.hermes/scripts/&lt;name&gt;.
+
+- **Type**: `attribute set of absolute path`
+- **Default**: `{ }`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.signingKeySecret`
 
 SOPS key for signing Webapp sessions.
@@ -3790,6 +3863,43 @@ Dedicated macOS user running the Hermes coordinator.
 Webapp login name.
 
 - **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.webhook.enable`
+
+Whether to enable Hermes loopback webhook receiver.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.webhook.host`
+
+Bind host for the Hermes webhook HTTP listener.
+
+- **Type**: `string`
+- **Default**: `"127.0.0.1"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.webhook.port`
+
+Loopback HTTP port for the Hermes webhook listener.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `8644`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.webhook.rateLimit`
+
+Maximum webhook requests per minute per route.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `30`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
 #### `my.hermesCoordinator.workerEndpoint`
@@ -4824,6 +4934,61 @@ Port for the SMTP listener
 Path to file containing the Resend API key (used as SMTP password)
 
 - **Type**: `absolute path`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+#### `my.stalwart.webhookIngress.domain`
+
+Recipient domain routed to the webhook bridge.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+#### `my.stalwart.webhookIngress.enable`
+
+Whether to enable routing matching local recipient addresses to a signed webhook bridge.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+#### `my.stalwart.webhookIngress.listenPort`
+
+Loopback SMTP port where the mail bridge listens.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `2525`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+#### `my.stalwart.webhookIngress.localPartPrefix`
+
+Exact local-part or plus-address prefix routed to the webhook bridge.
+
+- **Type**: `string`
+- **Default**: `"hermes"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+#### `my.stalwart.webhookIngress.secretSecret`
+
+SOPS key holding the HMAC V2 secret shared with the webhook receiver.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/stalwart.nix`
+
+#### `my.stalwart.webhookIngress.targetUrl`
+
+Destination HTTPS webhook URL for the mail bridge.
+
+- **Type**: `null or string`
+- **Default**: `null`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/stalwart.nix`
 

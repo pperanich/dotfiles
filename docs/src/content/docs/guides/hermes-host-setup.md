@@ -341,4 +341,12 @@ When moving Hermes to a replacement machine:
 3. Update `pp-router1` DNS/Caddy/Blackbox (for a coordinator IP change) or `lib/default.nix` `rexWorker.address` + `pp-router1` `extraAcls` (for a worker IP change) and redeploy `pp-router1`.
 4. Re-authorize provider OAuth tokens if the host identity changed, and verify with the checklist in [AI Agents (Hermes)](/services/ai-agents/#verification).
 
+## Proactive Automations & Webhooks
+
+When `my.hermesCoordinator.webhook.enable = true` and `profileScripts` are configured on the coordinator:
+
+1. Enroll the shared webhook HMAC secrets in SOPS on both the router (`hermes-webhooks/{alertmanager,mail,gitea}-secret`) and coordinator (`hermes/webhook-{alertmanager,mail,gitea}-secret`).
+2. After `nh darwin switch`, confirm `127.0.0.1:8644` is listening (`lsof -nP -iTCP:8644 -sTCP:LISTEN`) and inspect configured profiles, cron routines (`hermes cron list`), and webhook subscriptions (`hermes webhook list`) via `sudo hermes-ctl hermes ...`.
+3. Hermes `v1.0.0` rejects symlinked scripts outside `<profile_home>/scripts/` and rejects paused jobs as webhook `--cron-job` targets; `hermes-coordinator.nix` copies scripts as regular `0700` files and webhook-only cron targets use an annual schedule with a `[SILENT]` guard.
+
 Related docs: [AI Agents (Hermes)](/services/ai-agents/), [Adding a Machine](/guides/adding-a-machine/), [Workstations](/hosts/workstations/), [`pp-wsl1`](/hosts/pp-wsl1/), [Secrets & Key Management](/guides/secrets/), [ADR 0010](/decisions/0010-pp-ms1-bare-metal-hermes-gui-user/).

@@ -86,6 +86,13 @@ _: {
             the sops secret reprovisions the admin.
           '';
         };
+        webhook = {
+          allowedHostList = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = "Hosts or IPs Gitea webhooks are permitted to deliver to (webhook.ALLOWED_HOST_LIST).";
+          };
+        };
       };
 
       config = lib.mkIf cfg.enable {
@@ -139,6 +146,9 @@ _: {
               SMTP_PORT = 25;
               FROM = "${cfg.mail.fromName} <${cfg.mail.from}>";
             };
+          }
+          // lib.optionalAttrs (cfg.webhook.allowedHostList != [ ]) {
+            webhook.ALLOWED_HOST_LIST = lib.concatStringsSep "," cfg.webhook.allowedHostList;
           };
         };
 

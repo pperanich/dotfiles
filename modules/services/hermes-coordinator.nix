@@ -233,6 +233,15 @@ in
             inherit (cfg) port;
             public_url = cfg.publicUrl;
           };
+        }
+        // lib.optionalAttrs cfg.webhook.enable {
+          platforms.webhook = {
+            enabled = true;
+            extra = {
+              inherit (cfg.webhook) host port;
+              rate_limit = cfg.webhook.rateLimit;
+            };
+          };
         };
 
         hermesSeedAttrs = {
@@ -726,6 +735,34 @@ in
             default = { };
             description = "Declarative Hermes plugins linked under ~/.hermes/plugins/<name>.";
           };
+          scripts = mkOption {
+            type = types.attrsOf types.path;
+            default = { };
+            description = "Executable scripts copied as regular files into ~/.hermes/scripts/<name>.";
+          };
+          profileScripts = mkOption {
+            type = types.attrsOf (types.attrsOf types.path);
+            default = { };
+            description = "Per-profile executable scripts copied as regular files into ~/.hermes/profiles/<profile>/scripts/<name>.";
+          };
+          webhook = {
+            enable = lib.mkEnableOption "Hermes loopback webhook receiver";
+            host = mkOption {
+              type = types.str;
+              default = "127.0.0.1";
+              description = "Bind host for the Hermes webhook HTTP listener.";
+            };
+            port = mkOption {
+              type = types.port;
+              default = 8644;
+              description = "Loopback HTTP port for the Hermes webhook listener.";
+            };
+            rateLimit = mkOption {
+              type = types.ints.positive;
+              default = 30;
+              description = "Maximum webhook requests per minute per route.";
+            };
+          };
           honcho = {
             enable = lib.mkEnableOption "wiring a workspace-scoped Honcho bearer JWT into Hermes gateway and CLI";
             jwtSecret = mkOption {
@@ -943,6 +980,7 @@ in
                     ${lib.escapeShellArg "${hermesHome}/memories"} \
                     ${lib.escapeShellArg "${hermesHome}/plugins"} \
                     ${lib.escapeShellArg "${hermesHome}/profiles"} \
+                    ${lib.escapeShellArg "${hermesHome}/scripts"} \
                     ${lib.escapeShellArg workspaceDir} \
                     ${lib.escapeShellArg reposDir} \
                     ${lib.escapeShellArg logDir} \
@@ -964,6 +1002,28 @@ in
                   /usr/bin/install -m 0644 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
                     ${agentsMd} ${lib.escapeShellArg "${workspaceDir}/AGENTS.md"}
                 ''
+                + lib.concatStringsSep "\n" (
+                  lib.mapAttrsToList (name: src: ''
+                    /usr/bin/install -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                      ${lib.escapeShellArg "${src}"} ${lib.escapeShellArg "${hermesHome}/scripts/${name}"}
+                  '') cfg.scripts
+                )
+                + lib.concatStringsSep "\n" (
+                  lib.mapAttrsToList (
+                    profile: scripts:
+                    ''
+                      /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                        ${lib.escapeShellArg "${hermesHome}/profiles/${profile}"} \
+                        ${lib.escapeShellArg "${hermesHome}/profiles/${profile}/scripts"}
+                    ''
+                    + lib.concatStringsSep "\n" (
+                      lib.mapAttrsToList (name: src: ''
+                        /usr/bin/install -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                          ${lib.escapeShellArg "${src}"} ${lib.escapeShellArg "${hermesHome}/profiles/${profile}/scripts/${name}"}
+                      '') scripts
+                    )
+                  ) cfg.profileScripts
+                )
                 + lib.concatStringsSep "\n" (
                   lib.mapAttrsToList (
                     name: src:

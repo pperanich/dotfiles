@@ -4,6 +4,9 @@ hermes:
     web-password-hash: ENC[AES256_GCM,data:aMUOWxeOB3SXtYFSnvr/7M8Qp8XFY4XIaEGXvE8FsYdfOELA4rGqOeCJww1wPUHV8xoqUomX/b6qP+MvjEUNeOxEr4Uiy+PThJdlEqDPsx4OZBQdHaU=,iv:6H4HGv8HHRgVNRtpz+uOzE/bRjjuDFfnOjSd88WVxS0=,tag:Ze24vRpXn8X6/iBGlk/tGw==,type:str]
     web-signing-key: ENC[AES256_GCM,data:J1qQ+IxTZIQbzBkcScZJZlCHjI5mq8ul59s3MiSeBdjRSflOTXhfriTUsVj8xGJXTQDkljIDwTiLXi/dTmBmuQ==,iv:vcCoh6AbDTuOFjAthw/AGQ81lnp+zFrGuxHWaTrNn8Q=,tag:SrWHrgNZ3f3YS8sLG+IWcg==,type:str]
     macos-login-password: ENC[AES256_GCM,data:/pz+xcKr,iv:Mx6SF+kWKwJCGT31/IWkV9b2a52XZ4kNpO2imJpf24Q=,tag:ZWhDZA5j6U0GNX0ADnr0ew==,type:str]
+    webhook-alertmanager-secret: ENC[AES256_GCM,data:9/+g0NR6TCE3H1e8lqMDE4mlm/HiPJFjnYu1NnTrJyPv24mosgxGD5h5/Vky0WUiYSyLoMHaDSadkWgQwkFZog==,iv:iYYpuBsaT0hHZi/jsM89Y1QbQaks/VNiUtPki9yRjFs=,tag:HpnyOOd1WJ/70vVw0adLPQ==,type:str]
+    webhook-mail-secret: ENC[AES256_GCM,data:0Dvv62Rw1doLwntleOyKk81Mwgukp8VnfjVC9ByVJAuzJf0qhPWr+HkWaNV1yLLTPg23MFzV8dWppfF5StrBJg==,iv:AkUtzO+HjYmWwrrZ4XgeqBpHhPFozQgjiowUDv5zeyM=,tag:YUXggdKvE0ztzYTRhIfkjg==,type:str]
+    webhook-gitea-secret: ENC[AES256_GCM,data:cUQdkwBD+IrkVb8haucQFrgPhWmiOuVLq7rLFFNYm88SD+fjoGxpiW8zKzCfgSWmfVskQ4DftPKP90tisv6Uxw==,iv:9Y2PBvqT6PfucNgwg+EU2l6Wr/521mWWPuN+vB/zIUo=,tag:9DF09J4ITDwKAePKKqxM7Q==,type:str]
 honcho:
     openai-api-key: ENC[AES256_GCM,data:o3He1naE/PBzdc45mG3ZdfT5X9iltytNk/HjUOiV5xvllXGCpJr9zwdn5S3+gTsIXBGjL4fG04wFNPY3TabkgR3L8qRjXS+R6lHojco5sveg3q0xmupuYlSIyavkYcQdZtLr/Z4Yv3afehuWl/CF3bv/gjCGK/JzYv6ZyZfWlGi1jdu0295hZ0yY8FeuVTgk3u7csW/4nADbxR+CA67Ovh1kOOcB1P4=,iv:WB1ICGfSOo0FSwgkTmheQeAkOpvNLI3iWD8/p2AVDQs=,tag:gvedpkvk9c3Qp15q7YcpzQ==,type:str]
     postgres-password: ENC[AES256_GCM,data:Yqh9Wxh2SWeWs90oGhtHICrMwmbnE56FqTeFx3+GqsJ5FRR6+f/CbXlwtnXK534xfJH5I9Brt28Bhs628va3xw==,iv:9wed/6PMb8OT2EGpyyqBZUfXokWjwuKX0+BJZfGoyRc=,tag:yOPvy+hDONuYcqHIzbQYMg==,type:str]
@@ -57,7 +60,7 @@ sops:
             2yrICTZdaiuJrXGf99XF4pR5QtmOP5j2cfACS5BQ7lT1BO4BaTyrEg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1v9ykxe8vjhvd6mhl882h25m66etq8jyn6uzj39ya77fyfrxnxa6quw2c89
-    lastmodified: "2026-12-07T04:09:43Z"
-    mac: ENC[AES256_GCM,data:Fh+rcl+NbgH4pJs0ThyI90ODCc1ZeQ0x/qfyO8gFy7MqFbkVn8Hb7CS02LAyz2zanT7519Nj3chMq1dn+dZDd0bsJeVyEEaa7xZcbNNu4Lg+F2Wqqvz1INTQaLUFjglKZebszMqGreDUXlbG1IP58PdSzFoaqRuXk1ZozqZM/yE=,iv:DNqhBlnwr+fC8+rz7bDfwIUvjxXOyivozWOIjOwAWfo=,tag:puGgcyCVD7pB5ln9HI4/8g==,type:str]
+    lastmodified: "2026-12-10T01:09:20Z"
+    mac: ENC[AES256_GCM,data:dpAv810rb/guvONgYo7sQrNd6mYTZD43OriA8RESCCPH/CJIbrRP2CclqPvfhfiJNdEdxppuxuTlPT7DkRIxTznjZQLXAOC+Qy6SxBqI5NdL9jWChDPsvL3jUSMac/jy++kX9ZLVb5lVtHdklY35H+Rz8hxqTTo8AI1pVFf/ZoY=,iv:lDnUOICab8BT3NOVgj1G1U+YhBcsO8wapoR29d7syMw=,tag:RVqExUKeMw5K4JHwkyW/pg==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

@@ -19,4 +19,6 @@
   git-token-broker = pkgs.callPackage ./git-token-broker { };
   restic-gdrive-darwin = pkgs.callPackage ./restic-gdrive-darwin { };
   honcho-ai = pkgs.callPackage ./honcho-ai { };
+  hermes-webhook-relay = pkgs.callPackage ./hermes-webhook-relay { };
+  hermes-automation-scripts = pkgs.callPackage ./hermes-automation-scripts { };
 }

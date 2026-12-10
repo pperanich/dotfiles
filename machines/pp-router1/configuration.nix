@@ -132,6 +132,10 @@ in
     gitea = {
       enable = true;
       domain = mkSub "gitea";
+      webhook.allowedHostList = [
+        (mkSub "hermes")
+        "10.0.0.50"
+      ];
       mail = {
         enable = true;
         from = "gitea@${publicDomain}";
@@ -151,11 +155,18 @@ in
       forgeUrl = "https://${config.my.gitea.domain}";
     };
 
-    # Stalwart — outbound transactional email relay via Resend
+    # Stalwart — outbound transactional email relay via Resend + local Hermes ingress
     stalwart = {
       enable = true;
       hostname = mkSub "mail";
       relayCredentialFile = config.sops.secrets.resend-api-key.path;
+      webhookIngress = {
+        enable = true;
+        domain = publicDomain;
+        localPartPrefix = "hermes";
+        targetUrl = "https://${mkSub "hermes"}/p/personal/webhooks/mail";
+        secretSecret = "hermes-webhooks/mail-secret";
+      };
     };
 
     observability = {
@@ -235,6 +246,11 @@ in
           # the +alerts tag in the To: header for filtering
           to = "pperanich+alerts@gmail.com";
           from = "alerts@${publicDomain}";
+        };
+        webhook = {
+          enable = true;
+          targetUrl = "https://${mkSub "hermes"}/p/ops/webhooks/alertmanager";
+          secretSecret = "hermes-webhooks/alertmanager-secret";
         };
         externalUrl = "https://${config.my.observability.grafana.hostname}/alerting/list";
         # 10G trunk to the switch — carrier loss here takes down the whole LAN

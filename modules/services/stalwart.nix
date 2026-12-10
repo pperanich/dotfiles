@@ -35,9 +35,58 @@ _: {
           type = lib.types.path;
           description = "Path to file containing the Resend API key (used as SMTP password)";
         };
+
+        webhookIngress = {
+          enable = lib.mkEnableOption "routing matching local recipient addresses to a signed webhook bridge";
+          domain = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Recipient domain routed to the webhook bridge.";
+          };
+          localPartPrefix = lib.mkOption {
+            type = lib.types.str;
+            default = "hermes";
+            description = "Exact local-part or plus-address prefix routed to the webhook bridge.";
+          };
+          targetUrl = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Destination HTTPS webhook URL for the mail bridge.";
+          };
+          secretSecret = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "SOPS key holding the HMAC V2 secret shared with the webhook receiver.";
+          };
+          listenPort = lib.mkOption {
+            type = lib.types.port;
+            default = 2525;
+            description = "Loopback SMTP port where the mail bridge listens.";
+          };
+        };
       };
 
       config = lib.mkIf cfg.enable {
+        assertions = lib.optionals cfg.webhookIngress.enable [
+          {
+            assertion = cfg.webhookIngress.domain != null;
+            message = "my.stalwart.webhookIngress.domain must be set when webhook ingress is enabled.";
+          }
+          {
+            assertion = cfg.webhookIngress.targetUrl != null;
+            message = "my.stalwart.webhookIngress.targetUrl must be set when webhook ingress is enabled.";
+          }
+          {
+            assertion = cfg.webhookIngress.secretSecret != null;
+            message = "my.stalwart.webhookIngress.secretSecret must be set when webhook ingress is enabled.";
+          }
+        ];
+
+        sops.secrets = lib.mkIf cfg.webhookIngress.enable {
+          ${cfg.webhookIngress.secretSecret} = {
+            restartUnits = [ "hermes-mail-bridge.service" ];
+          };
+        };
         services.stalwart = {
           # Explicit: the `stalwart` alias warns that it is pinned to 0.15 (0.16 does not fit the module yet).
           package = pkgs.stalwart_0_15;
@@ -98,30 +147,63 @@ _: {
             queue = {
               outbound.hostname = cfg.hostname;
 
-              route.resend = {
-                type = "relay";
-                protocol = "smtp";
-                address = "smtp.resend.com";
-                port = 587;
-                tls = {
-                  implicit = false;
-                  allow-invalid-certs = false;
+              route = {
+                resend = {
+                  type = "relay";
+                  protocol = "smtp";
+                  address = "smtp.resend.com";
+                  port = 587;
+                  tls = {
+                    implicit = false;
+                    allow-invalid-certs = false;
+                  };
+                  auth = {
+                    username = "resend";
+                    secret = "%{file:/run/credentials/stalwart.service/relay-token}%";
+                  };
                 };
-                auth = {
-                  username = "resend";
-                  secret = "%{file:/run/credentials/stalwart.service/relay-token}%";
+              }
+              // lib.optionalAttrs cfg.webhookIngress.enable {
+                webhook_ingress = {
+                  type = "relay";
+                  protocol = "smtp";
+                  address = "127.0.0.1";
+                  port = cfg.webhookIngress.listenPort;
+                  tls.implicit = false;
                 };
               };
 
-              # Route all outbound mail through the Resend relay
-              strategy.route = [
-                {
-                  "if" = "is_local_domain('', rcpt_domain)";
-                  "then" = "'local'";
-                }
-                { "else" = "'resend'"; }
-              ];
+              # Route matching Hermes addresses to the local webhook bridge; everything else via Resend
+              strategy.route =
+                lib.optionals cfg.webhookIngress.enable [
+                  {
+                    "if" =
+                      "rcpt_domain == '${cfg.webhookIngress.domain}' && (rcpt == '${cfg.webhookIngress.localPartPrefix}@${cfg.webhookIngress.domain}' || starts_with(rcpt, '${cfg.webhookIngress.localPartPrefix}+'))";
+                    "then" = "'webhook_ingress'";
+                  }
+                ]
+                ++ [
+                  {
+                    "if" = "is_local_domain('', rcpt_domain)";
+                    "then" = "'local'";
+                  }
+                  { "else" = "'resend'"; }
+                ];
             };
+          };
+        };
+
+        systemd.services.hermes-mail-bridge = lib.mkIf cfg.webhookIngress.enable {
+          description = "Signed Stalwart SMTP-to-webhook bridge for Hermes";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            DynamicUser = true;
+            Restart = "on-failure";
+            RestartSec = "5s";
+            LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.webhookIngress.secretSecret}.path}";
+            ExecStart = "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay mail-bridge --listen 127.0.0.1:${toString cfg.webhookIngress.listenPort} --target-url ${lib.escapeShellArg cfg.webhookIngress.targetUrl} --secret-file %d/webhook-secret";
           };
         };
       };

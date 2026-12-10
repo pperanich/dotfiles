@@ -398,6 +398,30 @@ _: {
             ];
             description = "Isolated VLAN interfaces whose blocked internal HTTPS attempts trigger Loki alerts";
           };
+
+          webhook = {
+            enable = lib.mkEnableOption "forwarding Alertmanager alerts to a signed webhook endpoint via loopback bridge";
+            targetUrl = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "Destination HTTPS webhook URL for the Alertmanager bridge.";
+            };
+            secretSecret = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "SOPS key holding the HMAC V2 secret shared with the webhook receiver.";
+            };
+            listenPort = lib.mkOption {
+              type = lib.types.port;
+              default = 9097;
+              description = "Loopback HTTP port where the Alertmanager bridge listens.";
+            };
+            sendResolved = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = "Whether Alertmanager forwards resolved notifications to the webhook.";
+            };
+          };
         };
 
         smartctlTargets = lib.mkOption {
@@ -506,6 +530,12 @@ _: {
       };
 
       config = lib.mkIf enabled {
+        sops.secrets = lib.mkIf cfg.alerts.webhook.enable {
+          ${cfg.alerts.webhook.secretSecret} = {
+            restartUnits = [ "hermes-alertmanager-bridge.service" ];
+          };
+        };
+
         services = {
           prometheus = {
             enable = true;
@@ -924,18 +954,28 @@ _: {
                   repeat_interval = "4h";
                 };
                 receivers = [
-                  {
-                    name = "email";
-                    email_configs = [
-                      {
-                        to = cfg.alerts.email.to;
-                        send_resolved = true;
-                        # Default subject plus alert start time rendered in the
-                        # host timezone (Alertmanager templates emit UTC otherwise)
-                        headers.Subject = ''{{ template "email.default.subject" . }} [{{ (index .Alerts 0).StartsAt | tz "${alertTimezone}" | date "Jan 2 3:04PM MST" }}]'';
-                      }
-                    ];
-                  }
+                  (
+                    {
+                      name = "email";
+                      email_configs = [
+                        {
+                          to = cfg.alerts.email.to;
+                          send_resolved = true;
+                          # Default subject plus alert start time rendered in the
+                          # host timezone (Alertmanager templates emit UTC otherwise)
+                          headers.Subject = ''{{ template "email.default.subject" . }} [{{ (index .Alerts 0).StartsAt | tz "${alertTimezone}" | date "Jan 2 3:04PM MST" }}]'';
+                        }
+                      ];
+                    }
+                    // lib.optionalAttrs cfg.alerts.webhook.enable {
+                      webhook_configs = [
+                        {
+                          url = "http://127.0.0.1:${toString cfg.alerts.webhook.listenPort}/alertmanager";
+                          send_resolved = cfg.alerts.webhook.sendResolved;
+                        }
+                      ];
+                    }
+                  )
                 ];
               };
             };
@@ -1160,6 +1200,16 @@ _: {
             assertion = cfg.alerts.email.to == null || cfg.alerts.email.from != null;
             message = "my.observability.alerts.email.from must be set when alerts.email.to is set";
           }
+        ]
+        ++ lib.optionals cfg.alerts.webhook.enable [
+          {
+            assertion = cfg.alerts.webhook.targetUrl != null;
+            message = "my.observability.alerts.webhook.targetUrl must be set when webhook forwarding is enabled.";
+          }
+          {
+            assertion = cfg.alerts.webhook.secretSecret != null;
+            message = "my.observability.alerts.webhook.secretSecret must be set when webhook forwarding is enabled.";
+          }
         ];
 
         # Dead-man's switch: external service alerts when pings stop arriving,
@@ -1250,6 +1300,19 @@ _: {
                   after = [ "network-online.target" ];
                   wants = [ "network-online.target" ];
                 };
+            hermes-alertmanager-bridge = lib.mkIf cfg.alerts.webhook.enable {
+              description = "Signed Alertmanager webhook bridge for Hermes";
+              after = [ "network-online.target" ];
+              wants = [ "network-online.target" ];
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig = {
+                DynamicUser = true;
+                Restart = "on-failure";
+                RestartSec = "5s";
+                LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.alerts.webhook.secretSecret}.path}";
+                ExecStart = "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay alertmanager-bridge --listen 127.0.0.1:${toString cfg.alerts.webhook.listenPort} --target-url ${lib.escapeShellArg cfg.alerts.webhook.targetUrl} --secret-file %d/webhook-secret";
+              };
+            };
           };
           timers = {
             deadman-ping = lib.mkIf (cfg.alerts.deadman.pingUrlFile != null) {

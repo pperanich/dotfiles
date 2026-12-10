@@ -141,6 +141,13 @@ in
         enable = true;
         tailnetPort = 7298;
       };
+      webhook.enable = true;
+      profileScripts = {
+        ops."gitea-ci-watch.py" =
+          "${pkgs.hermes-automation-scripts}/share/hermes-scripts/gitea-ci-watch.py";
+        gardener."wiki-garden-check.py" =
+          "${pkgs.hermes-automation-scripts}/share/hermes-scripts/wiki-garden-check.py";
+      };
       plugins = {
         rex-cockpit = inputs.hermes-rex-cockpit;
         # Preserve managed-env HONCHO_API_KEY on loopback URLs when AUTH_USE_AUTH=true.
@@ -199,6 +206,8 @@ in
         ];
       };
       extraEnv = config.my.gitBrokerClient.envVars // {
+        HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/passage,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
+        HERMES_WIKI_DIR = "${config.my.hermesCoordinator.stateDir}/wiki";
         REX_COCKPIT_HOSTS = builtins.toJSON [
           {
             id = "pp-ms1";
@@ -331,8 +340,23 @@ in
           extraConfig = ''
             header Strict-Transport-Security "max-age=31536000"
             request_header -X-Forwarded-Prefix
-            reverse_proxy 127.0.0.1:${toString config.my.hermesCoordinator.port} {
-              header_up X-Forwarded-For {client_ip}
+            @webhook_paths path /webhooks/* /p/*/webhooks/*
+            @webhook_allowed {
+              path /webhooks/* /p/*/webhooks/*
+              remote_ip 10.0.0.1 10.0.0.105
+            }
+            handle @webhook_allowed {
+              reverse_proxy 127.0.0.1:${toString config.my.hermesCoordinator.webhook.port} {
+                header_up X-Forwarded-For {client_ip}
+              }
+            }
+            handle @webhook_paths {
+              respond "Forbidden" 403
+            }
+            handle {
+              reverse_proxy 127.0.0.1:${toString config.my.hermesCoordinator.port} {
+                header_up X-Forwarded-For {client_ip}
+              }
             }
           '';
         };

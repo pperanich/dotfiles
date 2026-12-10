@@ -942,6 +942,7 @@ in
                     ${lib.escapeShellArg "${hermesHome}/logs"} \
                     ${lib.escapeShellArg "${hermesHome}/memories"} \
                     ${lib.escapeShellArg "${hermesHome}/plugins"} \
+                    ${lib.escapeShellArg "${hermesHome}/profiles"} \
                     ${lib.escapeShellArg workspaceDir} \
                     ${lib.escapeShellArg reposDir} \
                     ${lib.escapeShellArg logDir} \

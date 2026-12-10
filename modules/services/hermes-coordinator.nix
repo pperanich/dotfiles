@@ -476,6 +476,8 @@ in
             email = ${cfg.gitUserEmail}
           [init]
             defaultBranch = main
+          [core]
+            hooksPath = ${pkgs.emptyDirectory}
         '';
 
         # Embeds config/AGENTS store paths so nix-darwin reloads launchd on config changes.

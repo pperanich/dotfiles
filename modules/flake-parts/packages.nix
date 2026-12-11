@@ -15,6 +15,7 @@
           webos-devmode-renew
           webos-tv
           git-token-broker
+          vaultwarden-recover
           ;
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -24,10 +25,17 @@
         inherit (pkgs) sketchybar-helpers macos-lock-screen restic-gdrive-darwin;
       };
 
-      apps.install = {
-        type = "app";
-        program = lib.getExe pkgs.dotfiles-installer;
-        meta.description = "Bootstrap and onboard a NixOS, Darwin, or Home Manager host";
+      apps = {
+        install = {
+          type = "app";
+          program = lib.getExe pkgs.dotfiles-installer;
+          meta.description = "Bootstrap and onboard a NixOS, Darwin, or Home Manager host";
+        };
+        vaultwarden-recover = {
+          type = "app";
+          program = lib.getExe pkgs.vaultwarden-recover;
+          meta.description = "Restore a Vaultwarden Restic backup into a local ephemeral instance and export the vault";
+        };
       };
     };
 }

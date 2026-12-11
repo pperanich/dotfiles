@@ -96,7 +96,7 @@ sudo restic-gdrive restore latest --target /tmp/restore --include /tank/backups/
 
 Verify restored files in scratch space (`sqlite3 <file> 'pragma integrity_check'`, `zstd -t` / `zstdcat ... | head`, or `cmp` against immutable files) before stopping the target service and copying data back.
 
-If the host itself is gone, restore from any machine using `rclone-gdrive-conf` and `restic-gdrive-password` from the password manager:
+If the host itself is gone, restore from an admin Mac by decrypting `rclone-gdrive-conf` and `restic-gdrive-password` from `sops/machines/<hostname>.yaml` (using `~/.config/sops/age/keys.txt` on `pp-ml1`, or `SOPS_AGE_KEY_FILE=~/.config/sops/age/yubikey-identity.txt` on `pp-ms1`), or from any machine using the credentials on your emergency sheet:
 
 ```bash
 RCLONE_CONFIG=./rclone.conf RESTIC_PASSWORD_FILE=./restic-password \
@@ -108,6 +108,52 @@ RCLONE_CONFIG=./rclone.conf RESTIC_PASSWORD_FILE=./restic-password \
 ```bash
 ssh -t pperanich@pp-router1.pp-ts 'sudo borg-job-remote list'
 ```
+
+## Vaultwarden Recovery and Export
+
+Bitwarden clients (desktop, mobile, and browser extensions) keep an encrypted local cache of your vault. During a short `pp-router1` outage, locked (not logged-out) clients continue to read saved logins, TOTP codes, and passkeys offline without touching backups.
+
+If `pp-router1` is down long-term and you need to migrate back to `bitwarden.com` or inspect the vault from Google Drive, `vaultwarden-recover` restores `/var/backups/sqlite/vaultwarden.sqlite3` and `/var/lib/vaultwarden` into an isolated `0700` temporary directory, checks `PRAGMA integrity_check`, and runs an ephemeral local `vaultwarden` on `127.0.0.1:8222`:
+
+```bash
+# On pp-ml1 (uses ~/.config/sops/age/keys.txt by default):
+nix run .#vaultwarden-recover -- export --sops-file sops/machines/pp-router1.yaml
+
+# On pp-ms1 (YubiKey):
+SOPS_AGE_KEY_FILE=~/.config/sops/age/yubikey-identity.txt \
+  nix run .#vaultwarden-recover -- export --sops-file sops/machines/pp-router1.yaml
+```
+
+Add `--strip-2fa` if your Vaultwarden account uses domain-bound WebAuthn/passkey 2FA that will not match `127.0.0.1` (this clears `twofactor` rows only inside the temporary restored copy; your vault data remains encrypted under your master password).
+
+If SOPS and the dotfiles checkout are unavailable, pass plaintext credentials from your emergency sheet instead:
+
+```bash
+nix run .#vaultwarden-recover -- export \
+  --host pp-router1 \
+  --rclone-config ./rclone.conf \
+  --restic-password-file ./restic-password
+```
+
+### Modes and options
+
+- **`export` (default recovery workflow)**: Logs in interactively via `bw` against `http://127.0.0.1:8222`, writes password-protected `encrypted_json` files (`personal.json` plus one `org-<name>-<id>.json` per organization) into `./vaultwarden-export-<timestamp>/`, copies restored `attachments/` alongside them (unless `--skip-attachments`), logs out, and deletes the temporary workspace. Use `--format json` or `--format csv` only when plaintext output is required.
+- **`serve`**: Starts local `vaultwarden` on `http://127.0.0.1:8222` until `Ctrl-C`. On Linux, the nixpkgs Web Vault is bundled automatically; on macOS, `serve` runs API-only by default (connect Bitwarden Desktop, browser extension, or `bw config server http://127.0.0.1:8222`) unless `--web-vault-dir` is supplied.
+- **`stage --out-dir <dir>`**: Restores, verifies SQLite, scrubs `config.json`, and writes the ready-to-run data directory without starting `vaultwarden` — useful when moving Vaultwarden to another self-hosted NixOS host.
+
+### Importing back into Bitwarden Cloud
+
+1. `export` defaults to **password-protected** `encrypted_json`, which imports directly into a fresh or existing `bitwarden.com` account (Bitwarden's "account-restricted" encrypted JSON does not work across different accounts/servers, so keep the prompt-supplied encryption password).
+2. Import `personal.json` into your personal vault and each `org-*.json` into its target organization vault separately.
+3. Bitwarden JSON exports exclude file attachments; re-attach any needed files from the exported `attachments/` directory manually.
+
+### Emergency sheet
+
+Keep a printed offline copy of the bootstrap credentials that cannot live solely inside Vaultwarden:
+
+- Vaultwarden master password and 2FA recovery code
+- Google account password and backup verification codes (for the Drive OAuth/backup account)
+- `restic-gdrive-password` (or your YubiKey PIN plus the offline age recovery identity)
 
 ## Offline copy
 

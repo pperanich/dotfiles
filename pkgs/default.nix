@@ -21,4 +21,5 @@
   honcho-ai = pkgs.callPackage ./honcho-ai { };
   hermes-webhook-relay = pkgs.callPackage ./hermes-webhook-relay { };
   hermes-automation-scripts = pkgs.callPackage ./hermes-automation-scripts { };
+  vaultwarden-recover = pkgs.callPackage ./vaultwarden-recover { };
 }

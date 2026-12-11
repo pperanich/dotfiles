@@ -92,6 +92,14 @@ _: {
             default = [ ];
             description = "Hosts or IPs Gitea webhooks are permitted to deliver to (security.ALLOWED_HOST_LIST).";
           };
+          egressMode = lib.mkOption {
+            type = lib.types.enum [
+              "lax"
+              "strict"
+            ];
+            default = "lax";
+            description = "Gitea egress policy when security.ALLOWED_HOST_LIST is set (lax restricts private hosts to the allowlist; strict restricts all hosts).";
+          };
         };
       };
 
@@ -131,6 +139,7 @@ _: {
             }
             // lib.optionalAttrs (cfg.webhook.allowedHostList != [ ]) {
               ALLOWED_HOST_LIST = lib.concatStringsSep "," cfg.webhook.allowedHostList;
+              EGRESS_MODE = cfg.webhook.egressMode;
             };
             # Bare `uses: actions/checkout@v4` resolves against github.com.
             actions = {

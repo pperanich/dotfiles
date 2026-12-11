@@ -3208,6 +3208,15 @@ Hosts or IPs Gitea webhooks are permitted to deliver to (security.ALLOWED_HOST_L
 - **Platform**: NixOS
 - **Declared in**: `modules/services/gitea.nix`
 
+#### `my.gitea.webhook.egressMode`
+
+Gitea egress policy when security.ALLOWED_HOST_LIST is set (lax restricts private hosts to the allowlist; strict restricts all hosts).
+
+- **Type**: `one of "lax", "strict"`
+- **Default**: `"lax"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
 ### `my.giteaRunner`
 
 #### `my.giteaRunner.androidSdkDir`

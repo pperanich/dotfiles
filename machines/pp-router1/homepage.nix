@@ -165,6 +165,12 @@ in
             desc = "Self-hosted git";
           }
           {
+            name = "Argo CD";
+            icon = "argo-cd";
+            sub = "argocd";
+            desc = "GitOps continuous delivery";
+          }
+          {
             name = "Hermes";
             icon = "sh-hermes-agent";
             sub = "hermes";

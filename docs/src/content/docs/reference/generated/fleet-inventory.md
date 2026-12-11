@@ -20,6 +20,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 
 | Domain | Service | Exposure | LAN Target | Public DNS / Tunnel | Blackbox Probe |
 | --- | --- | --- | --- | --- | --- |
+| `argocd.prestonperanich.com` | Argo CD (GitOps continuous delivery) | LAN + Tailnet (pp-ms1 split-horizon) | `10.0.0.50` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://argocd.prestonperanich.com/healthz` |
 | `audiobookshelf.prestonperanich.com` | Audiobookshelf (Audiobooks & podcasts) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://audiobookshelf.prestonperanich.com` |
 | `dav.prestonperanich.com` | Radicale (Calendar & contacts sync) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | - |
 | `docuseal.prestonperanich.com` | DocuSeal (Document signing) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://docuseal.prestonperanich.com` |

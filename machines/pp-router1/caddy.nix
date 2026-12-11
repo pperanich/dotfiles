@@ -115,6 +115,7 @@ in
         "scan" # scanservjs web UI (pp-nas1)
         "paperless" # document archive (pp-nas1)
         "docuseal" # document signing (pp-nas1)
+        "argocd" # GitOps continuous delivery (pp-ms1)
         "hermes" # coding coordinator (pp-ms1)
         "git-broker" # human-approved Git token broker (pp-nas1)
         "dav" # radicale caldav/carddav (pp-nas1)
@@ -288,6 +289,7 @@ in
         "${mkSub "git-broker"}" = mkNasProxy (mkSub "git-broker") "";
 
         # --- Mac Studio services (pp-ms1) ---
+        "${mkSub "argocd"}" = mkUpstreamTlsProxy ms1Host (mkSub "argocd") "";
         "${mkSub "hermes"}" = mkUpstreamTlsProxy ms1Host (mkSub "hermes") "";
 
         # --- Headscale control plane (public WAN :9443 via gray-cloud DDNS) ---

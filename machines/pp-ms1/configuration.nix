@@ -340,6 +340,34 @@ in
         }
       '';
       virtualHosts = {
+        "${mkSub "argocd"}" = {
+          # Bind strictly to LAN IP so isolated hermes UID cannot reach Caddy over 127.0.0.1:443.
+          listenAddresses = [ "10.0.0.50" ];
+          extraConfig = ''
+            header Strict-Transport-Security "max-age=31536000"
+            @webhook_path path /api/webhook
+            @webhook_allowed {
+              path /api/webhook
+              remote_ip 10.0.0.1
+              client_ip 10.0.0.1
+            }
+            handle @webhook_allowed {
+              reverse_proxy 127.0.0.1:30080 {
+                header_up X-Forwarded-For {client_ip}
+              }
+            }
+            handle @webhook_path {
+              respond "Forbidden" 403
+            }
+            handle {
+              reverse_proxy 127.0.0.1:30080 {
+                flush_interval -1
+                header_up X-Forwarded-For {client_ip}
+              }
+            }
+          '';
+        };
+
         "${mkSub "hermes"}" = {
           # Bind strictly to LAN IP so isolated hermes UID cannot reach Caddy over 127.0.0.1:443.
           listenAddresses = [ "10.0.0.50" ];

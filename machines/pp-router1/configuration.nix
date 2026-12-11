@@ -133,6 +133,7 @@ in
       enable = true;
       domain = mkSub "gitea";
       webhook.allowedHostList = [
+        (mkSub "argocd")
         (mkSub "hermes")
         "10.0.0.50"
       ];
@@ -183,6 +184,7 @@ in
         "https://${config.my.observability.grafana.hostname}"
         "https://${mkSub "home"}"
         "https://${config.my.vaultwarden.domain}"
+        "https://${mkSub "argocd"}/healthz"
         "https://${mkSub "hermes"}/api/status"
         "https://${mkSub "git-broker"}/login"
         # End-to-end probe of the public site through the Cloudflare tunnel
@@ -402,6 +404,7 @@ in
         ]
         # Split-horizon: LAN clients resolve pp-ms1 services directly to 10.0.0.50.
         ++ map (sub: "${mkSub sub}. A 10.0.0.50") [
+          "argocd"
           "hermes"
         ]
         # Router-terminated vhosts: public DNS is AAAA-only (the tailnet ULA) so

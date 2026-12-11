@@ -149,7 +149,13 @@ in
           "${pkgs.hermes-automation-scripts}/share/hermes-scripts/wiki-garden-check.py";
       };
       plugins = {
-        rex-cockpit = inputs.hermes-rex-cockpit;
+        # Copy only runtime plugin assets (exclude ui/, tests/, bin/, CI, and dev manifests).
+        rex-cockpit = pkgs.runCommand "hermes-plugin-rex-cockpit" { } ''
+          mkdir -p "$out"
+          for item in plugin.yaml __init__.py LICENSE README.md rex_cockpit dashboard desktop lua skills; do
+            cp -r "${inputs.hermes-rex-cockpit}/$item" "$out/$item"
+          done
+        '';
         # Preserve managed-env HONCHO_API_KEY on loopback URLs when AUTH_USE_AUTH=true.
         honcho = pkgs.runCommand "hermes-plugin-honcho" { } ''
           cp -r ${inputs.honcho}/hermes-plugin-honcho "$out"

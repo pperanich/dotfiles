@@ -145,7 +145,8 @@
             "/Users/${primaryUser}";
         userLaunchAgents = lib.filter (f: f.enable) (lib.attrValues config.environment.userLaunchAgents);
         userLaunchdVars = lib.mapAttrsToList (
-          name: value: "sudo --user=${primaryUserEsc} -- launchctl setenv ${name} '${value}'"
+          name: value:
+          "  launchctl asuser \"$primary_uid\" sudo --user=${primaryUserEsc} -- launchctl setenv ${lib.escapeShellArg name} ${lib.escapeShellArg (toString value)}"
         ) config.launchd.user.envVariables;
         userLaunchdActivation =
           target:
@@ -283,7 +284,13 @@
                         gui_active=1
                       fi
 
-                      ${lib.concatStringsSep "\n" userLaunchdVars}
+                      ${lib.optionalString (userLaunchdVars != [ ]) ''
+                        if [[ "$gui_active" -eq 1 ]]; then
+                        ${lib.concatStringsSep "\n" userLaunchdVars}
+                        else
+                          echo "gui/$primary_uid inactive; skipping launchctl setenv" >&2
+                        fi
+                      ''}
 
                       ${lib.optionalString (userLaunchAgents != [ ]) ''
                         sudo --user=${primaryUserEsc} -- mkdir -p ${lib.escapeShellArg "${primaryUserHome}/Library/LaunchAgents"}

@@ -23,5 +23,6 @@
   hermes-automation = pkgs.callPackage ./hermes-automation {
     inherit (inputs) uv2nix pyproject-nix pyproject-build-systems;
   };
+  hermes-fleet-policy = pkgs.callPackage ./hermes-fleet-policy { };
   vaultwarden-recover = pkgs.callPackage ./vaultwarden-recover { };
 }

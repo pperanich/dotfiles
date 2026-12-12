@@ -2690,6 +2690,14 @@ Automatically approve strictly read-only requests on allowlisted Gitea repos.
 - **Default**: `false`
 - **Declared in**: `modules/services/git-token-broker.nix`
 
+#### `my.gitTokenBroker.gitea.autoMergeRepos`
+
+Gitea repos (owner/name) where pull_requests:write leases may queue CI-gated squash auto-merges targeting integrationBranches.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Declared in**: `modules/services/git-token-broker.nix`
+
 #### `my.gitTokenBroker.gitea.baseUrl`
 
 HTTPS base URL of the Gitea instance.
@@ -2721,6 +2729,14 @@ Whether to enable lease-enforcing Gitea proxy backed by broker bot credentials.
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
+- **Declared in**: `modules/services/git-token-broker.nix`
+
+#### `my.gitTokenBroker.gitea.integrationBranches`
+
+Integration branch names (e.g. dev) blocked from direct pushes and eligible for guarded PR auto-merge on opted-in repos.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
 - **Declared in**: `modules/services/git-token-broker.nix`
 
 #### `my.gitTokenBroker.gitea.protectedBranches`

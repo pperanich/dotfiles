@@ -1,0 +1,61 @@
+"""Hermes Agent plugin entrypoint for fleet-policy."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+if __package__:
+    from .fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
+    from .fleet_policy.merge_tool import (
+        MERGE_TOOL_SCHEMA,
+        handle_gitea_queue_integration_merge,
+        is_merge_allowed_for_active_profile,
+    )
+else:
+    from fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
+    from fleet_policy.merge_tool import (
+        MERGE_TOOL_SCHEMA,
+        handle_gitea_queue_integration_merge,
+        is_merge_allowed_for_active_profile,
+    )
+
+_LOG = logging.getLogger(__name__)
+
+
+def _register_section_idempotent(ctx: Any, section_id: str, content_fn: Any) -> None:
+    fn = getattr(ctx, "register_system_prompt_section", None)
+    if not callable(fn):
+        _LOG.debug("fleet-policy: PluginContext lacks register_system_prompt_section")
+        return
+    try:
+        fn(section_id, content_fn, position="after_memory", max_chars=MAX_SECTION_CHARS)
+    except ValueError as exc:
+        if "already registered" not in str(exc).lower():
+            raise
+
+
+def register(ctx: Any) -> None:
+    """Register live shared policy prompt sections and critic-scoped Gitea merge tool."""
+    cfg = getattr(ctx, "config", None)
+    configured_dir = str(cfg.get("policies_dir") or "").strip() if isinstance(cfg, Mapping) else ""
+
+    def _common(session_info: Mapping[str, Any]) -> str:
+        pdir = resolve_policies_dir(configured_dir or None)
+        return render_common_section(session_info, policies_dir=pdir) or ""
+
+    def _role(session_info: Mapping[str, Any]) -> str:
+        pdir = resolve_policies_dir(configured_dir or None)
+        return render_role_section(session_info, policies_dir=pdir) or ""
+
+    _register_section_idempotent(ctx, "fleet-policy.common", _common)
+    _register_section_idempotent(ctx, "fleet-policy.role", _role)
+
+    ctx.register_tool(
+        name="gitea_queue_integration_merge",
+        toolset="fleet_merge",
+        schema=MERGE_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_gitea_queue_integration_merge(params),
+        check_fn=is_merge_allowed_for_active_profile,
+    )

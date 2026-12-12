@@ -46,3 +46,5 @@ hm-nix-direnv.sh
 /docs/node_modules/
 /docs/dist/
 /docs/.astro/
+__pycache__/
+*.py[cod]

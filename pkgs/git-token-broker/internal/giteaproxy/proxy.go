@@ -18,13 +18,14 @@ var numericSegment = regexp.MustCompile(`^[0-9]+$`)
 
 // Lease represents an active, unexpired Gitea broker grant bound to one repository and permission set.
 type Lease struct {
-	Repo             string
-	Permissions      map[string]string
-	ExpiresAt        time.Time
-	RequesterID      string
-	BranchGuard      bool
-	ProtectedRefs    []string
-	DenyBranchDelete bool
+	Repo                  string
+	Permissions           map[string]string
+	ExpiresAt             time.Time
+	RequesterID           string
+	BranchGuard           bool
+	ProtectedRefs         []string
+	AutoMergeBaseBranches []string
+	DenyBranchDelete      bool
 }
 
 // LookupFunc resolves a broker-local proxy token to its currently active Lease.
@@ -122,6 +123,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isAPI && isArtifactZipPath(r.URL.Path, lease.Repo) {
 		p.serveArtifactZip(w, r)
 		return
+	}
+	if isAPI && r.Method == http.MethodPost {
+		if prNum, ok := isPullMergePath(r.URL.Path, lease.Repo); ok {
+			p.serveIntegrationMerge(w, r, lease, prNum)
+			return
+		}
 	}
 	if isAPI && r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, maxAPIBodyBytes)
@@ -419,6 +426,9 @@ func authorizePullsAPI(method, tail string, lease Lease) error {
 				return nil
 			}
 		case "merge":
+			if method == http.MethodPost && len(lease.AutoMergeBaseBranches) > 0 {
+				return nil
+			}
 			return fmt.Errorf("merging pull requests via broker lease is forbidden")
 		}
 	}

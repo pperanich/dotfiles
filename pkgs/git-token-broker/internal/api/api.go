@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -79,9 +78,10 @@ func NewRequesterHandler(cfg *config.Config, st *store.Store) http.Handler {
 			req = approved
 		case config.AutoApproveBranchPR:
 			opts := store.ApproveOptions{
-				BranchGuard:       true,
-				ProtectedBranches: slices.Clone(cfg.Gitea.ProtectedBranches),
-				DenyBranchDelete:  cfg.Gitea.DenyBranchDeleteEnabled(),
+				BranchGuard:           true,
+				ProtectedBranches:     cfg.Gitea.PushProtectedBranches(),
+				AutoMergeBaseBranches: cfg.Gitea.AutoMergeBaseBranchesForRepo(req.Repo),
+				DenyBranchDelete:      cfg.Gitea.DenyBranchDeleteEnabled(),
 			}
 			approved, err := st.ApproveWithOptions(r.Context(), req.ID, nil, req.RequestedTTLSec, "auto-approved non-main branch push / PR policy", "policy:auto-approve-branch-pr", opts)
 			if err != nil {

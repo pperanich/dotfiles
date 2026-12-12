@@ -255,6 +255,16 @@ let
           ];
           description = "Branch names protected from auto-approved Gitea pushes (case-insensitive refs/heads/<name>).";
         };
+        integrationBranches = mkOption {
+          type = types.listOf types.str;
+          default = [ ];
+          description = "Integration branch names (e.g. dev) blocked from direct pushes and eligible for guarded PR auto-merge on opted-in repos.";
+        };
+        autoMergeRepos = mkOption {
+          type = types.listOf types.str;
+          default = [ ];
+          description = "Gitea repos (owner/name) where pull_requests:write leases may queue CI-gated squash auto-merges targeting integrationBranches.";
+        };
         autoApproveBranchPush = mkOption {
           type = types.bool;
           default = false;
@@ -362,6 +372,8 @@ let
           allowed_permissions = cfg.gitea.allowedPermissions;
           auto_approve_read = cfg.gitea.autoApproveRead;
           protected_branches = cfg.gitea.protectedBranches;
+          integration_branches = cfg.gitea.integrationBranches;
+          auto_merge_repos = cfg.gitea.autoMergeRepos;
           auto_approve_branch_push = cfg.gitea.autoApproveBranchPush;
           auto_approve_pull_requests = cfg.gitea.autoApprovePullRequests;
           auto_approve_deny_branch_delete = cfg.gitea.autoApproveDenyBranchDelete;
@@ -419,6 +431,24 @@ let
         assertion =
           (!cfg.gitea.enable) || (!cfg.gitea.autoApproveBranchPush) || (cfg.gitea.protectedBranches != [ ]);
         message = "my.gitTokenBroker.gitea.autoApproveBranchPush requires a non-empty protectedBranches list.";
+      }
+      {
+        assertion =
+          (!cfg.gitea.enable)
+          || (cfg.gitea.autoMergeRepos == [ ])
+          || (
+            cfg.gitea.integrationBranches != [ ]
+            && builtins.all (r: builtins.elem r cfg.gitea.allowedRepos) cfg.gitea.autoMergeRepos
+          );
+        message = "my.gitTokenBroker.gitea.autoMergeRepos requires non-empty integrationBranches and every repo in allowedRepos.";
+      }
+      {
+        assertion =
+          (!cfg.gitea.enable)
+          || !(builtins.any (
+            ib: builtins.any (pb: lib.toLower ib == lib.toLower pb) cfg.gitea.protectedBranches
+          ) cfg.gitea.integrationBranches);
+        message = "my.gitTokenBroker.gitea.integrationBranches must not overlap protectedBranches.";
       }
       {
         assertion =

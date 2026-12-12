@@ -65,15 +65,17 @@ type Request struct {
 	RequesterUID         uint32            `json:"requester_uid,omitempty"`
 	RequesterID          string            `json:"requester_id,omitempty"`
 	DecidedBy            string            `json:"decided_by,omitempty"`
-	BranchGuard          bool              `json:"branch_guard,omitempty"`
-	ProtectedBranches    []string          `json:"protected_branches,omitempty"`
-	DenyBranchDelete     bool              `json:"deny_branch_delete,omitempty"`
+	BranchGuard           bool              `json:"branch_guard,omitempty"`
+	ProtectedBranches     []string          `json:"protected_branches,omitempty"`
+	AutoMergeBaseBranches []string          `json:"auto_merge_base_branches,omitempty"`
+	DenyBranchDelete      bool              `json:"deny_branch_delete,omitempty"`
 }
 
 type ApproveOptions struct {
-	BranchGuard       bool
-	ProtectedBranches []string
-	DenyBranchDelete  bool
+	BranchGuard           bool
+	ProtectedBranches     []string
+	AutoMergeBaseBranches []string
+	DenyBranchDelete      bool
 }
 
 type AuditEvent struct {
@@ -281,13 +283,14 @@ func (s *Store) LookupProxyLease(rawToken string) (giteaproxy.Lease, bool) {
 		}
 	}
 	return giteaproxy.Lease{
-		Repo:             r.Repo,
-		Permissions:      cloneMap(r.ApprovedPermissions),
-		ExpiresAt:        *r.ExpiresAt,
-		RequesterID:      r.RequesterID,
-		BranchGuard:      r.BranchGuard,
-		ProtectedRefs:    protRefs,
-		DenyBranchDelete: r.DenyBranchDelete,
+		Repo:                  r.Repo,
+		Permissions:           cloneMap(r.ApprovedPermissions),
+		ExpiresAt:             *r.ExpiresAt,
+		RequesterID:           r.RequesterID,
+		BranchGuard:           r.BranchGuard,
+		ProtectedRefs:         protRefs,
+		AutoMergeBaseBranches: slices.Clone(r.AutoMergeBaseBranches),
+		DenyBranchDelete:      r.DenyBranchDelete,
 	}, true
 }
 
@@ -448,6 +451,7 @@ func (s *Store) ApproveWithOptions(ctx context.Context, id string, approvedPerms
 	r.DecidedBy = actor
 	r.BranchGuard = opts.BranchGuard
 	r.ProtectedBranches = slices.Clone(opts.ProtectedBranches)
+	r.AutoMergeBaseBranches = slices.Clone(opts.AutoMergeBaseBranches)
 	r.DenyBranchDelete = opts.DenyBranchDelete
 
 	if err := s.persistLocked(); err != nil {
@@ -832,5 +836,6 @@ func cloneRequest(r *Request) *Request {
 	cp.RequestedPermissions = cloneMap(r.RequestedPermissions)
 	cp.ApprovedPermissions = cloneMap(r.ApprovedPermissions)
 	cp.ProtectedBranches = slices.Clone(r.ProtectedBranches)
+	cp.AutoMergeBaseBranches = slices.Clone(r.AutoMergeBaseBranches)
 	return &cp
 }

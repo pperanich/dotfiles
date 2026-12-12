@@ -93,6 +93,8 @@ type GiteaConfig struct {
 	AllowedPermissions          map[string][]string `json:"allowed_permissions"`
 	AutoApproveRead             bool                `json:"auto_approve_read,omitempty"`
 	ProtectedBranches           []string            `json:"protected_branches,omitempty"`
+	IntegrationBranches         []string            `json:"integration_branches,omitempty"`
+	AutoMergeRepos              []string            `json:"auto_merge_repos,omitempty"`
 	AutoApproveBranchPush       bool                `json:"auto_approve_branch_push,omitempty"`
 	AutoApprovePullRequests     bool                `json:"auto_approve_pull_requests,omitempty"`
 	AutoApproveDenyBranchDelete *bool               `json:"auto_approve_deny_branch_delete,omitempty"`
@@ -114,6 +116,33 @@ func (g *GiteaConfig) ProtectedRefList() []string {
 		refs = append(refs, "refs/heads/"+b)
 	}
 	return refs
+}
+
+// PushProtectedBranches returns protected branches plus integration branches so direct pushes to dev are blocked.
+func (g *GiteaConfig) PushProtectedBranches() []string {
+	if g == nil {
+		return nil
+	}
+	out := make([]string, 0, len(g.ProtectedBranches)+len(g.IntegrationBranches))
+	seen := make(map[string]bool, len(g.ProtectedBranches)+len(g.IntegrationBranches))
+	for _, list := range [][]string{g.ProtectedBranches, g.IntegrationBranches} {
+		for _, b := range list {
+			k := strings.ToLower(b)
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, b)
+			}
+		}
+	}
+	return out
+}
+
+// AutoMergeBaseBranchesForRepo returns integration base branches eligible for guarded PR auto-merge on repo.
+func (g *GiteaConfig) AutoMergeBaseBranchesForRepo(repo string) []string {
+	if g == nil || len(g.IntegrationBranches) == 0 || !slices.Contains(g.AutoMergeRepos, repo) {
+		return nil
+	}
+	return slices.Clone(g.IntegrationBranches)
 }
 
 type AutoApproveKind string
@@ -225,11 +254,34 @@ func (c *Config) NormalizeAndValidate() error {
 				return fmt.Errorf("invalid gitea allowed_repo %q", r)
 			}
 		}
-		normProt, err := normalizeProtectedBranches(c.Gitea.ProtectedBranches)
+		normProt, err := normalizeBranchNames("protected_branches", c.Gitea.ProtectedBranches)
 		if err != nil {
 			return err
 		}
 		c.Gitea.ProtectedBranches = normProt
+		normInt, err := normalizeBranchNames("integration_branches", c.Gitea.IntegrationBranches)
+		if err != nil {
+			return err
+		}
+		c.Gitea.IntegrationBranches = normInt
+		for _, ib := range c.Gitea.IntegrationBranches {
+			for _, pb := range c.Gitea.ProtectedBranches {
+				if strings.EqualFold(ib, pb) {
+					return fmt.Errorf("gitea integration_branches entry %q overlaps protected_branches", ib)
+				}
+			}
+		}
+		for _, r := range c.Gitea.AutoMergeRepos {
+			if !IsValidRepo(r) {
+				return fmt.Errorf("invalid gitea auto_merge_repos entry %q", r)
+			}
+			if !slices.Contains(c.Gitea.AllowedRepos, r) {
+				return fmt.Errorf("gitea auto_merge_repos entry %q is not in allowed_repos", r)
+			}
+		}
+		if len(c.Gitea.AutoMergeRepos) > 0 && len(c.Gitea.IntegrationBranches) == 0 {
+			return fmt.Errorf("gitea.auto_merge_repos requires at least one integration_branches entry")
+		}
 		if c.Gitea.AutoApproveBranchPush && len(c.Gitea.ProtectedBranches) == 0 {
 			return fmt.Errorf("gitea.auto_approve_branch_push requires at least one protected branch")
 		}
@@ -476,7 +528,7 @@ func (c *Config) AutoApprovePolicyForPrincipal(forgeName, repo string, perms map
 				if !c.Gitea.AutoApproveBranchPush || len(c.Gitea.ProtectedBranches) == 0 {
 					return AutoApproveNone
 				}
-				if isHumanGatedBranchHint(branchHint, c.Gitea.ProtectedBranches) {
+				if isHumanGatedBranchHint(branchHint, c.Gitea.PushProtectedBranches()) {
 					return AutoApproveNone
 				}
 			case "pull_requests":
@@ -496,7 +548,7 @@ func (c *Config) AutoApprovePolicyForPrincipal(forgeName, repo string, perms map
 	return AutoApproveBranchPR
 }
 
-func normalizeProtectedBranches(raw []string) ([]string, error) {
+func normalizeBranchNames(field string, raw []string) ([]string, error) {
 	out := make([]string, 0, len(raw))
 	seen := make(map[string]bool, len(raw))
 	for _, item := range raw {
@@ -504,7 +556,7 @@ func normalizeProtectedBranches(raw []string) ([]string, error) {
 		b = strings.TrimPrefix(b, "refs/heads/")
 		if b == "" || strings.HasPrefix(b, "refs/") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
 			strings.Contains(b, "..") || strings.Contains(b, "//") || strings.ContainsAny(b, " \t\r\n*?[~^:\\\x00\x7f") {
-			return nil, fmt.Errorf("invalid gitea protected_branches entry %q", item)
+			return nil, fmt.Errorf("invalid gitea %s entry %q", field, item)
 		}
 		key := strings.ToLower(b)
 		if !seen[key] {

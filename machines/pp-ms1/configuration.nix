@@ -177,6 +177,7 @@ in
             cp -r "${inputs.hermes-rex-cockpit}/$item" "$out/$item"
           done
         '';
+        fleet-policy = pkgs.hermes-fleet-policy;
         # Preserve managed-env HONCHO_API_KEY on loopback URLs when AUTH_USE_AUTH=true.
         honcho = pkgs.runCommand "hermes-plugin-honcho" { } ''
           cp -r ${inputs.honcho}/hermes-plugin-honcho "$out"

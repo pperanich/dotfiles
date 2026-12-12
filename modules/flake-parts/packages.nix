@@ -16,6 +16,7 @@
           webos-tv
           git-token-broker
           hermes-automation
+          hermes-fleet-policy
           vaultwarden-recover
           ;
       }

@@ -282,6 +282,10 @@ in
           "main"
           "master"
         ];
+        integrationBranches = [ "dev" ];
+        autoMergeRepos = [
+          "pperanich/ferro"
+        ];
         autoApproveDenyBranchDelete = true;
         allowedRepos = [
           "pperanich/feed-me"

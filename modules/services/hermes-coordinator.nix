@@ -1059,6 +1059,17 @@ in
                         /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg stamp}
                         /bin/chmod 0644 ${lib.escapeShellArg stamp}
                       fi
+                      if [ -d ${lib.escapeShellArg "${hermesHome}/profiles"} ]; then
+                        for _pdir in ${lib.escapeShellArg "${hermesHome}/profiles"}/*; do
+                          [ -d "$_pdir" ] || continue
+                          /usr/bin/install -d -m 0755 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} "$_pdir/plugins"
+                          _plink="$_pdir/plugins/"${lib.escapeShellArg name}
+                          if [ -L "$_plink" ] || [ ! -e "$_plink" ]; then
+                            /bin/ln -sfn ${lib.escapeShellArg dst} "$_plink"
+                            /usr/sbin/chown -h ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} "$_plink"
+                          fi
+                        done
+                      fi
                     ''
                   ) cfg.plugins
                 )

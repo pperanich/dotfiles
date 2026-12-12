@@ -1,15 +1,17 @@
-#!/usr/bin/env python3
 """Deterministic GitHub release watcher for Hermes --monitor-script hash suppression."""
 
 from __future__ import annotations
 
-import json
-import os
+import argparse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-DEFAULT_REPOS = [
+from hermes_automation.config import HermesPaths, env_csv
+from hermes_automation.state import load_json_state, save_json_state
+
+DEFAULT_REPOS = (
     "NousResearch/hermes-agent",
     "juanfont/headscale",
     "stalwartlabs/stalwart",
@@ -18,13 +20,13 @@ DEFAULT_REPOS = [
     "0xPlaygrounds/rig",
     "redbadger/crux",
     "boltffi/boltffi",
-]
+)
 
 ATOM_NS = {"a": "http://www.w3.org/2005/Atom"}
 
 
 def parse_latest_release_atom(xml_bytes: bytes) -> tuple[str, str]:
-    """Return (tag_or_id, title) for the newest entry in a GitHub releases.atom feed."""
+    """Return ``(tag_or_id, title)`` for the newest entry in a GitHub releases.atom feed."""
     root = ET.fromstring(xml_bytes)
     entry = root.find("a:entry", ATOM_NS)
     if entry is None:
@@ -43,52 +45,51 @@ def fetch_atom(repo: str) -> bytes:
     url = f"https://github.com/{repo}/releases.atom"
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "hermes-upstream-releases-check/1.0", "Accept": "application/atom+xml"},
+        headers={
+            "User-Agent": "hermes-upstream-releases-check/1.0",
+            "Accept": "application/atom+xml",
+        },
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
         return resp.read()
 
 
 def collect_releases(
-    repos: list[str],
+    repos: Sequence[str],
     cache_path: Path,
-    fetcher=fetch_atom,
+    fetcher: Callable[[str], bytes] = fetch_atom,
 ) -> str:
-    """Return strictly deterministic sorted lines; falls back to cached line on transient HTTP error."""
-    cached: dict[str, str] = {}
-    if cache_path.is_file():
-        try:
-            data = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                cached = {str(k): str(v) for k, v in data.items()}
-        except Exception:
-            cached = {}
+    """Return strictly deterministic sorted lines, falling back to cache on transient HTTP errors."""
+    raw_cache, _ = load_json_state(cache_path)
+    cached: dict[str, str] = {str(k): str(v) for k, v in raw_cache.items()} if raw_cache is not None else {}
 
-    next_cache: dict[str, str] = dict(cached)
+    next_cache = dict(cached)
     lines: list[str] = []
     for repo in sorted(set(repos)):
         try:
-            xml_bytes = fetcher(repo)
-            tag, title = parse_latest_release_atom(xml_bytes)
+            tag, title = parse_latest_release_atom(fetcher(repo))
             line = f"{repo}: {tag}" if title == tag else f"{repo}: {tag} — {title}"
             next_cache[repo] = line
         except Exception:
             line = cached.get(repo, f"{repo}: unavailable")
         lines.append(line)
 
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(next_cache, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, cache_path)
+    save_json_state(cache_path, next_cache)
     return "\n".join(lines)
 
 
-def main() -> int:
-    env_repos = os.environ.get("HERMES_UPSTREAM_REPOS", "").strip()
-    repos = [r.strip() for r in env_repos.split(",") if r.strip()] if env_repos else DEFAULT_REPOS
-    hermes_home = Path(os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes")))
-    cache_path = hermes_home / "state" / "upstream-releases-cache.json"
-    print(collect_releases(repos, cache_path))
+def _build_parser() -> argparse.ArgumentParser:
+    return argparse.ArgumentParser(
+        prog="upstream-releases-check",
+        description="Emit deterministic upstream GitHub release lines for Hermes monitor-script diffing.",
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    _build_parser().parse_args(argv)
+    paths = HermesPaths.from_env()
+    repos = env_csv("HERMES_UPSTREAM_REPOS", DEFAULT_REPOS)
+    print(collect_releases(repos, paths.state_file("upstream-releases-cache.json")))
     return 0
 
 

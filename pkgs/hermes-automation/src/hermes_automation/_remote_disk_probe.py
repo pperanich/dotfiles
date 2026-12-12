@@ -1,0 +1,154 @@
+"""Standalone stdlib-only remote disk probe executed on remote Rex worker hosts."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+GIB = 1024**3
+MARKER = "__DISK_JSON__"
+_IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build"})
+
+
+def _du_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    try:
+        proc = subprocess.run(["du", "-sk", str(path)], capture_output=True, text=True, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    if proc.returncode == 0 and proc.stdout.strip():
+        return int(proc.stdout.split()[0]) * 1024
+    return 0
+
+
+def _worktree_latest_mtime(wt: Path) -> float:
+    try:
+        latest = wt.stat().st_mtime
+    except OSError:
+        return 0.0
+    try:
+        for entry in wt.iterdir():
+            if entry.name in _IGNORED_MTIME_DIRS:
+                continue
+            try:
+                mt = entry.stat().st_mtime
+                if mt > latest:
+                    latest = mt
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return latest
+
+
+def _is_cargo_target(target_dir: Path) -> bool:
+    return target_dir.is_dir() and (
+        (target_dir / "CACHEDIR.TAG").is_file()
+        or (target_dir / "debug").is_dir()
+        or (target_dir / "release").is_dir()
+    )
+
+
+def run_probe(
+    *,
+    host_id: str,
+    worktree_root: str,
+    auto_clean_days: float,
+    active_rex_blob: str = "",
+    active_ps_blob: str | None = None,
+    disk_path: str = "/",
+    extra_dirs: dict[str, str] | None = None,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    wt_root = Path(worktree_root)
+    now = time.time() if now_ts is None else now_ts
+    cleaned: list[dict[str, Any]] = []
+    if auto_clean_days > 0 and wt_root.is_dir():
+        ps_ok = active_ps_blob is not None
+        if active_ps_blob is None:
+            try:
+                ps_proc = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=False)
+                if ps_proc.returncode == 0:
+                    active_ps_blob = ps_proc.stdout
+                    ps_ok = True
+            except (OSError, subprocess.SubprocessError):
+                ps_ok = False
+
+        if ps_ok and active_ps_blob is not None:
+            cutoff = now - auto_clean_days * 86400.0
+            for wt in sorted(wt_root.iterdir()):
+                if not wt.is_dir():
+                    continue
+                if wt.name in active_rex_blob or str(wt) in active_rex_blob:
+                    continue
+                if wt.name in active_ps_blob or str(wt) in active_ps_blob:
+                    continue
+                mtime = _worktree_latest_mtime(wt)
+                target_dir = wt / "target"
+                if mtime > 0 and mtime <= cutoff and _is_cargo_target(target_dir):
+                    size_b = _du_bytes(target_dir)
+                    shutil.rmtree(target_dir, ignore_errors=True)
+                    cleaned.append({"worktree": wt.name, "reclaimed_gib": round(size_b / GIB, 2)})
+
+    usage = shutil.disk_usage(disk_path)
+    worktrees: list[dict[str, Any]] = []
+    wt_total = 0
+    if wt_root.is_dir():
+        for wt in sorted(wt_root.iterdir()):
+            if not wt.is_dir():
+                continue
+            sz = _du_bytes(wt)
+            wt_total += sz
+            worktrees.append(
+                {
+                    "name": wt.name,
+                    "size_gib": round(sz / GIB, 2),
+                    "age_days": round((now - _worktree_latest_mtime(wt)) / 86400.0, 1),
+                }
+            )
+    worktrees.sort(key=lambda item: item["size_gib"], reverse=True)
+
+    dirs_to_check = extra_dirs or {
+        "sccache": "/var/cache/feedme-sccache",
+        "cargo": str(Path.home() / ".cargo"),
+    }
+    extras: dict[str, float] = {}
+    for label, raw_path in dirs_to_check.items():
+        path = Path(raw_path)
+        if path.exists():
+            extras[label] = round(_du_bytes(path) / GIB, 2)
+
+    return {
+        "host": host_id,
+        "used_pct": round((usage.used / usage.total) * 100.0, 1) if usage.total else 0.0,
+        "used_gib": round(usage.used / GIB, 1),
+        "avail_gib": round(usage.free / GIB, 1),
+        "total_gib": round(usage.total / GIB, 1),
+        "worktrees_gib": round(wt_total / GIB, 2),
+        "worktrees": worktrees[:10],
+        "extras_gib": extras,
+        "cleaned_targets": cleaned,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    cfg = json.loads(args[0])
+    result = run_probe(
+        host_id=str(cfg["host_id"]),
+        worktree_root=str(cfg["worktree_root"]),
+        auto_clean_days=float(cfg.get("auto_clean_days", 7.0)),
+        active_rex_blob=str(cfg.get("active_rex_blob", "")),
+    )
+    print(MARKER + json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

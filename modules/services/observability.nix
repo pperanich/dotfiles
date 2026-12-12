@@ -1310,7 +1310,7 @@ _: {
                 Restart = "on-failure";
                 RestartSec = "5s";
                 LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.alerts.webhook.secretSecret}.path}";
-                ExecStart = "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay alertmanager-bridge --listen 127.0.0.1:${toString cfg.alerts.webhook.listenPort} --target-url ${lib.escapeShellArg cfg.alerts.webhook.targetUrl} --secret-file %d/webhook-secret";
+                ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay alertmanager-bridge --listen 127.0.0.1:${toString cfg.alerts.webhook.listenPort} --target-url ${lib.escapeShellArg cfg.alerts.webhook.targetUrl} --secret-file %d/webhook-secret";
               };
             };
           };

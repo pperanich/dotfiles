@@ -15,6 +15,7 @@
           webos-devmode-renew
           webos-tv
           git-token-broker
+          hermes-automation
           vaultwarden-recover
           ;
       }

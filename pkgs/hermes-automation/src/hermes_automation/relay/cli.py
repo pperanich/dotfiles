@@ -1,0 +1,78 @@
+"""CLI entrypoint for hermes-webhook-relay (NixOS bridges and host probes)."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
+
+from hermes_automation.relay.alertmanager import run_alertmanager_bridge
+from hermes_automation.relay.backup_audit import run_backup_audit
+from hermes_automation.relay.glitchtip import run_glitchtip_watch
+from hermes_automation.relay.mail import run_mail_bridge
+from hermes_automation.relay.paperless import MAX_PAPERLESS_CONTENT_CHARS, run_paperless_digest
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="hermes-webhook-relay",
+        description="Signed HTTP/SMTP webhook bridges and host-side probes for Hermes.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    am = sub.add_parser("alertmanager-bridge", help="Run loopback Alertmanager HTTP -> HMAC bridge.")
+    am.add_argument("--listen", default="127.0.0.1:9097")
+    am.add_argument("--target-url", required=True)
+    am.add_argument("--secret-file", required=True)
+
+    mb = sub.add_parser("mail-bridge", help="Run SMTP ingress -> HMAC webhook bridge for Stalwart.")
+    mb.add_argument("--listen", action="append", default=[])
+    mb.add_argument("--target-url", required=True)
+    mb.add_argument("--secret-file", required=True)
+
+    pd = sub.add_parser("paperless-digest", help="Forward newly scanned Paperless documents to Hermes.")
+    pd.add_argument("--paperless-url", default="http://127.0.0.1:28981")
+    pd.add_argument("--host-header", default="")
+    pd.add_argument("--token-file", required=True)
+    pd.add_argument("--target-url", required=True)
+    pd.add_argument("--secret-file", required=True)
+    pd.add_argument("--state-file", required=True)
+    pd.add_argument("--lookback-hours", type=int, default=26)
+    pd.add_argument("--max-content-chars", type=int, default=MAX_PAPERLESS_CONTENT_CHARS)
+
+    gw = sub.add_parser("glitchtip-watch", help="Forward new or spiking GlitchTip issues to Hermes.")
+    gw.add_argument("--glitchtip-url", default="http://127.0.0.1:8180")
+    gw.add_argument("--host-header", default="")
+    gw.add_argument("--org-slug", default="")
+    gw.add_argument("--token-file", required=True)
+    gw.add_argument("--target-url", required=True)
+    gw.add_argument("--secret-file", required=True)
+    gw.add_argument("--state-file", required=True)
+
+    ba = sub.add_parser("backup-audit", help="Audit systemd backup units, dump files, and disk space.")
+    ba.add_argument("--host-label", required=True)
+    ba.add_argument("--unit", action="append", default=[])
+    ba.add_argument("--fresh-glob", action="append", default=[])
+    ba.add_argument("--disk-path", action="append", default=[])
+    ba.add_argument("--max-unit-age-hours", type=float, default=30.0)
+    ba.add_argument("--target-url", required=True)
+    ba.add_argument("--secret-file", required=True)
+    ba.add_argument("--always-send", action="store_true")
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "alertmanager-bridge":
+        return run_alertmanager_bridge(args)
+    if args.command == "mail-bridge":
+        return run_mail_bridge(args)
+    if args.command == "paperless-digest":
+        return run_paperless_digest(args)
+    if args.command == "glitchtip-watch":
+        return run_glitchtip_watch(args)
+    return run_backup_audit(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

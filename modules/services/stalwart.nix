@@ -223,7 +223,7 @@ _: {
               Restart = "on-failure";
               RestartSec = "5s";
               LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.webhookIngress.secretSecret}.path}";
-              ExecStart = "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay mail-bridge ${listenFlags} --target-url ${lib.escapeShellArg cfg.webhookIngress.targetUrl} --secret-file %d/webhook-secret";
+              ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay mail-bridge ${listenFlags} --target-url ${lib.escapeShellArg cfg.webhookIngress.targetUrl} --secret-file %d/webhook-secret";
             };
           };
       };

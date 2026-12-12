@@ -18,6 +18,7 @@
           pkgs.age
           pkgs.age-plugin-yubikey
           pkgs.bun
+          pkgs.uv
 
           # Deployment & activation ergonomics
           pkgs.deploy-rs

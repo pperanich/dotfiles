@@ -145,7 +145,7 @@ _: {
             ProtectHome = true;
             ExecStart = lib.concatStringsSep " " (
               [
-                "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay"
+                "${pkgs.hermes-automation}/bin/hermes-webhook-relay"
                 "glitchtip-watch"
                 "--glitchtip-url"
                 (lib.escapeShellArg gt.glitchtipUrl)
@@ -197,7 +197,7 @@ _: {
             ProtectHome = true;
             ExecStart = lib.concatStringsSep " " (
               [
-                "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay"
+                "${pkgs.hermes-automation}/bin/hermes-webhook-relay"
                 "backup-audit"
                 "--host-label"
                 (lib.escapeShellArg ba.hostLabel)

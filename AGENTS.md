@@ -7,7 +7,7 @@ Guidelines for AI agents working in this Nix-based dotfiles repository.
 ### Primary Commands
 
 ```bash
-# Enter development shell (treefmt, sops, ssh-to-age, age-plugin-yubikey, bun, deploy-rs, nh, home-manager)
+# Enter development shell (treefmt, sops, ssh-to-age, age-plugin-yubikey, bun, uv, deploy-rs, nh, home-manager)
 nix develop
 
 # Format all files (Nix, JSON, YAML, Shell, Lua)
@@ -63,7 +63,7 @@ nh darwin build . -H pp-ms1
 
 # Evaluation checks (Linux closures build on their targets, not on the Mac)
 nix flake check --no-build
-nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval,install-script-test,claude-skills-linked,antigravity-skills-linked,docs-reference-fresh,docs-hygiene}
+nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval,install-script-test,hermes-automation-test,claude-skills-linked,antigravity-skills-linked,docs-reference-fresh,docs-hygiene}
 ```
 
 Deploy nodes are defined in `modules/flake-parts/deploy.nix`. `pp-rpi1` is powered off until it is re-imaged, so it has no node; its configuration still evaluates. `docs-reference-fresh` verifies `docs/src/content/docs/reference/generated/` matches `bin/gen-docs-reference.sh` (without evaluating `pp-nas1` or `feed-me`); `docs-hygiene` validates `docs/scripts/check-docs.mjs` in sandboxed `bun`.

@@ -132,7 +132,7 @@ _: {
             ProtectSystem = "strict";
             ProtectHome = true;
             ExecStart = lib.concatStringsSep " " [
-              "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay"
+              "${pkgs.hermes-automation}/bin/hermes-webhook-relay"
               "paperless-digest"
               "--paperless-url"
               "http://${cfg.address}:${toString cfg.port}"

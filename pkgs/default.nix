@@ -2,6 +2,7 @@
 # You can build them using 'nix build .#example' or (legacy) 'nix-build -A example'
 {
   pkgs ? (import ../nixpkgs.nix) { },
+  inputs ? { },
 }:
 {
   # example = pkgs.callPackage ./example { };
@@ -19,7 +20,8 @@
   git-token-broker = pkgs.callPackage ./git-token-broker { };
   restic-gdrive-darwin = pkgs.callPackage ./restic-gdrive-darwin { };
   honcho-ai = pkgs.callPackage ./honcho-ai { };
-  hermes-webhook-relay = pkgs.callPackage ./hermes-webhook-relay { };
-  hermes-automation-scripts = pkgs.callPackage ./hermes-automation-scripts { };
+  hermes-automation = pkgs.callPackage ./hermes-automation {
+    inherit (inputs) uv2nix pyproject-nix pyproject-build-systems;
+  };
   vaultwarden-recover = pkgs.callPackage ./vaultwarden-recover { };
 }

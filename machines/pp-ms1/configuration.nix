@@ -12,7 +12,7 @@ let
 in
 {
   imports = [
-    inputs.feed-me.darwinModules.feedmeNonprod
+    inputs.feed-me.darwinModules.proxy
   ]
   ++ (with modules.darwin; [
     # Core system configuration
@@ -388,7 +388,7 @@ in
     };
   };
 
-  services.feedmeNonprod = {
+  services.feedme.proxy = {
     enable = true;
     argocd = {
       domain = mkSub "argocd";

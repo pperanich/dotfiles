@@ -13,7 +13,7 @@ in
   imports = [
     ./disko.nix
     inputs.nixos-facter-modules.nixosModules.facter
-    inputs.feed-me.nixosModules.feedmeOps
+    inputs.feed-me.nixosModules.ops
   ]
   ++ (with modules.nixos; [
     # Core system configuration
@@ -322,7 +322,7 @@ in
         "postgresql"
         "redis-.*"
       ]
-      ++ config.services.feedmeOps.systemdUnits;
+      ++ config.services.feedme.ops.systemdUnits;
     };
 
     caddyLogShipping = {
@@ -729,7 +729,7 @@ in
   };
 
   # FeedMe self-hosted GlitchTip + Prometheus/Loki/Grafana ops stack.
-  services.feedmeOps = {
+  services.feedme.ops = {
     enable = true;
     dataDir = "/tank/appdata/feedme";
     backupDir = "/tank/backups/feedme-glitchtip";

@@ -18,7 +18,7 @@ in
     ./printing.nix
     ./homepage.nix
     inputs.nixos-facter-modules.nixosModules.facter
-    inputs.feed-me.nixosModules.feedmeRouter
+    inputs.feed-me.nixosModules.router
   ]
   ++ (with modules.nixos; [
     # Core system configuration
@@ -667,7 +667,7 @@ in
   };
 
   services = {
-    feedmeRouter = {
+    feedme.router = {
       enable = true;
       argocd = {
         domain = mkSub "argocd";

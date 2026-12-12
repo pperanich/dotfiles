@@ -1,5 +1,5 @@
 # Homepage dashboard — landing page for all internal services.
-# External modules (for example inputs.feed-me.nixosModules.feedmeRouter) add
+# External modules (for example inputs.feed-me.nixosModules.router) add
 # their own groups or entries via my.homepage.groups.
 { lib, ... }:
 let

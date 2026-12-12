@@ -8,6 +8,7 @@ _: {
     {
       config,
       lib,
+      pkgs,
       ...
     }:
     let
@@ -56,6 +57,30 @@ _: {
           default = false;
           description = "Open the firewall for the paperless web server";
         };
+
+        webhookDigest = {
+          enable = lib.mkEnableOption "scheduled signed webhook digest of newly added Paperless documents";
+          targetUrl = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Hermes webhook URL receiving newly scanned Paperless document digests.";
+          };
+          secretSecret = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "SOPS secret key holding the shared HMAC webhook secret.";
+          };
+          apiTokenSecret = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "SOPS secret key holding a read-only Paperless DRF API token.";
+          };
+          onCalendar = lib.mkOption {
+            type = lib.types.str;
+            default = "*-*-* 19:00:00";
+            description = "Systemd OnCalendar schedule for the daily Paperless digest.";
+          };
+        };
       };
 
       config = {
@@ -70,7 +95,70 @@ _: {
               `passwordFile = config.sops.secrets.paperless-admin-pass.path;`.
             '';
           }
+          {
+            assertion =
+              (!cfg.webhookDigest.enable)
+              || (
+                cfg.webhookDigest.targetUrl != null
+                && cfg.webhookDigest.secretSecret != null
+                && cfg.webhookDigest.apiTokenSecret != null
+              );
+            message = "my.paperless.webhookDigest requires targetUrl, secretSecret, and apiTokenSecret.";
+          }
         ];
+
+        sops.secrets = lib.mkIf cfg.webhookDigest.enable {
+          ${cfg.webhookDigest.secretSecret} = { };
+          ${cfg.webhookDigest.apiTokenSecret} = { };
+        };
+
+        systemd.services.paperless-hermes-digest = lib.mkIf cfg.webhookDigest.enable {
+          description = "Signed daily digest of new Paperless documents for Hermes";
+          after = [
+            "network-online.target"
+            "paperless-web.service"
+          ];
+          wants = [ "network-online.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            DynamicUser = true;
+            StateDirectory = "paperless-hermes-digest";
+            LoadCredential = [
+              "webhook-secret:${config.sops.secrets.${cfg.webhookDigest.secretSecret}.path}"
+              "api-token:${config.sops.secrets.${cfg.webhookDigest.apiTokenSecret}.path}"
+            ];
+            NoNewPrivileges = true;
+            PrivateTmp = true;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            ExecStart = lib.concatStringsSep " " [
+              "${pkgs.hermes-webhook-relay}/bin/hermes-webhook-relay"
+              "paperless-digest"
+              "--paperless-url"
+              "http://${cfg.address}:${toString cfg.port}"
+              "--host-header"
+              (lib.escapeShellArg cfg.domain)
+              "--token-file"
+              "%d/api-token"
+              "--target-url"
+              (lib.escapeShellArg cfg.webhookDigest.targetUrl)
+              "--secret-file"
+              "%d/webhook-secret"
+              "--state-file"
+              "/var/lib/paperless-hermes-digest/state.json"
+            ];
+          };
+        };
+
+        systemd.timers.paperless-hermes-digest = lib.mkIf cfg.webhookDigest.enable {
+          description = "Daily Paperless new-document digest timer for Hermes";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = cfg.webhookDigest.onCalendar;
+            Persistent = true;
+            RandomizedDelaySec = "2m";
+          };
+        };
 
         services.paperless = {
           enable = true;

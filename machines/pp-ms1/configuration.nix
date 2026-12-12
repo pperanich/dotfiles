@@ -146,10 +146,25 @@ in
       };
       webhook.enable = true;
       profileScripts = {
-        ops."gitea-ci-watch.py" =
-          "${pkgs.hermes-automation-scripts}/share/hermes-scripts/gitea-ci-watch.py";
+        ops = {
+          "gitea-ci-watch.py" = "${pkgs.hermes-automation-scripts}/share/hermes-scripts/gitea-ci-watch.py";
+          "worker-disk-watch.py" =
+            "${pkgs.hermes-automation-scripts}/share/hermes-scripts/worker-disk-watch.py";
+          "hermes-hygiene-watch.py" =
+            "${pkgs.hermes-automation-scripts}/share/hermes-scripts/hermes-hygiene-watch.py";
+          "gitea-weekly-digest.py" =
+            "${pkgs.hermes-automation-scripts}/share/hermes-scripts/gitea-weekly-digest.py";
+          "upstream-releases-check.py" =
+            "${pkgs.hermes-automation-scripts}/share/hermes-scripts/upstream-releases-check.py";
+          "public-tls-watch.py" =
+            "${pkgs.hermes-automation-scripts}/share/hermes-scripts/public-tls-watch.py";
+        };
         gardener."wiki-garden-check.py" =
           "${pkgs.hermes-automation-scripts}/share/hermes-scripts/wiki-garden-check.py";
+        personal."morning-context.py" =
+          "${pkgs.hermes-automation-scripts}/share/hermes-scripts/morning-context.py";
+        critic."gitea-pr-critic.py" =
+          "${pkgs.hermes-automation-scripts}/share/hermes-scripts/gitea-pr-critic.py";
       };
       plugins = {
         # Copy only runtime plugin assets (exclude ui/, tests/, bin/, CI, and dev manifests).

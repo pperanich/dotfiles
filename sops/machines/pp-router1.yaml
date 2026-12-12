@@ -22,6 +22,7 @@ hermes-webhooks:
     alertmanager-secret: ENC[AES256_GCM,data:slTl2LuI/lC9cudNBbcjUfSkbUdCv2CbAnO5NOj3Ck8hsncWpMV1QLu7z/PKLXzlWGIjKpqD2gUwMkrQEp09SQ==,iv:vQY1vaJ+ODXxKmlLL+gR3yukBy6l6b/aBhkLzMfZf8E=,tag:+rRXbyOIt4qt23u021QFZA==,type:str]
     mail-secret: ENC[AES256_GCM,data:S61Bjbji9K82rjezsacjeCtE3BzrpMBZ4QebWmAbEsASUFbWDe6MtHF/6+oOVkSj7EjsRK9EoIJbdN5fzQzhpw==,iv:GS3CqnY4m19giOw3pUvOnd7wXhjFg9YH+nsRcrjZ+rY=,tag:7aUp/u8r35XIRXhrBJblkQ==,type:str]
     gitea-secret: ENC[AES256_GCM,data:/BFC6FvFjOriQv8m9wP1mpu/A3gugbCqJ9MpfgItNfQ/mDnZVFc7up9dUYytsveEbBNS3FIoBMYktMkA2h261w==,iv:1Z3/OZSdpWZzNuIjBgIu/xpRpxHeDBdAUmtVY2fpArU=,tag:2khjhnCFYMGqy6/Q/2ycCg==,type:str]
+    backup-audit-secret: ENC[AES256_GCM,data:mA0dC5FUAqw6S9Vd4aPCHA92QJ0UK+574C9IiNxf14moIpvmj41W2zI7aMTbKTYp6XGUnDm20aON99CwwNG4Fw==,iv:O4BALO/I0fMR/y6FcrZ0NDcIb5kTwSSK0ZY9JJcph4E=,tag:zn3sgU11M2M5G20Ot0mPgQ==,type:str]
 sops:
     age:
         - enc: |
@@ -62,7 +63,7 @@ sops:
             3RAJzE0u0pp+UvquUfx+2FyuazasfKJG7U4oGfB5ejI/lylCXZGOrg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1netgxhgrtxzn6dzxqdvfxdkhc53wcehtf47yyh5p3tedgllqgfrs5kdm73
-    lastmodified: "2026-12-10T01:09:20Z"
-    mac: ENC[AES256_GCM,data:5TUf/gj0D+F8NHS4GjDa0PGK/Yw8vqa6z0mLXHVtJ1MIlGEp9uJSeQeNC/7X6MVi1DZfFfXM9uvkDY1TnrWWX98r80Fx6g7XmGOUKpMug4/55TeG3JP7W2BOEKQ5gnWWYuZQOPlleIv7J7vq2qYuGBuwod/wPoYu77N/sUUx6to=,iv:BDsM++ax/Jb22XJ1jHYEXxaxXcmWJjATWl1UqahASL8=,tag:AQg2D8xR1/O8KckraryEnA==,type:str]
+    lastmodified: "2026-12-12T15:00:26Z"
+    mac: ENC[AES256_GCM,data:cDfZ7EgHI9WsOm3dhBGstoS5X7bKNceiQgSwwaljfzawJgIRPT3PO+aTWL7htFGdtGgas9vwR9/MOHojuqWs0K92j6Yb3Q/UB4Enj04Bj2DXQ/cZA+RLBYO61umgjyMAy0U4ZJbrkd2FiIseCWwRBRneIp2U6eyl/qBoiJ8wvNk=,iv:x4bA3oXEwzOqDB63BZGnk7vIGrL2HF1BN5MQTIFBUiY=,tag:7RSe18K9mz00qtcO7w4xLw==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

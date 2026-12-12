@@ -260,5 +260,250 @@ class TestMailBridge(unittest.TestCase):
         self.assertEqual(headers["x-webhook-signature-v2"], expected_sig)
 
 
+class TestPaperlessAndGlitchtipAndBackupAudit(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.secret_path = os.path.join(self.tmpdir.name, "secret")
+        self.token_path = os.path.join(self.tmpdir.name, "token")
+        with open(self.secret_path, "w", encoding="utf-8") as fh:
+            fh.write("probe-secret-789\n")
+        with open(self.token_path, "w", encoding="utf-8") as fh:
+            fh.write("tok-abc-123\n")
+        self.receiver = _RecordingReceiver()
+        self.recv_thread = threading.Thread(target=self.receiver.serve_forever, daemon=True)
+        self.recv_thread.start()
+
+    def tearDown(self) -> None:
+        self.receiver.shutdown()
+        self.receiver.server_close()
+        self.tmpdir.cleanup()
+
+    def test_paperless_digest_posts_new_docs_and_dedupes(self) -> None:
+        docs_payload = {
+            "results": [
+                {
+                    "id": 42,
+                    "title": "Electric Bill",
+                    "added": "2026-12-12T10:00:00Z",
+                    "created": "2026-12-10",
+                    "correspondent": 7,
+                    "document_type": 2,
+                    "tags": [9],
+                    "content": "Amount due $125.00 by Dec 20",
+                }
+            ]
+        }
+
+        class PaperlessMock(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                pass
+
+            def do_GET(self) -> None:
+                assert self.headers.get("Authorization") == "Token tok-abc-123"
+                assert self.headers.get("Host") == "paperless.example"
+                if self.path.startswith("/api/documents/"):
+                    body = json.dumps(docs_payload).encode()
+                elif self.path.startswith("/api/correspondents/"):
+                    body = json.dumps({"results": [{"id": 7, "name": "Power Co"}]}).encode()
+                elif self.path.startswith("/api/document_types/"):
+                    body = json.dumps({"results": [{"id": 2, "name": "Bill"}]}).encode()
+                elif self.path.startswith("/api/tags/"):
+                    body = json.dumps({"results": [{"id": 9, "name": "Utilities"}]}).encode()
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        mock_srv = ThreadingHTTPServer(("127.0.0.1", 0), PaperlessMock)
+        t = threading.Thread(target=mock_srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            state_file = os.path.join(self.tmpdir.name, "paperless.json")
+            target_url = f"http://127.0.0.1:{self.receiver.server_address[1]}/p/personal/webhooks/paperless"
+            argv = [
+                "paperless-digest",
+                "--paperless-url",
+                f"http://127.0.0.1:{mock_srv.server_address[1]}",
+                "--host-header",
+                "paperless.example",
+                "--token-file",
+                self.token_path,
+                "--target-url",
+                target_url,
+                "--secret-file",
+                self.secret_path,
+                "--state-file",
+                state_file,
+            ]
+            self.assertEqual(relay.main(argv), 0)
+            self.assertEqual(len(self.receiver.received), 1)
+            headers, raw = self.receiver.received[0]
+            self.assertEqual(headers["x-webhook-event"], "paperless_digest")
+            sent = json.loads(raw.decode("utf-8"))
+            self.assertEqual(sent["count"], 1)
+            self.assertEqual(sent["documents"][0]["correspondent"], "Power Co")
+            self.assertEqual(sent["documents"][0]["tags"], ["Utilities"])
+
+            # Second run with same doc ID skips POST cleanly.
+            self.assertEqual(relay.main(argv), 0)
+            self.assertEqual(len(self.receiver.received), 1)
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
+    def test_glitchtip_watch_bootstrap_new_and_spike(self) -> None:
+        current_issues = [
+            {
+                "id": "101",
+                "shortId": "FM-101",
+                "title": "Existing bug",
+                "culprit": "api.rs",
+                "level": "error",
+                "count": "3",
+                "project": {"slug": "feedme"},
+                "permalink": "https://glitchtip.example/issues/101",
+                "firstSeen": "2026-12-10T00:00:00Z",
+                "lastSeen": "2026-12-12T00:00:00Z",
+            }
+        ]
+        latest_event = {
+            "eventID": "ev-9",
+            "dateCreated": "2026-12-12T01:00:00Z",
+            "release": "v0.6.1",
+            "tags": [{"key": "environment", "value": "prod"}],
+            "entries": [
+                {
+                    "type": "exception",
+                    "data": {
+                        "values": [
+                            {
+                                "type": "Panic",
+                                "value": "boom",
+                                "stacktrace": {
+                                    "frames": [
+                                        {"filename": "src/main.rs", "lineNo": 42, "function": "handle"}
+                                    ]
+                                },
+                            }
+                        ]
+                    },
+                }
+            ],
+        }
+
+        class GlitchtipMock(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                pass
+
+            def do_GET(self) -> None:
+                assert self.headers.get("Authorization") == "Bearer tok-abc-123"
+                if self.path.startswith("/api/0/organizations/feedme/issues/"):
+                    body = json.dumps(current_issues).encode()
+                elif self.path.endswith("/events/latest/"):
+                    body = json.dumps(latest_event).encode()
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        mock_srv = ThreadingHTTPServer(("127.0.0.1", 0), GlitchtipMock)
+        t = threading.Thread(target=mock_srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            state_file = os.path.join(self.tmpdir.name, "glitchtip.json")
+            target_url = f"http://127.0.0.1:{self.receiver.server_address[1]}/p/feedme/webhooks/glitchtip"
+            argv = [
+                "glitchtip-watch",
+                "--glitchtip-url",
+                f"http://127.0.0.1:{mock_srv.server_address[1]}",
+                "--org-slug",
+                "feedme",
+                "--token-file",
+                self.token_path,
+                "--target-url",
+                target_url,
+                "--secret-file",
+                self.secret_path,
+                "--state-file",
+                state_file,
+            ]
+            # Bootstrap seeds existing issues silently.
+            self.assertEqual(relay.main(argv), 0)
+            self.assertEqual(len(self.receiver.received), 0)
+
+            # New issue + spike triggers signed webhook.
+            current_issues[0]["count"] = "10"
+            current_issues.append(
+                {
+                    "id": "102",
+                    "shortId": "FM-102",
+                    "title": "New crash",
+                    "culprit": "sync.rs",
+                    "level": "error",
+                    "count": "1",
+                    "project": {"slug": "feedme"},
+                    "permalink": "https://glitchtip.example/issues/102",
+                    "firstSeen": "2026-12-12T01:00:00Z",
+                    "lastSeen": "2026-12-12T01:00:00Z",
+                }
+            )
+            self.assertEqual(relay.main(argv), 0)
+            self.assertEqual(len(self.receiver.received), 1)
+            headers, raw = self.receiver.received[0]
+            self.assertEqual(headers["x-webhook-event"], "glitchtip_alert")
+            sent = json.loads(raw.decode("utf-8"))
+            self.assertEqual(sent["count"], 2)
+            triggers = {i["id"]: i["trigger"] for i in sent["issues"]}
+            self.assertEqual(triggers["102"], "new")
+            self.assertIn("spike", triggers["101"])
+            self.assertEqual(sent["issues"][0]["latest_event"]["release"], "v0.6.1")
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
+    def test_backup_audit_fresh_and_stale(self) -> None:
+        dump = os.path.join(self.tmpdir.name, "all.sql.zst")
+        with open(dump, "wb") as fh:
+            fh.write(b"backup-data")
+        now = 2_000_000_000.0
+        os.utime(dump, (now - 3600.0, now - 3600.0))
+
+        fake_disk = lambda _p: os.statvfs_result if False else type("U", (), {"total": 100 * 1024**3, "used": 40 * 1024**3, "free": 60 * 1024**3})()
+
+        healthy = relay.collect_backup_audit(
+            host_label="pp-nas1",
+            units=["restic.service"],
+            fresh_globs=[f"{self.tmpdir.name}:all.sql.*:26"],
+            disk_paths=[self.tmpdir.name],
+            max_unit_age_hours=30.0,
+            now_ts=now,
+            unit_inspector=lambda u: {"unit": u, "result": "success", "exit_ts": now - 7200.0},
+            disk_inspector=fake_disk,
+        )
+        self.assertTrue(healthy["ok"])
+        self.assertEqual(healthy["problems"], [])
+
+        stale = relay.collect_backup_audit(
+            host_label="pp-nas1",
+            units=["restic.service"],
+            fresh_globs=[f"{self.tmpdir.name}:all.sql.*:26"],
+            disk_paths=[self.tmpdir.name],
+            max_unit_age_hours=30.0,
+            now_ts=now,
+            unit_inspector=lambda u: {"unit": u, "result": "exit-code", "exit_ts": now - 40 * 3600.0},
+            disk_inspector=fake_disk,
+        )
+        self.assertFalse(stale["ok"])
+        self.assertTrue(any("exit-code" in p for p in stale["problems"]))
+
+
 if __name__ == "__main__":
     unittest.main()

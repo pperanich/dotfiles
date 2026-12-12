@@ -101,6 +101,23 @@ _: {
             description = "Gitea egress policy when security.ALLOWED_HOST_LIST is set (lax restricts private hosts to the allowlist; strict restricts all hosts).";
           };
         };
+        actions = {
+          artifactRetentionDays = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 14;
+            description = "Days to retain Gitea Actions artifacts before automatic cleanup.";
+          };
+          logRetentionDays = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 30;
+            description = "Days to retain Gitea Actions run logs before automatic cleanup.";
+          };
+          zombieTaskTimeout = lib.mkOption {
+            type = lib.types.str;
+            default = "10m";
+            description = "Timeout after which unresponsive running Gitea Actions tasks are marked zombie.";
+          };
+        };
       };
 
       config = lib.mkIf cfg.enable {
@@ -145,6 +162,9 @@ _: {
             actions = {
               ENABLED = true;
               DEFAULT_ACTIONS_URL = "github";
+              ARTIFACT_RETENTION_DAYS = cfg.actions.artifactRetentionDays;
+              LOG_RETENTION_DAYS = cfg.actions.logRetentionDays;
+              ZOMBIE_TASK_TIMEOUT = cfg.actions.zombieTaskTimeout;
             };
             session.COOKIE_SECURE = true;
             log.LEVEL = "Warn";

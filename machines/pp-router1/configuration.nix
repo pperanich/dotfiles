@@ -65,6 +65,7 @@ in
 
     # Router-to-NAS Borg and the Google Drive tier
     backup
+    hermesHostProbes
   ]);
 
   my = {
@@ -291,6 +292,17 @@ in
     };
 
     smartMonitoring.enable = true;
+
+    hermesHostProbes.backupAudit = {
+      enable = true;
+      units = [
+        "borgbackup-job-remote.service"
+        "restic-backups-gdrive.service"
+      ];
+      diskPaths = [ "/" ];
+      targetUrl = "https://${mkSub "hermes"}/p/ops/webhooks/backup-audit";
+      secretSecret = "hermes-webhooks/backup-audit-secret";
+    };
 
     splitHorizonProxy.enable = true;
 

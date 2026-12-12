@@ -54,6 +54,7 @@ in
     # VPN (namespace mode — split tunneling for specific services)
     # protonvpn
     backup
+    hermesHostProbes
   ]);
 
   my = {
@@ -147,6 +148,40 @@ in
       consumptionDir = "/tank/scans/paperless";
       domain = mkSub "paperless";
       passwordFile = config.sops.secrets.paperless-admin-pass.path;
+      webhookDigest = {
+        enable = true;
+        targetUrl = "https://${mkSub "hermes"}/p/personal/webhooks/paperless";
+        secretSecret = "hermes-webhooks/paperless-secret";
+        apiTokenSecret = "hermes-webhooks/paperless-api-token";
+      };
+    };
+
+    hermesHostProbes = {
+      glitchtipWatch = {
+        enable = true;
+        hostHeader = "glitchtip.feedme.kitchen";
+        orgSlug = "feedme";
+        targetUrl = "https://${mkSub "hermes"}/p/feedme/webhooks/glitchtip";
+        secretSecret = "hermes-webhooks/glitchtip-secret";
+        apiTokenSecret = "hermes-webhooks/glitchtip-api-token";
+      };
+      backupAudit = {
+        enable = true;
+        units = [
+          "restic-backups-gdrive.service"
+          "postgresqlBackup.service"
+          "feedme-glitchtip-pg-backup.service"
+        ];
+        freshGlobs = [
+          "/tank/backups/postgres:all.sql.*:26"
+        ];
+        diskPaths = [
+          "/"
+          "/tank"
+        ];
+        targetUrl = "https://${mkSub "hermes"}/p/ops/webhooks/backup-audit";
+        secretSecret = "hermes-webhooks/backup-audit-secret";
+      };
     };
 
     # Home Assistant — automation for the IoT VLAN

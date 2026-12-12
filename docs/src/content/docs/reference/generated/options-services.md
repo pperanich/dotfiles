@@ -3140,6 +3140,33 @@ Unix domain socket path for Caddy reverse_proxy to the human review UI.
 
 ### `my.gitea`
 
+#### `my.gitea.actions.artifactRetentionDays`
+
+Days to retain Gitea Actions artifacts before automatic cleanup.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `14`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.actions.logRetentionDays`
+
+Days to retain Gitea Actions run logs before automatic cleanup.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `30`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.actions.zombieTaskTimeout`
+
+Timeout after which unresponsive running Gitea Actions tasks are marked zombie.
+
+- **Type**: `string`
+- **Default**: `"10m"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
 #### `my.gitea.address`
 
 Address Gitea binds to.
@@ -3305,6 +3332,33 @@ Optional shared read-only Android SDK root exported via ANDROID_HOME and ANDROID
 - **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
+#### `my.giteaRunner.cachePrune.actcacheMaxSizeGiB`
+
+High-water mark in GiB for runner actcache LRU pruning.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `20`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.cachePrune.derivedDataMaxAgeDays`
+
+Remove runner Xcode DerivedData directories untouched for this many days.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `14`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.cachePrune.enable`
+
+Weekly prune of actcache, stale Xcode DerivedData, and unavailable simulators.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
 #### `my.giteaRunner.capacity`
 
 Maximum number of concurrent jobs the runner will execute.
@@ -3340,6 +3394,33 @@ Add the runner user to Apple's _developer group for xcodebuild test and lldb.
 - **Type**: `boolean`
 - **Default**: `true`
 - **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.dockerAutoPrune.dates`
+
+Systemd OnCalendar schedule for Docker auto-pruning.
+
+- **Type**: `string`
+- **Default**: `"daily"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.dockerAutoPrune.enable`
+
+Automatically prune unused CI Docker images, containers, and layers.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.dockerAutoPrune.maxAgeHours`
+
+Keep Docker images and containers used within this many hours warm.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `168`
+- **Platform**: NixOS
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.enable`
@@ -4004,6 +4085,187 @@ Whether to enable allowing the Hermes WebUI and CLI to persist config.yaml chang
 - **Example**: `true`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
+
+### `my.hermesHostProbes`
+
+#### `my.hermesHostProbes.backupAudit.alwaysSend`
+
+Send a weekly all-clear webhook even when all checks pass (dead-man proof).
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.diskPaths`
+
+Mount paths checked for disk headroom during backup audits.
+
+- **Type**: `list of string`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+**Default:**
+
+```nix
+[
+  "/"
+]
+```
+
+#### `my.hermesHostProbes.backupAudit.enable`
+
+Whether to enable scheduled backup freshness and disk audit pushing signed webhooks to Hermes.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.freshGlobs`
+
+Backup dump globs (`dir:pattern:max_hours`) checked for non-empty freshness.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+**Example:**
+
+```nix
+[
+  "/tank/backups/postgres:all.sql.*:26"
+]
+```
+
+#### `my.hermesHostProbes.backupAudit.hostLabel`
+
+Host label reported in backup audit webhook payloads.
+
+- **Type**: `string`
+- **Default**: `"docs-eval"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.maxUnitAgeHours`
+
+Maximum allowed age in hours since each backup unit last exited cleanly.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `30`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.onCalendar`
+
+Systemd OnCalendar schedule for weekly backup freshness audits.
+
+- **Type**: `string`
+- **Default**: `"Sun *-*-* 08:00:00"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.secretSecret`
+
+SOPS secret key holding the shared HMAC webhook secret.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.targetUrl`
+
+Hermes webhook URL receiving signed backup audit payloads.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.units`
+
+Backup systemd service units checked for recent success.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.apiTokenSecret`
+
+SOPS secret key holding a read-only GlitchTip Bearer API token.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.enable`
+
+Whether to enable scheduled local GlitchTip issue poller pushing signed webhooks to Hermes.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.glitchtipUrl`
+
+Loopback HTTP URL of the GlitchTip web container.
+
+- **Type**: `string`
+- **Default**: `"http://127.0.0.1:8180"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.hostHeader`
+
+Optional Host header sent to GlitchTip.
+
+- **Type**: `string`
+- **Default**: `""`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.onCalendar`
+
+Systemd OnCalendar schedule for GlitchTip issue polling.
+
+- **Type**: `string`
+- **Default**: `"*:0/10"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.orgSlug`
+
+GlitchTip organization slug (empty auto-discovers the first accessible org).
+
+- **Type**: `string`
+- **Default**: `""`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.secretSecret`
+
+SOPS secret key holding the shared HMAC webhook secret.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.targetUrl`
+
+Hermes webhook URL receiving signed GlitchTip issue alerts.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
 
 ### `my.hermesWorker`
 
@@ -4958,6 +5220,52 @@ Port for the paperless web server
 
 - **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
 - **Default**: `28981`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/paperless.nix`
+
+#### `my.paperless.webhookDigest.apiTokenSecret`
+
+SOPS secret key holding a read-only Paperless DRF API token.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/paperless.nix`
+
+#### `my.paperless.webhookDigest.enable`
+
+Whether to enable scheduled signed webhook digest of newly added Paperless documents.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/paperless.nix`
+
+#### `my.paperless.webhookDigest.onCalendar`
+
+Systemd OnCalendar schedule for the daily Paperless digest.
+
+- **Type**: `string`
+- **Default**: `"*-*-* 19:00:00"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/paperless.nix`
+
+#### `my.paperless.webhookDigest.secretSecret`
+
+SOPS secret key holding the shared HMAC webhook secret.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/paperless.nix`
+
+#### `my.paperless.webhookDigest.targetUrl`
+
+Hermes webhook URL receiving newly scanned Paperless document digests.
+
+- **Type**: `null or string`
+- **Default**: `null`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/paperless.nix`
 

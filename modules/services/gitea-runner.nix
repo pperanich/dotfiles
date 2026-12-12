@@ -71,6 +71,24 @@ _: {
           example = [ "/var/cache/ci" ];
           description = "Host paths or volume globs job containers are permitted to mount.";
         };
+
+        dockerAutoPrune = {
+          enable = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = "Automatically prune unused CI Docker images, containers, and layers.";
+          };
+          dates = lib.mkOption {
+            type = lib.types.str;
+            default = "daily";
+            description = "Systemd OnCalendar schedule for Docker auto-pruning.";
+          };
+          maxAgeHours = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 168;
+            description = "Keep Docker images and containers used within this many hours warm.";
+          };
+        };
       };
 
       config = lib.mkIf cfg.enable {
@@ -89,7 +107,17 @@ _: {
           };
         };
 
-        virtualisation.docker.enable = true;
+        virtualisation.docker = {
+          enable = true;
+          autoPrune = lib.mkIf cfg.dockerAutoPrune.enable {
+            enable = true;
+            inherit (cfg.dockerAutoPrune) dates;
+            flags = [
+              "--all"
+              "--filter=until=${toString cfg.dockerAutoPrune.maxAgeHours}h"
+            ];
+          };
+        };
 
         services.gitea-actions-runner.instances.${instanceName} = {
           enable = true;
@@ -284,6 +312,34 @@ _: {
         done < <(${pkgs.findutils}/bin/find "$dir" -type f -printf '%A@\t%s\t%p\n' | ${pkgs.coreutils}/bin/sort -n)
         ${pkgs.findutils}/bin/find "$dir" -mindepth 1 -type d -empty -delete
       '';
+
+      cachePruneScript = pkgs.writeShellScript "gitea-runner-cache-prune" ''
+        set -euo pipefail
+        actcache=${lib.escapeShellArg "${cacheDir}/actcache"}
+        if [ -d "$actcache" ]; then
+          max_bytes=$((${toString cfg.cachePrune.actcacheMaxSizeGiB} * 1024 * 1024 * 1024))
+          target_bytes=$((max_bytes * 80 / 100))
+          total=$(${pkgs.coreutils}/bin/du -sb "$actcache" | ${pkgs.coreutils}/bin/cut -f1)
+          if [ "$total" -gt "$max_bytes" ]; then
+            while IFS=$'\t' read -r _atime size path; do
+              [ -n "$path" ] || continue
+              /bin/rm -f -- "$path"
+              total=$((total - size))
+              [ "$total" -le "$target_bytes" ] && break
+            done < <(${pkgs.findutils}/bin/find "$actcache" -type f -printf '%A@\t%s\t%p\n' | ${pkgs.coreutils}/bin/sort -n)
+            ${pkgs.findutils}/bin/find "$actcache" -mindepth 1 -type d -empty -delete
+          fi
+        fi
+
+        dd=${lib.escapeShellArg "${cfg.stateDir}/Library/Developer/Xcode/DerivedData"}
+        if [ -d "$dd" ] && ! /usr/bin/pgrep -u ${lib.escapeShellArg cfg.user} -x xcodebuild >/dev/null 2>&1; then
+          ${pkgs.findutils}/bin/find "$dd" -mindepth 1 -maxdepth 1 -type d -mtime +${toString cfg.cachePrune.derivedDataMaxAgeDays} -exec /bin/rm -rf -- {} +
+        fi
+
+        if [ -x /usr/bin/xcrun ]; then
+          /usr/bin/xcrun simctl delete unavailable >/dev/null 2>&1 || true
+        fi
+      '';
     in
     {
       options.my.giteaRunner = {
@@ -397,6 +453,26 @@ _: {
             type = lib.types.ints.positive;
             default = 15;
             description = "Low-water mark in GiB pruned down to once maxSizeGiB is exceeded.";
+          };
+        };
+
+        cachePrune = {
+          enable = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = "Weekly prune of actcache, stale Xcode DerivedData, and unavailable simulators.";
+          };
+
+          actcacheMaxSizeGiB = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 20;
+            description = "High-water mark in GiB for runner actcache LRU pruning.";
+          };
+
+          derivedDataMaxAgeDays = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 14;
+            description = "Remove runner Xcode DerivedData directories untouched for this many days.";
           };
         };
       };
@@ -553,6 +629,28 @@ _: {
                 ProcessType = "Background";
                 StandardOutPath = "${logDir}/sccache-prune.log";
                 StandardErrorPath = "${logDir}/sccache-prune.log";
+              };
+            };
+          })
+          (lib.mkIf cfg.cachePrune.enable {
+            launchd.daemons.gitea-runner-cache-prune = {
+              command = "${cachePruneScript}";
+              serviceConfig = {
+                Label = "org.nixos.gitea-runner-cache-prune";
+                UserName = cfg.user;
+                GroupName = cfg.group;
+                RunAtLoad = false;
+                StartCalendarInterval = [
+                  {
+                    Weekday = 0;
+                    Hour = 4;
+                    Minute = 30;
+                  }
+                ];
+                LowPriorityIO = true;
+                ProcessType = "Background";
+                StandardOutPath = "${logDir}/cache-prune.log";
+                StandardErrorPath = "${logDir}/cache-prune.log";
               };
             };
           })

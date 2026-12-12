@@ -18,6 +18,7 @@ in
     ./printing.nix
     ./homepage.nix
     inputs.nixos-facter-modules.nixosModules.facter
+    inputs.feed-me.nixosModules.feedmeRouter
   ]
   ++ (with modules.nixos; [
     # Core system configuration
@@ -43,6 +44,10 @@ in
     # Caddy + DNS-01 certificates (vhosts in ./caddy.nix)
     caddyDns01
     caddyLogShipping
+    splitHorizonProxy
+
+    # Internal dashboard with pluggable service groups
+    homepage
 
     # Public services (via Cloudflare Tunnel)
     cloudflareTunnel
@@ -98,9 +103,6 @@ in
           dst = [
             "tag:nas:9488"
             "tag:nas:9489"
-            # FeedMe CI release gates (GlitchTip API proxy + Prometheus).
-            "tag:nas:8181"
-            "tag:nas:9095"
           ];
         }
       ];
@@ -133,7 +135,6 @@ in
       enable = true;
       domain = mkSub "gitea";
       webhook.allowedHostList = [
-        (mkSub "argocd")
         (mkSub "hermes")
         "10.0.0.50"
       ];
@@ -184,7 +185,6 @@ in
         "https://${config.my.observability.grafana.hostname}"
         "https://${mkSub "home"}"
         "https://${config.my.vaultwarden.domain}"
-        "https://${mkSub "argocd"}/healthz"
         "https://${mkSub "hermes"}/api/status"
         "https://${mkSub "git-broker"}/login"
         # End-to-end probe of the public site through the Cloudflare tunnel
@@ -291,6 +291,8 @@ in
     };
 
     smartMonitoring.enable = true;
+
+    splitHorizonProxy.enable = true;
 
     # Cloudflare Tunnel — public service exposure without opening WAN ports
     # tunnelId read from cf-tunnel.json (written by: cf tunnel sync --name homelab --apply)
@@ -404,7 +406,6 @@ in
         ]
         # Split-horizon: LAN clients resolve pp-ms1 services directly to 10.0.0.50.
         ++ map (sub: "${mkSub sub}. A 10.0.0.50") [
-          "argocd"
           "hermes"
         ]
         # Router-terminated vhosts: public DNS is AAAA-only (the tailnet ULA) so
@@ -652,6 +653,17 @@ in
   };
 
   services = {
+    feedmeRouter = {
+      enable = true;
+      argocd = {
+        domain = mkSub "argocd";
+        upstreamHost = "pp-ms1.${domain}";
+        upstreamIp = "10.0.0.50";
+      };
+      ciGateAcls.enable = true;
+      homepage.docsUrl = "https://${config.my.gitPages.domain}/feed-me/";
+    };
+
     irqbalance.enable = true;
 
     # The 10G trunk drops bursts as rx_missed_errors at the 512-descriptor default. udev also

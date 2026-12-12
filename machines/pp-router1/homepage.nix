@@ -1,204 +1,176 @@
-# Homepage dashboard — landing page for all internal services
+# Homepage dashboard — landing page for all internal services.
+# External modules (for example inputs.feed-me.nixosModules.feedmeRouter) add
+# their own groups or entries via my.homepage.groups.
 { lib, ... }:
 let
   inherit (lib.my.homelab) mkSub;
-
-  # Homepage dashboard service entry
-  mkDashboardService =
-    {
-      name,
-      icon,
-      sub,
-      desc,
-      path ? "",
-    }:
-    {
-      ${name} = {
-        inherit icon;
-        href = "https://${mkSub sub}${path}";
-        description = desc;
-      };
-    };
 in
 {
-  services.homepage-dashboard = {
+  my.homepage = {
     enable = true;
     # Internal-only — not exposed to WAN, Caddy handles access control
     allowedHosts = mkSub "home";
-    settings = {
-      title = "Homelab";
-      favicon = "https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/homepage.png";
-      headerStyle = "clean";
-      layout = {
-        Network = {
-          style = "row";
-          columns = 4;
-        };
-        Media = {
-          style = "row";
-          columns = 4;
-        };
-        Services = {
-          style = "row";
-          columns = 3;
-        };
-      };
-    };
-    services = [
-      {
-        "Network" = map mkDashboardService [
+    groups = {
+      Network = {
+        order = 10;
+        style = "row";
+        columns = 4;
+        services = [
           {
             name = "Unifi";
             icon = "unifi";
             sub = "unifi";
-            desc = "Network controller";
+            description = "Network controller";
           }
           {
             name = "ntopng";
             icon = "ntopng";
             sub = "ntopng";
-            desc = "Network monitoring";
+            description = "Network monitoring";
           }
           {
             name = "Grafana";
             icon = "grafana";
             sub = "grafana";
-            desc = "Metrics, logs & alerts";
+            description = "Metrics, logs & alerts";
           }
           {
             name = "Alertmanager";
             icon = "alertmanager";
             sub = "grafana";
             path = "/alerting/list";
-            desc = "Alert routing & silences";
+            description = "Alert routing & silences";
           }
         ];
-      }
-      {
-        "Media" = map mkDashboardService [
+      };
+
+      Media = {
+        order = 20;
+        style = "row";
+        columns = 4;
+        services = [
           {
             name = "Jellyfin";
             icon = "jellyfin";
             sub = "jellyfin";
-            desc = "Movies, TV & music streaming";
+            description = "Movies, TV & music streaming";
           }
           {
             name = "Navidrome";
             icon = "navidrome";
             sub = "navidrome";
-            desc = "Music server";
+            description = "Music server";
           }
           {
             name = "Audiobookshelf";
             icon = "audiobookshelf";
             sub = "audiobookshelf";
-            desc = "Audiobooks & podcasts";
+            description = "Audiobooks & podcasts";
           }
           {
             name = "Sunshine";
             icon = "sunshine";
             sub = "sunshine";
-            desc = "Game streaming host (pp-wd1)";
+            description = "Game streaming host (pp-wd1)";
           }
         ];
-      }
-      {
-        "Services" = map mkDashboardService [
+      };
+
+      Services = {
+        order = 30;
+        style = "row";
+        columns = 3;
+        services = [
           {
             name = "Immich";
             icon = "immich";
             sub = "immich";
-            desc = "Photo & video backup";
+            description = "Photo & video backup";
           }
           {
             name = "Nextcloud";
             icon = "nextcloud";
             sub = "nextcloud";
-            desc = "File sync & collaboration";
+            description = "File sync & collaboration";
           }
           {
             name = "OpenCloud";
             icon = "open-cloud";
             sub = "opencloud";
-            desc = "File sync";
+            description = "File sync";
           }
           {
             name = "Vaultwarden";
             icon = "vaultwarden";
             sub = "vault";
-            desc = "Password manager";
+            description = "Password manager";
           }
           {
             name = "Scan";
             icon = "scrutiny"; # placeholder icon; swap later
             sub = "scan";
-            desc = "Network scanner (Canon TR4500)";
+            description = "Network scanner (Canon TR4500)";
           }
           {
             name = "Paperless";
             icon = "paperless-ngx";
             sub = "paperless";
-            desc = "Document archive & OCR";
+            description = "Document archive & OCR";
           }
           {
             name = "DocuSeal";
             icon = "docuseal";
             sub = "docuseal";
-            desc = "Document signing";
+            description = "Document signing";
           }
           {
             name = "Radicale";
             icon = "radicale";
             sub = "dav";
-            desc = "Calendar & contacts sync";
+            description = "Calendar & contacts sync";
           }
           {
             name = "Home Assistant";
             icon = "home-assistant";
             sub = "hass";
-            desc = "Home automation";
+            description = "Home automation";
           }
           {
             name = "Gitea";
             icon = "gitea";
             sub = "gitea";
-            desc = "Self-hosted git";
-          }
-          {
-            name = "Argo CD";
-            icon = "argo-cd";
-            sub = "argocd";
-            desc = "GitOps continuous delivery";
+            description = "Self-hosted git";
           }
           {
             name = "Hermes";
             icon = "sh-hermes-agent";
             sub = "hermes";
-            desc = "Coding coordinator";
+            description = "Coding coordinator";
           }
           {
             name = "Git Token Broker";
             icon = "github";
             sub = "git-broker";
-            desc = "Scoped Git approval queue";
+            description = "Scoped Git approval queue";
           }
           {
             name = "Headplane";
             icon = "headscale";
             sub = "headplane";
             path = "/admin";
-            desc = "Tailnet admin (Headscale)";
+            description = "Tailnet admin (Headscale)";
           }
           {
             name = "Vaultwarden Admin";
             icon = "vaultwarden";
             sub = "vault-admin";
             path = "/admin";
-            desc = "Admin panel (internal only)";
+            description = "Admin panel (internal only)";
           }
         ];
-      }
-    ];
+      };
+    };
+
     widgets = [
       {
         resources = {

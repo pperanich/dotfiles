@@ -22,7 +22,7 @@ Core inputs track rolling channels per [ADR 0005](/decisions/0005-nixpkgs-unstab
 | App & agent inputs               | `rex`                                                                                                             | Yes               | —                                                                                                                 |
 | Own `nixpkgs` (cached/pinned)    | `llm-agents` (`cache.numtide.com`), `hermes-agent` (`v1.0.0`), `personal-site`                                    | No                | `hermes-agent` keeps its own `patchelf` version ([ADR 0009](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)) |
 | Pinned in `bin/update-inputs.sh` | `nixpkgs-mongodb` (`8ce73368d1`), `nix-apple-fonts`                                                               | No                | Prevents hours-long UniFi MongoDB & font rebuilds                                                                 |
-| Private                          | `feed-me` (`git+ssh://git@gitea.prestonperanich.com/pperanich/feed-me.git`)                                       | —                 | Imported only by `pp-nas1`                                                                                        |
+| Private                          | `feed-me` (`git+ssh://git@gitea.prestonperanich.com/pperanich/feed-me.git`)                                       | —                 | Imported by `pp-nas1`, `pp-router1`, and `pp-ms1`                                                                 |
 
 Update unpinned inputs via `bin/update-inputs.sh` (never a bare `nix flake update`):
 
@@ -54,7 +54,7 @@ Every file in `modules/flake-parts/` owns one flake concern:
 | `templates.nix`          | Exports `flake.templates.{dendritic,private,default}` (`default = dendritic`)                                                                                                                            |
 | `fmt.nix`                | Configures `treefmt` (`nixfmt`, `deadnix`, `statix`, `shellcheck`, `shfmt`, `stylua`, `prettier`, `jsonfmt`, `yamlfmt`) with exclusions for `sops/`, `docs/bun.lock`, `docs/dist/**`, and generated docs |
 | `shell.nix`              | Defines `devShells.default` (`sops`, `ssh-to-age`, `age-plugin-yubikey`, `bun`, `deploy-rs`, `nh`, `home-manager`, `treefmt`) and prepends `$PWD/bin/` to `PATH`                                         |
-| `docs.nix`               | Evaluates `my.*` options via `pkgs.nixosOptionsDoc` + `pp-router1` inventory (isolating `pp-nas1`/`feed-me`), builds `packages.docs-reference`, and runs `checks.{docs-reference-fresh,docs-hygiene}`    |
+| `docs.nix`               | Evaluates `my.*` options via `pkgs.nixosOptionsDoc` + `pp-router1` inventory, builds `packages.docs-reference`, and runs `checks.{docs-reference-fresh,docs-hygiene}`                                    |
 | `backup-check.nix`       | Exports `checks.backup-module-eval` (verifies `pp-router1`/`pp-nas1` Borg wiring) and `checks.sqlite-snapshot-test`                                                                                      |
 | `agent-skills-check.nix` | Exports `checks.{claude,antigravity}-skills-linked` verifying skill symlinks under `home/`                                                                                                               |
 | `install-check.nix`      | Exports `checks.install-script-test` running `bin/tests/install-test.sh` in the Nix sandbox                                                                                                              |
@@ -123,4 +123,4 @@ bin/gen-docs-reference.sh                                  # Regenerate referenc
 nix build --no-link .#checks.aarch64-darwin.docs-reference-fresh .#checks.aarch64-darwin.docs-hygiene
 ```
 
-`modules/flake-parts/docs.nix` never evaluates `nixosConfigurations.pp-nas1` or `inputs.feed-me`; verify isolation on committed `HEAD` with `bin/check-private-input.sh feed-me pp-nas1`.
+Verify private-input isolation on committed `HEAD` with `bin/check-private-input.sh feed-me pp-nas1 pp-router1 pp-ms1`.

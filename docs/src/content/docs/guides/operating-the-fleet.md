@@ -38,7 +38,7 @@ Always pass `--hostname <host>.pp-ts` for `pp-nas1` and `pp-router1`: Nix-launch
 - **Root `deploy-rs`**: `deploy-rs` logs in as `root` using `lib.my.deploySshKeys` ([decision 0008](/decisions/0008-deploys-log-in-as-root/)). While `decision 0008` covers physical admin Macs (`pp-ml1` and `pp-ms1`), verify `lib/default.nix` (`deploySshKeys`) actually lists a workstation's SSH key before deploying from it (`HEAD` lists `pp-ml1`'s `adminKey`).
   :::
 
-Before committing, verify flake evaluation and formatting (and `bin/check-private-input.sh feed-me pp-nas1` on committed `HEAD` after changing flake inputs or public evaluations):
+Before committing, verify flake evaluation and formatting (and `bin/check-private-input.sh feed-me pp-nas1 pp-router1 pp-ms1` on committed `HEAD` after changing flake inputs or public evaluations):
 
 ```bash
 nix fmt

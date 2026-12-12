@@ -1055,6 +1055,83 @@ Optional explicit bind addresses for this virtual host.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/caddy-dns01.nix`
 
+### `my.splitHorizonProxy`
+
+#### `my.splitHorizonProxy.enable`
+
+Whether to enable pluggable split-horizon upstream TLS proxy registration.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
+#### `my.splitHorizonProxy.services`
+
+Split-horizon services hosted on LAN peers and re-proxied over TLS for tailnet clients.
+
+- **Type**: `attribute set of (submodule)`
+- **Default**: `{ }`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
+#### `my.splitHorizonProxy.services.<name>.blackboxPath`
+
+HTTP path probed by Blackbox (empty string probes root; null disables probing).
+
+- **Type**: `null or string`
+- **Default**: `""`
+- **Example**: `"/healthz"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
+#### `my.splitHorizonProxy.services.<name>.domain`
+
+Public FQDN proxied to the upstream LAN host.
+
+- **Type**: `string`
+- **Default**: `<name>`
+- **Example**: `"argocd.example.com"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
+#### `my.splitHorizonProxy.services.<name>.extraConfig`
+
+Additional Caddyfile directives appended inside the re-proxy virtual host.
+
+- **Type**: `strings concatenated with "\n"`
+- **Default**: `""`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
+#### `my.splitHorizonProxy.services.<name>.giteaWebhook`
+
+Add domain and upstreamIp to my.gitea.webhook.allowedHostList.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
+#### `my.splitHorizonProxy.services.<name>.upstreamHost`
+
+LAN hostname dialed over HTTPS with tls_server_name set to domain.
+
+- **Type**: `string`
+- **Example**: `"host.home.arpa"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
+#### `my.splitHorizonProxy.services.<name>.upstreamIp`
+
+LAN IPv4 address returned by split-horizon Unbound DNS.
+
+- **Type**: `string`
+- **Example**: `"10.0.0.50"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
 ## Observability and Logging
 
 ### `my.observability`
@@ -4145,6 +4222,167 @@ Reverse proxies allowed to set X-Forwarded-For
   "::1"
 ]
 ```
+
+### `my.homepage`
+
+#### `my.homepage.allowedHosts`
+
+Hostname(s) passed to services.homepage-dashboard.allowedHosts.
+
+- **Type**: `string`
+- **Default**: `""`
+- **Example**: `"home.example.com"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.enable`
+
+Whether to enable Homepage dashboard with pluggable service groups.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.favicon`
+
+Favicon URL for the Homepage dashboard.
+
+- **Type**: `string`
+- **Default**: `"https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/homepage.png"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups`
+
+Pluggable service groups merged across modules and ordered by group.order.
+
+- **Type**: `attribute set of (submodule)`
+- **Default**: `{ }`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.columns`
+
+Number of columns for row layout.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `4`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.order`
+
+Sort order of this group relative to other groups (lower appears first).
+
+- **Type**: `signed integer`
+- **Default**: `100`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.services`
+
+Service entries rendered inside this group.
+
+- **Type**: `list of (submodule)`
+- **Default**: `[ ]`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.services.*.description`
+
+Short subtitle displayed beneath the service name.
+
+- **Type**: `string`
+- **Default**: `""`
+- **Example**: `"Metrics, logs & alerts"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.services.*.href`
+
+Full destination URL (mutually exclusive with sub).
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Example**: `"https://app.example.com"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.services.*.icon`
+
+Homepage icon identifier (dashboard-icons name, mdi-* icon, or HTTPS URL).
+
+- **Type**: `string`
+- **Example**: `"grafana"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.services.*.name`
+
+Display name of the service tile.
+
+- **Type**: `string`
+- **Example**: `"Grafana"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.services.*.path`
+
+Optional URL path appended when sub is used.
+
+- **Type**: `string`
+- **Default**: `""`
+- **Example**: `"/admin"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.services.*.sub`
+
+Subdomain under lib.my.homelab.publicDomain (mutually exclusive with href).
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Example**: `"grafana"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.groups.<name>.style`
+
+Homepage layout style for this group.
+
+- **Type**: `one of "row", "column"`
+- **Default**: `"row"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.headerStyle`
+
+Homepage headerStyle setting.
+
+- **Type**: `string`
+- **Default**: `"clean"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.title`
+
+Browser page title for the Homepage dashboard.
+
+- **Type**: `string`
+- **Default**: `"Homelab"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
+
+#### `my.homepage.widgets`
+
+Top-level Homepage widgets list.
+
+- **Type**: `list of attribute set of anything`
+- **Default**: `[ ]`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/homepage.nix`
 
 ### `my.honcho`
 

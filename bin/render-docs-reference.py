@@ -38,6 +38,7 @@ SERVICE_CATEGORIES: list[tuple[str, list[str]]] = [
             "cloudflareDns",
             "cloudflareTunnel",
             "caddyDns01",
+            "splitHorizonProxy",
         ],
     ),
     (

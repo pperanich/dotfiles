@@ -138,7 +138,7 @@ _: {
               DISABLE_GIT_HOOKS = lib.mkDefault true;
             }
             // lib.optionalAttrs (cfg.webhook.allowedHostList != [ ]) {
-              ALLOWED_HOST_LIST = lib.concatStringsSep "," cfg.webhook.allowedHostList;
+              ALLOWED_HOST_LIST = lib.concatStringsSep "," (lib.unique cfg.webhook.allowedHostList);
               EGRESS_MODE = cfg.webhook.egressMode;
             };
             # Bare `uses: actions/checkout@v4` resolves against github.com.

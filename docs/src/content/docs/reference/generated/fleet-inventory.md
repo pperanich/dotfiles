@@ -38,7 +38,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | `nextcloud.prestonperanich.com` | Nextcloud (File sync & collaboration) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://nextcloud.prestonperanich.com` |
 | `ntopng.prestonperanich.com` | ntopng (Network monitoring) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://ntopng.prestonperanich.com` |
 | `opencloud.prestonperanich.com` | OpenCloud (File sync) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://opencloud.prestonperanich.com` |
-| `pages.prestonperanich.com` | - | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://pages.prestonperanich.com/.well-known/git-pages-health` |
+| `pages.prestonperanich.com` | FeedMe Docs (Architecture & reference docs) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://pages.prestonperanich.com/.well-known/git-pages-health` |
 | `paperless.prestonperanich.com` | Paperless (Document archive & OCR) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://paperless.prestonperanich.com` |
 | `prestonperanich.com` | Personal site | Public + LAN (Tunnel + Caddy) | - | Tunnel -&gt; `http://localhost:8224` | `https://prestonperanich.com` |
 | `scan.prestonperanich.com` | Scan (Network scanner (Canon TR4500)) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://scan.prestonperanich.com (auth)` |
@@ -73,8 +73,9 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | 4 | `accept` | `any` | `tag:dev` | `tag:router:53`, `tag:router:8444` |
 | 5 | `accept` | `any` | `tag:iot`, `tag:server` | `tag:router:53` |
 | 6 | `accept` | `tcp` | `tag:router` | `tag:nas:22`, `tag:nas:443`, `tag:agent-host:443` |
-| 7 | `accept` | `tcp` | `tag:agent-host` | `100.64.0.4:7297` |
-| 8 | `accept` | `tcp` | `tag:agent-host`, `tag:dev` | `tag:nas:9488`, `tag:nas:9489`, `tag:nas:8181`, `tag:nas:9095` |
+| 7 | `accept` | `tcp` | `tag:agent-host`, `tag:dev` | `tag:nas:8181`, `tag:nas:9095` |
+| 8 | `accept` | `tcp` | `tag:agent-host` | `100.64.0.4:7297` |
+| 9 | `accept` | `tcp` | `tag:agent-host`, `tag:dev` | `tag:nas:9488`, `tag:nas:9489` |
 
 ### Tag Owners and Groups
 

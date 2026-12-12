@@ -11,7 +11,10 @@ let
   inherit (lib.my.homelab) mkSub rexWorker;
 in
 {
-  imports = with modules.darwin; [
+  imports = [
+    inputs.feed-me.darwinModules.feedmeNonprod
+  ]
+  ++ (with modules.darwin; [
     # Core system configuration
     base
     sops
@@ -37,7 +40,7 @@ in
     gitBrokerClient
     giteaRunner
     backup
-  ];
+  ]);
 
   # Stationary desktop: accept hardened key-only SSH (and Rex over SSH).
   services.openssh.enable = true;
@@ -340,34 +343,6 @@ in
         }
       '';
       virtualHosts = {
-        "${mkSub "argocd"}" = {
-          # Bind strictly to LAN IP so isolated hermes UID cannot reach Caddy over 127.0.0.1:443.
-          listenAddresses = [ "10.0.0.50" ];
-          extraConfig = ''
-            header Strict-Transport-Security "max-age=31536000"
-            @webhook_path path /api/webhook
-            @webhook_allowed {
-              path /api/webhook
-              remote_ip 10.0.0.1
-              client_ip 10.0.0.1
-            }
-            handle @webhook_allowed {
-              reverse_proxy 127.0.0.1:30080 {
-                header_up X-Forwarded-For {client_ip}
-              }
-            }
-            handle @webhook_path {
-              respond "Forbidden" 403
-            }
-            handle {
-              reverse_proxy 127.0.0.1:30080 {
-                flush_interval -1
-                header_up X-Forwarded-For {client_ip}
-              }
-            }
-          '';
-        };
-
         "${mkSub "hermes"}" = {
           # Bind strictly to LAN IP so isolated hermes UID cannot reach Caddy over 127.0.0.1:443.
           listenAddresses = [ "10.0.0.50" ];
@@ -395,6 +370,15 @@ in
           '';
         };
       };
+    };
+  };
+
+  services.feedmeNonprod = {
+    enable = true;
+    argocd = {
+      domain = mkSub "argocd";
+      listenAddresses = [ "10.0.0.50" ];
+      webhookAllowedIps = [ "10.0.0.1" ];
     };
   };
 

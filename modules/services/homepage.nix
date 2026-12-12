@@ -167,9 +167,12 @@ _: {
           inherit (cfg) allowedHosts widgets;
           settings = {
             inherit (cfg) title favicon headerStyle;
-            layout = lib.mapAttrs (_: g: {
-              inherit (g) style columns;
-            }) nonEmptyGroups;
+            # List form preserves group.order in Homepage instead of Nix's alphabetical attrset order.
+            layout = map (groupName: {
+              ${groupName} = {
+                inherit (nonEmptyGroups.${groupName}) style columns;
+              };
+            }) sortedGroupNames;
           };
           services = map (groupName: {
             ${groupName} = map mkServiceEntry nonEmptyGroups.${groupName}.services;

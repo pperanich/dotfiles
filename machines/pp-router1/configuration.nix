@@ -295,6 +295,8 @@ in
 
     hermesHostProbes.backupAudit = {
       enable = true;
+      # Stagger 15m after pp-nas1 so both weekly webhooks do not collide on backup-audit-triage.
+      onCalendar = "Sun *-*-* 08:15:00";
       units = [
         "borgbackup-job-remote.service"
         "restic-backups-gdrive.service"

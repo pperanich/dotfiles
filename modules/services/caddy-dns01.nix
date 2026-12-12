@@ -182,7 +182,7 @@ in
           secrets = lib.mkOption {
             type = lib.types.listOf lib.types.str;
             default = [ ];
-            example = [ "git-broker/basic-auth" ];
+            example = [ "example/basic-auth" ];
             description = "sops keys rendered into Caddy's environment; reference via placeholders.<key>.";
           };
 

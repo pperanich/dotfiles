@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import ssl
 import stat
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -100,24 +101,67 @@ def test_disk_helpers(tmp_path: Path) -> None:
     assert disk.worktree_latest_mtime(wt) == pytest.approx(old, abs=1.0)
 
 
-def test_build_mtls_context_clears_strict_flag() -> None:
-    ctx = gitea.build_mtls_context()
-    assert ctx.verify_mode == ssl.CERT_REQUIRED
-    assert ctx.check_hostname is True
-    strict = getattr(ssl, "VERIFY_X509_STRICT", 0)
-    if strict:
-        assert ctx.verify_flags & strict == 0
+def test_gitea_token_loader_and_client(tmp_path: Path) -> None:
+    tok_file = tmp_path / "gitea-token"
+    tok_file.write_text("pat_from_file\n", encoding="utf-8")
+    assert gitea.load_gitea_token({"HERMES_GITEA_TOKEN_FILE": str(tok_file)}) == "pat_from_file"
+    assert gitea.load_gitea_token({"HERMES_GITEA_TOKEN": "pat_inline"}) == "pat_inline"
+    with pytest.raises(gitea.GiteaError, match="not set"):
+        gitea.load_gitea_token({})
+    with pytest.raises(gitea.GiteaError, match="HERMES_GITEA_URL"):
+        gitea.GiteaClient.from_env({"HERMES_GITEA_TOKEN": "pat_inline"})
 
+    seen: list[tuple[str, str, str]] = []
 
-def test_run_broker_subcommand_handles_errors(capsys: pytest.CaptureFixture[str]) -> None:
-    assert gitea.run_broker_subcommand(lambda: {"ok": True}) == 0
-    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, _fmt: str, *_args: object) -> None:
+            pass
 
-    def boom() -> dict[str, str]:
-        raise KeyError("GIT_BROKER_TOKEN")
+        def do_GET(self) -> None:
+            seen.append(("GET", self.path, self.headers.get("Authorization") or ""))
+            if self.path == "/fail":
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b"forbidden")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"ok": True}).encode("utf-8"))
 
-    assert gitea.run_broker_subcommand(boom) == 1
-    assert "GIT_BROKER_TOKEN" in capsys.readouterr().err
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length).decode("utf-8")
+            seen.append(("POST", self.path, body))
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"created": True}).encode("utf-8"))
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = srv.server_address
+        client = gitea.GiteaClient.from_env(
+            {
+                "HERMES_GITEA_URL": f"http://{host}:{port}/",
+                "HERMES_GITEA_TOKEN_FILE": str(tok_file),
+            }
+        )
+        assert client.get_json("/api/v1/version") == {"ok": True}
+        assert client.post_json("/api/v1/repos/a/b/pulls/1/reviews", {"event": "COMMENT"}) == {
+            "created": True
+        }
+        with pytest.raises(gitea.GiteaError, match="HTTP 403"):
+            client.get_json("/fail")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    assert seen[0] == ("GET", "/api/v1/version", "token pat_from_file")
+    assert seen[1][0] == "POST"
+    assert json.loads(seen[1][2]) == {"event": "COMMENT"}
 
 
 def test_hermes_store_kanban_and_wiki_discovery(tmp_path: Path) -> None:

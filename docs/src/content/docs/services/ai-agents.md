@@ -3,7 +3,7 @@ title: AI Agents (Hermes)
 description: Isolated Hermes Agent coordinator on pp-ms1 with local M5 Max coding, macOS pf egress confinement, split-horizon Caddy TLS, and a Linux Rex worker on pp-wsl1.
 ---
 
-Hermes (`modules/services/hermes-coordinator.nix`) runs on `pp-ms1` (Mac Studio M5 Max) as an isolated Standard macOS GUI user (`hermes:hermes`, UID/GID `502`, non-`staff`, non-`admin`) behind a local Darwin Caddy DNS-01 reverse proxy (`https://hermes.prestonperanich.com`), paired with a privilege-separated `git-token-broker` (`_git-broker`, UID/GID `451`, `https://git-broker.prestonperanich.com`). It runs macOS, Apple Silicon, iOS Simulator, Android HVF Emulator, and isolated Colima Docker tasks locally in `~/repos`, and dispatches Linux/NixOS/KVM tasks over Rex to `hermes` on `pp-wsl1`. See [decision 0010](/decisions/0010-pp-ms1-bare-metal-hermes-gui-user/).
+Hermes (`modules/services/hermes-coordinator.nix`) runs on `pp-ms1` (Mac Studio M5 Max) as an isolated Standard macOS GUI user (`hermes:hermes`, UID/GID `502`, non-`staff`, non-`admin`) behind a local Darwin Caddy DNS-01 reverse proxy (`https://hermes.prestonperanich.com`). It runs macOS, Apple Silicon, iOS Simulator, Android HVF Emulator, and isolated Colima Docker tasks locally in `~/repos`, dispatches Linux/NixOS/KVM tasks over Rex to `hermes` on `pp-wsl1`, and talks directly to Gitea over `pp-router1`'s dedicated Gitea-only HTTPS port (`:8444`) using a scoped `hermes-bot` token protected by Gitea branch/tag protection and per-UID egress firewalls. See [decision 0010](/decisions/0010-pp-ms1-bare-metal-hermes-gui-user/) and [decision 0011](/decisions/0011-retire-git-token-broker/).
 
 ## Architecture
 
@@ -11,28 +11,28 @@ Hermes (`modules/services/hermes-coordinator.nix`) runs on `pp-ms1` (Mac Studio 
 flowchart LR
   Client["Phone / Browser\n(LAN or Tailnet)"]
   RCaddy["pp-router1 Caddy :443\n(Tailnet TLS re-proxy)"]
-  MCaddy["pp-ms1 Caddy :443\n(admin off, DNS-01 + basic_auth on git-broker)"]
+  RGitea["pp-router1 Caddy :8444\n(Dedicated Gitea-only HTTPS)"]
+  MCaddy["pp-ms1 Caddy :443\n(admin off, DNS-01)"]
 
-  subgraph MS1["pp-ms1 (10.0.0.50, tag:agent-host) — Isolated Coordinator"]
+  subgraph MS1["pp-ms1 (10.0.0.50, tag:agent-host) - Isolated Coordinator"]
     Hermes["ai.hermes.gateway (LaunchDaemon, uid 502)\n127.0.0.1:9480\n~hermes/{.hermes,workspace,repos}"]
     Rex["org.nixos.hermes-rex + colima (gui/502 Aqua)\nSimulator, XCUITest, Android HVF, gvproxy Docker"]
-    Broker["_git-broker (uid 451)\nLOCAL_PEERCRED req/adm/web sockets\n+ lease-enforcing Gitea proxy (:9486)"]
-    PF["macOS pf anchor (uid 502 / hermes)\nAllow: DNS, 100.64.0.4:7297, WAN\nBlock: LAN & other Tailnet"]
+    PF["macOS pf anchor (uid 502 / hermes)\nAllow: DNS, 100.64.0.4:7297, router :8444, WAN\nBlock: LAN & other Tailnet"]
   end
 
-  ACL["Headscale ACL\ntag:agent-host -> 100.64.0.4:7297"]
+  ACL["Headscale ACL\ntag:agent-host -> 100.64.0.4:7297 & router :8444"]
 
-  subgraph WSL["pp-wsl1 (100.64.0.4:7297, tag:dev) — Rex Login Server"]
-    HWorker["hermes\n(/run/WSL & /mnt denied,\n~/repos HTTPS only)"]
+  subgraph WSL["pp-wsl1 (100.64.0.4:7297, tag:dev) - Rex Login Server"]
+    HWorker["hermes (nftables egress confined)\n/run/WSL & /mnt denied,\ndirect git/tea -> router :8444"]
   end
 
   Client -->|"LAN A -> 10.0.0.50"| MCaddy
   Client -->|"Tailnet AAAA -> router"| RCaddy -->|"TLS re-proxy"| MCaddy
   MCaddy -->|"127.0.0.1:9480"| Hermes
-  MCaddy -->|"unix web.sock (UID 0 only)"| Broker
   Hermes -->|"Local Unix socket"| Rex
-  Rex -->|"git-broker exec"| Broker
+  Rex -->|"git / tea / API (:8444)"| PF --> RGitea
   Hermes -->|"rex -S http://hermes@100.64.0.4:7297"| PF --> ACL --> HWorker
+  HWorker -->|"git / tea (:8444)"| RGitea
 ```
 
 - **Coordinator & Aqua GUI session on `pp-ms1`**:
@@ -43,13 +43,12 @@ flowchart LR
   - **Shared Home Manager terminal & CLI environment (`home-profiles/hermes`)**: Both `hermes` on `pp-ms1` (`my.hermesCoordinator.homeManager.enable = true`) and `hermes` on `pp-wsl1` (`modules/services/hermes-worker.nix`) import `home-profiles/hermes` (`base` + stowed dotfiles and `zsh`/`zimfw`/Powerlevel10k, `nvim`, `tools`, `rex`, and `aiCliTools` without desktop GUI apps or `apiKeys`). Atuin runs with local SQLite history and its background daemon disabled so Darwin switches work cleanly even before Aqua login.
   - **Filesystem & Apple signing boundary**: Your macOS home directory (`~`, `0750 pperanich:staff`) blocks `hermes` from reading `~/.ssh`, `~/.config/sops/age/`, personal Keychain, Apple ID sessions, or Fastlane Match certs. Hermes holds zero Apple signing keys; `pperanich` runs signed TestFlight and release archives on `pp-ms1`.
   - **Network isolation (two layers)**:
-    1. **macOS `pf` anchor (`org.homelab.hermes-egress`)**: Matches outbound packets from UID `502` (`hermes`) and blocks all private LAN and Tailscale ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10`, `fd7a:115c:a1e0::/48`) except DNS (`10.0.0.1`, `fd12:3456:789a:bcde::1`, `100.100.100.100` port `53`), `pp-wsl1` Rex (`100.64.0.4:7297`), and public internet egress.
-    2. **Headscale `tag:agent-host`**: `pp-ms1` is tagged `tag:agent-host` instead of `tag:admin`, so `pp-router1`, `pp-nas1`, and `pp-wsl1` never admit `pp-ms1` to keyless `pperanich` Rex sessions. `pp-wsl1` admits `tailscale:tag:agent-host` strictly to `hermes`.
-- **Privilege-separated `git-token-broker` (`modules/services/git-token-broker.nix`, `pkgs/git-token-broker`)**:
-  - Runs as dedicated hidden macOS user `_git-broker:_git-broker` (UID/GID `451`, `0700 /var/lib/git-token-broker/state`), holding the GitHub App `.pem` and Gitea `hermes-bot` credentials (`0400`, unreadable by `hermes`).
-  - Exposes three kernel-verified (`LOCAL_PEERCRED`) Unix sockets under persistent `/var/lib/git-token-broker/sockets/` (surviving macOS `/var/run` wipes): `req/request.sock` (`0750 _git-broker:hermes`, UID `502` only), `adm/admin.sock` (`0750 _git-broker:admin`, `root`/`pperanich` only), and `web/web.sock` (`0750 _git-broker:wheel`, Caddy UID `0` only, fronted by Caddy `basic_auth` with `admin off` at `https://git-broker.prestonperanich.com`).
-  - Hermes requests scoped, short-lived grants via `git-broker exec --forge <github|gitea> --repo <owner/repo> --perm contents:write,pull_requests:write --ttl 15m --reason "..." -- <cmd>`. You approve, narrow permissions/TTL, or reject with feedback from the web UI or `git-broker` admin CLI; tokens are redeemed once in memory, never written to disk, and revoked automatically on command exit, `SIGINT`/`SIGTERM`, TTL expiry, or daemon shutdown.
-  - For Gitea, `_git-broker` never hands out an account-wide Gitea PAT: it issues a broker-local token bound to `(repo, approvedPermissions, expiresAt)` enforced by its own loopback HTTP proxy (`127.0.0.1:9486`), restricting Smart HTTP (`git-receive-pack` requires `contents:write`) and repo-scoped `/api/v1/repos/<owner>/<repo>/{pulls,issues}` calls strictly to the approved repository while injecting `hermes-bot` credentials only on the `_git-broker -> Gitea` hop.
+    1. **Per-UID egress firewalls (`pf` on `pp-ms1`, `nftables` on `pp-wsl1`)**: Match outbound packets from the `hermes` UID and block all private LAN and Tailscale ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10`, `fd7a:115c:a1e0::/48`) except DNS (port `53`), `pp-wsl1` Rex (`100.64.0.4:7297` from `pp-ms1`), `pp-router1`'s dedicated Gitea-only HTTPS port (`10.0.0.1:8444`, `100.64.0.1:8444`, `fd7a:115c:a1e0::1:8444`), and public internet egress. Every other `:443` router or NAS vhost stays unreachable.
+    2. **Headscale `tag:agent-host` & `tag:dev`**: `pp-ms1` is tagged `tag:agent-host` instead of `tag:admin`, so `pp-router1`, `pp-nas1`, and `pp-wsl1` never admit `pp-ms1` to keyless `pperanich` Rex sessions. `pp-wsl1` (`tag:dev`) can reach only `tag:router:53` and `tag:router:8444` over Tailscale and admits `tailscale:tag:agent-host` strictly to `hermes`.
+- **Direct Gitea authentication & forge RBAC ([decision 0011](/decisions/0011-retire-git-token-broker/))**:
+  - Both `my.hermesCoordinator.gitea` (`pp-ms1`) and `my.hermesWorker.gitea` (`pp-wsl1`) decrypt a scoped non-admin `hermes-bot` PAT (`hermes/gitea-token` in per-host SOPS) to a mode-restricted file exported as `HERMES_GITEA_TOKEN_FILE` alongside `HERMES_GITEA_URL=https://gitea.prestonperanich.com:8444`.
+  - `.gitconfig` rewrites `https://gitea.prestonperanich.com/`, `git@gitea.prestonperanich.com:`, and `ssh://git@gitea.prestonperanich.com/` to `:8444` and registers a Nix-store credential helper scoped strictly to `https://gitea.prestonperanich.com:8444` (clearing default helpers so no credentials ever flow to GitHub or other hosts). `sops.templates."hermes-tea-config.yml"` renders `tea`'s default login so `tea pr` / `tea issues` work directly.
+  - Gitea enforces security boundaries natively: `hermes-bot` is a Write collaborator on the active repos only; Branch Protection blocks non-admin pushes, force-pushes, and merges on `main`/`master`; Protected Tags (`*`) restrict tag creation/deletion to `pperanich`; and `ferro/dev` blocks direct pushes while allowing CI-gated PR merges by `pperanich` and `hermes-bot` (`bin/sync-gitea-protection.sh` verifies and applies these rules idempotently). GitHub (`pperanich/dotfiles`) holds zero credentials on `hermes` and remains strictly human-only.
 - **Coding workspaces (`~/repos`) and remote Linux worker (`pp-wsl1`)**:
   - Both `~hermes/.gitconfig` on `pp-ms1` and `/home/hermes/.gitconfig` on `pp-wsl1` set your commit identity (`Preston Peranich <pperanich@gmail.com>`).
   - `hermes` on `pp-wsl1` keeps `homeMode = "0700"`, no extra Unix groups, `systemd.tmpfiles.rules` ACL-denying `/run/WSL` and `/mnt`, `umask=077` on Windows mounts, and `guiApplications=false` in `home/.wslconfig`.
@@ -95,7 +94,6 @@ Run on `pp-ms1` to verify launchd health, filesystem confinement, `pf` egress ru
 # Daemons, Aqua GUI session, and PF anchor
 sudo launchctl print system/ai.hermes.gateway
 sudo launchctl print system/org.nixos.caddy
-sudo launchctl print system/org.nixos.git-token-broker
 sudo hermes-ctl gui-status
 sudo pfctl -a org.homelab.hermes-egress -sr
 
@@ -103,11 +101,13 @@ sudo pfctl -a org.homelab.hermes-egress -sr
 sudo -Hu hermes ls "$HOME"
 sudo -Hu hermes ls "$HOME/.ssh"
 
-# PF egress isolation (LAN/other tailnet refused; WAN + pp-wsl1 Rex allowed)
-sudo -Hu hermes curl -sk --max-time 3 https://10.0.0.1/          # Refused
-sudo -Hu hermes curl -sk --max-time 3 https://10.0.0.105/        # Refused
-sudo -Hu hermes curl -s --max-time 3 http://100.64.0.1:7297/     # Refused
-sudo -Hu hermes curl -sI --max-time 5 https://github.com/        # 200 OK
+# PF egress isolation (LAN/other tailnet :443 refused; router :8444 + WAN + pp-wsl1 Rex allowed)
+sudo -Hu hermes curl -sk --max-time 3 https://10.0.0.1/                        # Refused
+sudo -Hu hermes curl -sk --max-time 3 https://10.0.0.105/                      # Refused
+sudo -Hu hermes curl -s --max-time 3 http://100.64.0.1:7297/                   # Refused
+sudo -Hu hermes curl -sI --max-time 5 https://gitea.prestonperanich.com:8444/  # 200 OK
+sudo -Hu hermes curl -sI --max-time 5 https://github.com/                      # 200 OK
+sudo hermes-ctl tea whoami                                                     # hermes-bot
 
 # Remote Linux worker admission (hermes allowed, pperanich denied)
 sudo hermes-ctl rex --autostart=false -S http://hermes@100.64.0.4:7297 whoami --json
@@ -128,6 +128,6 @@ rm -r "$d"
 
 - **Web auth secrets**: `sops-nix` renders `/run/secrets/rendered/hermes-web.env` (`0400 hermes:hermes`) from `hermes/web-password-hash` and `hermes/web-signing-key` in `sops/machines/pp-ms1.yaml` (`hermes/web-password-recovery` stays encrypted in SOPS). Rotate the recovery password and scrypt verifier together, then restart with `sudo launchctl kickstart -k system/ai.hermes.gateway`.
 - **Logs & state**: State and `state.db` live under `~hermes/.hermes`; launchd logs write to `~hermes/logs/{gateway,rex,colima}.{stdout,stderr}.log`.
-- **Backups**: `modules/services/backup/darwin-restic-gdrive.nix` backs up `pp-ms1`'s Hermes state (with online WAL snapshot of `state.db` via `sqlite-snapshot`) and `git-token-broker` audit state to Google Drive once enabled. Keep accepted code in git repositories and reconcile restored worker IDs against live Rex panes before resuming dispatch.
+- **Backups**: `modules/services/backup/darwin-restic-gdrive.nix` backs up `pp-ms1`'s Hermes state (with online WAL snapshot of `state.db` via `sqlite-snapshot`) to Google Drive. Keep accepted code in git repositories and reconcile restored worker IDs against live Rex panes before resuming dispatch.
 
 Related docs: [Hermes Host Setup](/guides/hermes-host-setup/), [Networking & Exposure](/architecture/networking-and-exposure/), [Tailnet & Remote Access](/architecture/tailnet-and-remote-access/), [Secrets & Key Management](/guides/secrets/), [Backups & Recovery](/guides/backups-and-recovery/), [`my.hermesCoordinator` Options](/reference/generated/options-services/#myhermescoordinator), [`my.hermesWorker` Options](/reference/generated/options-services/#myhermesworker).

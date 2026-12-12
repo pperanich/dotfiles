@@ -9,21 +9,17 @@ from typing import Any
 
 from hermes_automation.config import HermesPaths, env_csv
 from hermes_automation.disk import dir_size_bytes, format_bytes_human
-from hermes_automation.gitea import GiteaBrokerClient, broker_exec_json, run_broker_subcommand
+from hermes_automation.gitea import GiteaClient
 from hermes_automation.timeutil import parse_timestamp, utc_now_ts
 
-_MODULE = "hermes_automation.jobs.gitea_weekly_digest"
 
-
-def fetch_repo_weekly_via_env(repo: str) -> dict[str, Any]:
-    client = GiteaBrokerClient.from_env()
-    closed_prs = client.get_json(
+def fetch_repo_weekly(repo: str, client: GiteaClient | None = None) -> dict[str, Any]:
+    api = client or GiteaClient.from_env()
+    closed_prs = api.get_json(
         f"/api/v1/repos/{repo}/pulls?state=closed&sort=recentupdate&limit=25", timeout=15.0
     )
-    open_prs = client.get_json(f"/api/v1/repos/{repo}/pulls?state=open&limit=25", timeout=15.0)
-    open_issues = client.get_json(
-        f"/api/v1/repos/{repo}/issues?state=open&type=issues&limit=25", timeout=15.0
-    )
+    open_prs = api.get_json(f"/api/v1/repos/{repo}/pulls?state=open&limit=25", timeout=15.0)
+    open_issues = api.get_json(f"/api/v1/repos/{repo}/issues?state=open&type=issues&limit=25", timeout=15.0)
     return {
         "closed_prs": closed_prs if isinstance(closed_prs, list) else [],
         "open_prs": open_prs if isinstance(open_prs, list) else [],
@@ -31,19 +27,9 @@ def fetch_repo_weekly_via_env(repo: str) -> dict[str, Any]:
     }
 
 
-def broker_fetch_repo(repo: str) -> dict[str, Any]:
-    return broker_exec_json(
-        repo=repo,
-        perms="pull_requests:read,issues:read,contents:read",
-        reason="weekly Gitea digest",
-        module=_MODULE,
-        sub_args=["--fetch-repo", repo],
-    )
-
-
 def summarize_weekly(
     repos: Sequence[str],
-    fetcher: Callable[[str], dict[str, Any]] = broker_fetch_repo,
+    fetcher: Callable[[str], dict[str, Any]] = fetch_repo_weekly,
     worktrees_dir: Path | None = None,
     now_ts: float | None = None,
 ) -> str:
@@ -118,23 +104,14 @@ def summarize_weekly(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    return argparse.ArgumentParser(
         prog="gitea-weekly-digest",
         description="Summarize weekly Gitea PR/issue activity and local worktrees.",
     )
-    parser.add_argument(
-        "--fetch-repo",
-        metavar="OWNER/REPO",
-        help="Internal broker-lease helper: fetch weekly PR/issue data using GIT_BROKER_* env vars.",
-    )
-    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
-    if args.fetch_repo:
-        return run_broker_subcommand(lambda: fetch_repo_weekly_via_env(args.fetch_repo))
-
+    _build_parser().parse_args(argv)
     paths = HermesPaths.from_env()
     repos = env_csv("HERMES_GITEA_WATCH_REPOS")
     print(summarize_weekly(repos, worktrees_dir=paths.worktrees_dir))

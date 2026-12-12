@@ -46,6 +46,7 @@ _: {
               "tag:router:22"
               "tag:router:53"
               "tag:router:443"
+              "tag:router:${toString cfg.devGiteaPort}"
               "tag:nas:22"
               "tag:nas:443"
               "tag:dev:22"
@@ -128,8 +129,8 @@ _: {
 
         devGiteaPort = lib.mkOption {
           type = lib.types.port;
-          default = 8444;
-          description = "Dedicated tailnet HTTPS port on the router exposing Gitea alone to tag:dev nodes.";
+          default = lib.my.homelab.giteaDev.port;
+          description = "Dedicated LAN + tailnet HTTPS port on the router exposing Gitea alone to confined hosts.";
         };
 
         listenAddress = lib.mkOption {

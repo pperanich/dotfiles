@@ -3,27 +3,24 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import subprocess
-import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from hermes_automation.config import HermesPaths, env_csv
-from hermes_automation.gitea import GiteaBrokerClient, broker_exec_json, run_broker_subcommand
+from hermes_automation.gitea import GiteaClient
 from hermes_automation.state import load_json_state, save_json_state
 
 MAX_DIFF_CHARS = 45_000
 MARKER_PREFIX = "<!-- hermes-critic-sha:"
-_MODULE = "hermes_automation.jobs.gitea_pr_critic"
 
 
-def fetch_open_prs_via_env(repo: str) -> list[dict[str, Any]]:
-    client = GiteaBrokerClient.from_env()
-    pulls = client.get_json(f"/api/v1/repos/{repo}/pulls?state=open&limit=20")
+def fetch_open_prs(repo: str, client: GiteaClient | None = None) -> list[dict[str, Any]]:
+    api = client or GiteaClient.from_env()
+    pulls = api.get_json(f"/api/v1/repos/{repo}/pulls?state=open&limit=20")
     if not isinstance(pulls, list):
         return []
     out: list[dict[str, Any]] = []
@@ -33,7 +30,7 @@ def fetch_open_prs_via_env(repo: str) -> list[dict[str, Any]]:
         num = pr["number"]
         reviews: list[str] = []
         try:
-            rev_raw = client.get_json(f"/api/v1/repos/{repo}/pulls/{num}/reviews")
+            rev_raw = api.get_json(f"/api/v1/repos/{repo}/pulls/{num}/reviews")
             if isinstance(rev_raw, list):
                 reviews = [str(r.get("body") or "") for r in rev_raw if isinstance(r, dict)]
         except Exception:
@@ -43,14 +40,16 @@ def fetch_open_prs_via_env(repo: str) -> list[dict[str, Any]]:
     return out
 
 
-def fetch_pr_bundle_via_env(repo: str, pr_number: int, head_sha: str) -> dict[str, Any]:
-    client = GiteaBrokerClient.from_env()
-    pr = client.get_json(f"/api/v1/repos/{repo}/pulls/{pr_number}")
-    files = client.get_json(f"/api/v1/repos/{repo}/pulls/{pr_number}/files")
-    diff = client.get_text(f"/api/v1/repos/{repo}/pulls/{pr_number}.diff", accept="text/plain")
+def fetch_pr_bundle(
+    repo: str, pr_number: int, head_sha: str, client: GiteaClient | None = None
+) -> dict[str, Any]:
+    api = client or GiteaClient.from_env()
+    pr = api.get_json(f"/api/v1/repos/{repo}/pulls/{pr_number}")
+    files = api.get_json(f"/api/v1/repos/{repo}/pulls/{pr_number}/files")
+    diff = api.get_text(f"/api/v1/repos/{repo}/pulls/{pr_number}.diff", accept="text/plain")
     status: dict[str, Any] = {}
     try:
-        raw_status = client.get_json(f"/api/v1/repos/{repo}/commits/{head_sha}/status")
+        raw_status = api.get_json(f"/api/v1/repos/{repo}/commits/{head_sha}/status")
         if isinstance(raw_status, dict):
             status = raw_status
     except Exception:
@@ -74,9 +73,11 @@ def fetch_pr_bundle_via_env(repo: str, pr_number: int, head_sha: str) -> dict[st
     }
 
 
-def post_pr_review_via_env(repo: str, pr_number: int, payload: dict[str, Any]) -> dict[str, Any]:
-    client = GiteaBrokerClient.from_env()
-    return client.post_json(f"/api/v1/repos/{repo}/pulls/{pr_number}/reviews", payload)
+def post_pr_review(
+    repo: str, pr_number: int, payload: dict[str, Any], client: GiteaClient | None = None
+) -> dict[str, Any]:
+    api = client or GiteaClient.from_env()
+    return api.post_json(f"/api/v1/repos/{repo}/pulls/{pr_number}/reviews", payload)
 
 
 def is_draft_pr(pr: dict[str, Any]) -> bool:
@@ -174,38 +175,10 @@ def run_critic_sweep(
     reviewer: Callable[[str], str] | None = None,
     post_review: Callable[[str, int, dict[str, Any]], dict[str, Any]] | None = None,
 ) -> str:
-    list_fn = list_prs or (
-        lambda r: broker_exec_json(
-            repo=r,
-            perms="pull_requests:read,contents:read",
-            reason="critic PR discovery",
-            module=_MODULE,
-            sub_args=["--list-prs", r],
-            ttl="3m",
-        )
-    )
-    bundle_fn = fetch_bundle or (
-        lambda r, n, sha: broker_exec_json(
-            repo=r,
-            perms="pull_requests:read,contents:read,statuses:read,actions:read",
-            reason=f"critic PR #{n} diff fetch",
-            module=_MODULE,
-            sub_args=["--fetch-bundle", r, str(n), sha],
-            ttl="3m",
-        )
-    )
+    list_fn = list_prs or fetch_open_prs
+    bundle_fn = fetch_bundle or fetch_pr_bundle
     review_fn = reviewer or (lambda prompt: invoke_critic(prompt, hermes_root))
-    post_fn = post_review or (
-        lambda r, n, payload: broker_exec_json(
-            repo=r,
-            perms="pull_requests:write",
-            reason=f"critic PR #{n} review post",
-            module=_MODULE,
-            sub_args=["--post-review", r, str(n)],
-            ttl="3m",
-            stdin_data=json.dumps(payload),
-        )
-    )
+    post_fn = post_review or post_pr_review
 
     raw_state, _ = load_json_state(state_path)
     state: dict[str, str] = {str(k): str(v) for k, v in raw_state.items()} if raw_state is not None else {}
@@ -270,40 +243,14 @@ def run_critic_sweep(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    return argparse.ArgumentParser(
         prog="gitea-pr-critic",
         description="Run fresh-context critic reviews on open Gitea PRs and post review comments.",
     )
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--list-prs", metavar="OWNER/REPO", help="Internal broker-lease helper.")
-    group.add_argument(
-        "--fetch-bundle",
-        nargs=3,
-        metavar=("OWNER/REPO", "PR_NUMBER", "HEAD_SHA"),
-        help="Internal broker-lease helper.",
-    )
-    group.add_argument(
-        "--post-review",
-        nargs=2,
-        metavar=("OWNER/REPO", "PR_NUMBER"),
-        help="Internal broker-lease helper (reads JSON payload from stdin).",
-    )
-    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
-    if args.list_prs:
-        return run_broker_subcommand(lambda: fetch_open_prs_via_env(args.list_prs))
-    if args.fetch_bundle:
-        repo, pr_num_s, head_sha = args.fetch_bundle
-        return run_broker_subcommand(lambda: fetch_pr_bundle_via_env(repo, int(pr_num_s), head_sha))
-    if args.post_review:
-        repo, pr_num_s = args.post_review
-        return run_broker_subcommand(
-            lambda: post_pr_review_via_env(repo, int(pr_num_s), json.loads(sys.stdin.read()))
-        )
-
+    _build_parser().parse_args(argv)
     paths = HermesPaths.from_env()
     repos = env_csv("HERMES_GITEA_WATCH_REPOS")
     out = run_critic_sweep(

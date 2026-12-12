@@ -14,13 +14,64 @@
       cfg = config.my.hermesWorker;
       inherit (lib) mkOption types;
 
-      workerGitConfig = pkgs.writeText "hermes-worker-gitconfig" ''
-        [user]
-          name = ${cfg.gitUserName}
-          email = ${cfg.gitUserEmail}
-        [init]
-          defaultBranch = main
+      giteaTokenPath = config.sops.secrets.${cfg.gitea.tokenSecret}.path;
+      teaConfigPath = config.sops.templates."hermes-tea-config.yml".path;
+
+      giteaCredentialHelper = pkgs.writeShellScript "hermes-worker-gitea-credential-helper" ''
+        set -euo pipefail
+        [ "''${1:-}" = "get" ] || exit 0
+        token_file=${lib.escapeShellArg giteaTokenPath}
+        [ -r "$token_file" ] || exit 1
+        printf 'username=%s\n' ${lib.escapeShellArg cfg.gitea.username}
+        printf 'password=%s\n' "$(${pkgs.coreutils}/bin/tr -d '\r\n' < "$token_file")"
       '';
+
+      teaConfigLines = [
+        "logins:"
+        "  - name: gitea"
+        "    url: ${cfg.gitea.baseUrl}"
+      ]
+      ++ lib.optional (cfg.gitea.sshHost != null) "    ssh_host: ${cfg.gitea.sshHost}"
+      ++ [
+        "    token: ${config.sops.placeholder.${cfg.gitea.tokenSecret}}"
+        "    default: true"
+        "    user: ${cfg.gitea.username}"
+      ];
+
+      giteaGitLines =
+        lib.optionals (cfg.gitea.rewriteFromUrl != null || cfg.gitea.sshHost != null) (
+          [ "[url \"${cfg.gitea.baseUrl}/\"]" ]
+          ++ lib.optional (cfg.gitea.rewriteFromUrl != null) "  insteadOf = ${cfg.gitea.rewriteFromUrl}/"
+          ++ lib.optionals (cfg.gitea.sshHost != null) [
+            "  insteadOf = git@${cfg.gitea.sshHost}:"
+            "  insteadOf = ssh://git@${cfg.gitea.sshHost}/"
+          ]
+        )
+        ++ [
+          "[credential]"
+          "  helper ="
+          "[credential \"${cfg.gitea.baseUrl}\"]"
+          "  helper ="
+          "  helper = ${giteaCredentialHelper}"
+        ];
+
+      workerEnv =
+        cfg.extraEnv
+        // lib.optionalAttrs cfg.gitea.enable {
+          HERMES_GITEA_URL = cfg.gitea.baseUrl;
+          HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
+        };
+
+      workerGitConfig = pkgs.writeText "hermes-worker-gitconfig" (
+        ''
+          [user]
+            name = ${cfg.gitUserName}
+            email = ${cfg.gitUserEmail}
+          [init]
+            defaultBranch = main
+        ''
+        + lib.optionalString cfg.gitea.enable (lib.concatStringsSep "\n" giteaGitLines + "\n")
+      );
     in
     {
       options.my.hermesWorker = {
@@ -68,6 +119,38 @@
           description = "Extra environment variables exported into each worker account's shell profile.";
         };
 
+        gitea = {
+          enable = lib.mkEnableOption "direct Gitea HTTPS authentication (git, tea, and API token file)";
+          baseUrl = mkOption {
+            type = types.strMatching "https://[^/ ]+";
+            default = "https://${lib.my.homelab.giteaDev.domain}:${toString lib.my.homelab.giteaDev.port}";
+            defaultText = lib.literalExpression ''"https://''${lib.my.homelab.giteaDev.domain}:''${toString lib.my.homelab.giteaDev.port}"'';
+            description = "Dedicated Gitea HTTPS origin reachable through egress confinement.";
+          };
+          rewriteFromUrl = mkOption {
+            type = types.nullOr (types.strMatching "https://[^/ ]+");
+            default = "https://${lib.my.homelab.giteaDev.domain}";
+            defaultText = lib.literalExpression ''"https://''${lib.my.homelab.giteaDev.domain}"'';
+            description = "Optional standard Gitea HTTPS origin rewritten to baseUrl via git url.insteadOf.";
+          };
+          sshHost = mkOption {
+            type = types.nullOr types.str;
+            default = lib.my.homelab.giteaDev.domain;
+            defaultText = lib.literalExpression "lib.my.homelab.giteaDev.domain";
+            description = "Optional Gitea hostname rewritten from SSH remotes to baseUrl and registered as tea ssh_host.";
+          };
+          username = mkOption {
+            type = types.strMatching "[A-Za-z0-9._-]+";
+            default = "hermes-bot";
+            description = "Gitea username paired with the scoped personal access token.";
+          };
+          tokenSecret = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "SOPS key holding the scoped Gitea personal access token.";
+          };
+        };
+
         egressFirewall = {
           enable = lib.mkEnableOption "per-UID nftables outbound private-network confinement for worker accounts";
           allowedDnsServers = mkOption {
@@ -109,6 +192,10 @@
                 assertion = (!cfg.homeManager.enable) || (options ? home-manager);
                 message = "my.hermesWorker.homeManager.enable requires the NixOS home-manager module (modules.nixos.base).";
               }
+              {
+                assertion = (!cfg.gitea.enable) || (cfg.gitea.tokenSecret != null);
+                message = "my.hermesWorker.gitea.tokenSecret is unset; Gitea auth requires a scoped PAT secret.";
+              }
             ];
 
             users.users = lib.genAttrs cfg.users (_: {
@@ -116,11 +203,14 @@
               homeMode = "0700";
               linger = true;
               shell = if cfg.homeManager.enable then pkgs.zsh else pkgs.bash;
-              packages = lib.optionals (!cfg.homeManager.enable) [
-                inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex
-                pkgs.git
-                pkgs.ripgrep
-              ];
+              extraGroups = lib.optionals cfg.gitea.enable [ "hermes-gitea" ];
+              packages =
+                lib.optionals (!cfg.homeManager.enable) [
+                  inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex
+                  pkgs.git
+                  pkgs.ripgrep
+                ]
+                ++ lib.optional cfg.gitea.enable pkgs.tea;
             });
 
             systemd.tmpfiles.rules = lib.concatMap (
@@ -132,6 +222,11 @@
               ++ [
                 "d /home/${user}/repos 0700 ${user} users -"
                 "L+ /home/${user}/.gitconfig - - - - ${workerGitConfig}"
+              ]
+              ++ lib.optionals cfg.gitea.enable [
+                "d /home/${user}/.config 0700 ${user} users -"
+                "d /home/${user}/.config/tea 0700 ${user} users -"
+                "L+ /home/${user}/.config/tea/config.yml - - - - ${teaConfigPath}"
               ]
             ) cfg.users;
           }
@@ -161,14 +256,30 @@
                       }
                     )
                   ];
-                  # Escape extraEnv explicitly so quoted or JSON values stay valid in hm-session-vars.sh.
+                  # Escape workerEnv explicitly so quoted or JSON values stay valid in hm-session-vars.sh.
                   home.sessionVariablesExtra = lib.concatStrings (
-                    lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") cfg.extraEnv
+                    lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") workerEnv
                   );
                 });
               };
             }
           ))
+          (lib.mkIf cfg.gitea.enable {
+            users.groups.hermes-gitea = { };
+            sops = {
+              secrets.${cfg.gitea.tokenSecret} = {
+                owner = "root";
+                group = "hermes-gitea";
+                mode = "0440";
+              };
+              templates."hermes-tea-config.yml" = {
+                owner = "root";
+                group = "hermes-gitea";
+                mode = "0440";
+                content = lib.concatStringsSep "\n" teaConfigLines + "\n";
+              };
+            };
+          })
           (lib.mkIf cfg.egressFirewall.enable (
             let
               ef = cfg.egressFirewall;

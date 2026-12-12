@@ -192,6 +192,7 @@ in
           pkgs.bash
           pkgs.coreutils
         ]
+        ++ lib.optional cfg.gitea.enable pkgs.tea
         ++ lib.optional cfg.qmd.enable cfg.qmd.package
         ++ colimaPackages
         ++ cfg.extraPackages;
@@ -201,6 +202,47 @@ in
           + lib.optionalString cfg.homeManager.enable ":/etc/profiles/per-user/${cfg.user}/bin"
           + lib.optionalString (cfg.extraPathDirs != [ ]) (":" + lib.concatStringsSep ":" cfg.extraPathDirs)
           + ":/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+        giteaTokenPath = config.sops.secrets.${cfg.gitea.tokenSecret}.path;
+        teaConfigPath = config.sops.templates."hermes-tea-config.yml".path;
+
+        giteaCredentialHelper = pkgs.writeShellScript "hermes-gitea-credential-helper" ''
+          set -euo pipefail
+          [ "''${1:-}" = "get" ] || exit 0
+          token_file=${lib.escapeShellArg giteaTokenPath}
+          [ -r "$token_file" ] || exit 1
+          printf 'username=%s\n' ${lib.escapeShellArg cfg.gitea.username}
+          printf 'password=%s\n' "$(${pkgs.coreutils}/bin/tr -d '\r\n' < "$token_file")"
+        '';
+
+        teaConfigLines = [
+          "logins:"
+          "  - name: gitea"
+          "    url: ${cfg.gitea.baseUrl}"
+        ]
+        ++ lib.optional (cfg.gitea.sshHost != null) "    ssh_host: ${cfg.gitea.sshHost}"
+        ++ [
+          "    token: ${config.sops.placeholder.${cfg.gitea.tokenSecret}}"
+          "    default: true"
+          "    user: ${cfg.gitea.username}"
+        ];
+
+        giteaGitLines =
+          lib.optionals (cfg.gitea.rewriteFromUrl != null || cfg.gitea.sshHost != null) (
+            [ "[url \"${cfg.gitea.baseUrl}/\"]" ]
+            ++ lib.optional (cfg.gitea.rewriteFromUrl != null) "  insteadOf = ${cfg.gitea.rewriteFromUrl}/"
+            ++ lib.optionals (cfg.gitea.sshHost != null) [
+              "  insteadOf = git@${cfg.gitea.sshHost}:"
+              "  insteadOf = ssh://git@${cfg.gitea.sshHost}/"
+            ]
+          )
+          ++ [
+            "[credential]"
+            "  helper ="
+            "[credential \"${cfg.gitea.baseUrl}\"]"
+            "  helper ="
+            "  helper = ${giteaCredentialHelper}"
+          ];
 
         sharedEnv =
           cfg.extraEnv
@@ -221,6 +263,10 @@ in
           // lib.optionalAttrs cfg.colima.enable {
             COLIMA_PROFILE = cfg.colima.profile;
             DOCKER_HOST = "unix://${colimaSocket}";
+          }
+          // lib.optionalAttrs cfg.gitea.enable {
+            HERMES_GITEA_URL = cfg.gitea.baseUrl;
+            HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
           };
 
         managedPolicyAttrs = {
@@ -451,6 +497,10 @@ in
             export COLIMA_PROFILE=${lib.escapeShellArg cfg.colima.profile}
             export DOCKER_HOST=${lib.escapeShellArg "unix://${colimaSocket}"}
           ''
+          + lib.optionalString cfg.gitea.enable ''
+            export HERMES_GITEA_URL=${lib.escapeShellArg cfg.gitea.baseUrl}
+            export HERMES_GITEA_TOKEN_FILE=${lib.escapeShellArg giteaTokenPath}
+          ''
           + lib.optionalString cfg.honcho.enable ''
             if [ -r ${lib.escapeShellArg honchoEnvPath} ]; then
               while IFS='=' read -r _k _v || [ -n "$_k" ]; do
@@ -470,15 +520,18 @@ in
           )
         );
 
-        gitConfig = pkgs.writeText "hermes-gitconfig" ''
-          [user]
-            name = ${cfg.gitUserName}
-            email = ${cfg.gitUserEmail}
-          [init]
-            defaultBranch = main
-          [core]
-            hooksPath = ${pkgs.emptyDirectory}
-        '';
+        gitConfig = pkgs.writeText "hermes-gitconfig" (
+          ''
+            [user]
+              name = ${cfg.gitUserName}
+              email = ${cfg.gitUserEmail}
+            [init]
+              defaultBranch = main
+            [core]
+              hooksPath = ${pkgs.emptyDirectory}
+          ''
+          + lib.optionalString cfg.gitea.enable (lib.concatStringsSep "\n" giteaGitLines + "\n")
+        );
 
         # Embeds config/AGENTS store paths so nix-darwin reloads launchd on config changes.
         hermesLaunch = pkgs.writeShellScript "hermes-coordinator-launch" (
@@ -773,6 +826,37 @@ in
               description = "SOPS key holding the workspace-scoped Honcho bearer JWT.";
             };
           };
+          gitea = {
+            enable = lib.mkEnableOption "direct Gitea HTTPS authentication (git, tea, and API token file)";
+            baseUrl = mkOption {
+              type = types.strMatching "https://[^/ ]+";
+              default = "https://${lib.my.homelab.giteaDev.domain}:${toString lib.my.homelab.giteaDev.port}";
+              defaultText = lib.literalExpression ''"https://''${lib.my.homelab.giteaDev.domain}:''${toString lib.my.homelab.giteaDev.port}"'';
+              description = "Dedicated Gitea HTTPS origin reachable through egress confinement.";
+            };
+            rewriteFromUrl = mkOption {
+              type = types.nullOr (types.strMatching "https://[^/ ]+");
+              default = "https://${lib.my.homelab.giteaDev.domain}";
+              defaultText = lib.literalExpression ''"https://''${lib.my.homelab.giteaDev.domain}"'';
+              description = "Optional standard Gitea HTTPS origin rewritten to baseUrl via git url.insteadOf.";
+            };
+            sshHost = mkOption {
+              type = types.nullOr types.str;
+              default = lib.my.homelab.giteaDev.domain;
+              defaultText = lib.literalExpression "lib.my.homelab.giteaDev.domain";
+              description = "Optional Gitea hostname rewritten from SSH remotes to baseUrl and registered as tea ssh_host.";
+            };
+            username = mkOption {
+              type = types.strMatching "[A-Za-z0-9._-]+";
+              default = "hermes-bot";
+              description = "Gitea username paired with the scoped personal access token.";
+            };
+            tokenSecret = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "SOPS key holding the scoped Gitea personal access token.";
+            };
+          };
           qmd = {
             enable = lib.mkEnableOption "running a warm QMD HTTP MCP daemon under the Hermes user";
             package = mkOption {
@@ -906,6 +990,10 @@ in
                 {
                   assertion = (!cfg.honcho.enable) || (cfg.honcho.jwtSecret != null);
                   message = "my.hermesCoordinator.honcho.jwtSecret is unset; Honcho requires a workspace-scoped JWT.";
+                }
+                {
+                  assertion = (!cfg.gitea.enable) || (cfg.gitea.tokenSecret != null);
+                  message = "my.hermesCoordinator.gitea.tokenSecret is unset; Gitea auth requires a scoped PAT secret.";
                 }
               ];
 
@@ -1175,6 +1263,10 @@ in
                     // lib.optionalAttrs cfg.colima.enable {
                       COLIMA_PROFILE = cfg.colima.profile;
                       DOCKER_HOST = "unix://${colimaSocket}";
+                    }
+                    // lib.optionalAttrs cfg.gitea.enable {
+                      HERMES_GITEA_URL = cfg.gitea.baseUrl;
+                      HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
                     };
                     # Escape extraEnv explicitly so JSON values are not corrupted by HM double-quoting.
                     home.sessionVariablesExtra = lib.concatStrings (
@@ -1258,6 +1350,33 @@ in
                 if [ -L /etc/hermes/.env ]; then
                   /bin/rm -f /etc/hermes/.env
                 fi
+              '';
+            })
+            (lib.mkIf cfg.gitea.enable {
+              sops = {
+                secrets.${cfg.gitea.tokenSecret} = {
+                  owner = cfg.user;
+                  inherit (cfg) group;
+                  mode = "0400";
+                };
+                templates."hermes-tea-config.yml" = {
+                  owner = cfg.user;
+                  inherit (cfg) group;
+                  mode = "0600";
+                  content = lib.concatStringsSep "\n" teaConfigLines + "\n";
+                };
+              };
+
+              # Link both XDG and macOS Application Support paths so tea finds config with or without XDG_CONFIG_HOME.
+              system.activationScripts.postActivation.text = lib.mkOrder 1900 ''
+                /usr/bin/install -d -m 0700 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/.config"} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/.config/tea"} \
+                  ${lib.escapeShellArg "${cfg.stateDir}/Library/Application Support/tea"}
+                /bin/ln -sfn ${lib.escapeShellArg teaConfigPath} ${lib.escapeShellArg "${cfg.stateDir}/.config/tea/config.yml"}
+                /usr/sbin/chown -h ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg "${cfg.stateDir}/.config/tea/config.yml"}
+                /bin/ln -sfn ${lib.escapeShellArg teaConfigPath} ${lib.escapeShellArg "${cfg.stateDir}/Library/Application Support/tea/config.yml"}
+                /usr/sbin/chown -h ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg "${cfg.stateDir}/Library/Application Support/tea/config.yml"}
               '';
             })
             (lib.mkIf cfg.qmd.enable {

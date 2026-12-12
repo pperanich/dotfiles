@@ -1,4 +1,4 @@
-# The real router, NAS, and Darwin configs, checked for backup and broker structure.
+# The real router, NAS, and Darwin configs, checked for backup and Hermes structure.
 {
   inputs,
   config,
@@ -11,7 +11,7 @@ let
   wslEval = config.flake.nixosConfigurations.pp-wsl1;
   ms1Eval = config.flake.darwinConfigurations.pp-ms1;
 
-  # Synthetic Darwin eval exercising backup, gitTokenBroker, and caddyDns01 with enable = true.
+  # Synthetic Darwin eval exercising backup, hermesCoordinator, and caddyDns01 with enable = true.
   darwinEnabledEval = inputs.darwin.lib.darwinSystem {
     specialArgs = {
       inherit inputs;
@@ -23,7 +23,6 @@ let
       config.flake.modules.darwin.cloudflareCredentials
       config.flake.modules.darwin.caddyDns01
       config.flake.modules.darwin.hermesCoordinator
-      config.flake.modules.darwin.gitTokenBroker
       config.flake.modules.darwin.giteaRunner
       config.flake.modules.darwin.backup
       {
@@ -41,7 +40,7 @@ let
           cloudflare.enable = true;
           caddyDns01 = {
             enable = true;
-            secrets = [ "git-broker/basic-auth" ];
+            secrets = [ "example/basic-auth" ];
           };
           hermesCoordinator = {
             enable = true;
@@ -57,20 +56,6 @@ let
             signingKeySecret = "hermes/web-signing-key";
             gitUserName = "Test";
             gitUserEmail = "test@example.test";
-          };
-          gitTokenBroker = {
-            enable = true;
-            web = {
-              publicUrl = "https://git-broker.example.test";
-              csrfSecret = "git-broker/csrf-secret";
-            };
-            github = {
-              enable = true;
-              appId = "12345";
-              installationId = 67890;
-              privateKeySecret = "git-broker/github-private-key";
-              allowedRepos = [ "owner/repo" ];
-            };
           };
           giteaRunner = {
             enable = true;
@@ -124,19 +109,50 @@ let
       darwinEnabledEval.config.my.backup.sqliteDatabases.hermes == "/Users/hermes/.hermes/state.db"
     ) "darwin synthetic eval did not register /Users/hermes/.hermes/state.db"
     && lib.assertMsg (
-      darwinEnabledEval.config.launchd.daemons ? git-token-broker
-    ) "darwin synthetic eval missing git-token-broker daemon"
-    && lib.assertMsg (
-      darwinEnabledEval.config.my.gitTokenBroker.web.socketPath
-      == "/var/lib/git-token-broker/sockets/web/web.sock"
-    ) "git-token-broker review UI must bind persistent Unix web.sock"
-    && lib.assertMsg (
-      !(builtins.elem darwinEnabledEval.config.my.gitTokenBroker.requesterUid darwinEnabledEval.config.my.gitTokenBroker.web.allowedUids)
-    ) "git-token-broker web.allowedUids must exclude requesterUid"
-    && lib.assertMsg (
-      darwinEnabledEval.config.my.caddyDns01.placeholders."git-broker/basic-auth"
-      == "{$CADDY_SECRET_GIT_BROKER_BASIC_AUTH}"
+      darwinEnabledEval.config.my.caddyDns01.placeholders."example/basic-auth"
+      == "{$CADDY_SECRET_EXAMPLE_BASIC_AUTH}"
     ) "darwin caddyDns01 placeholder mismatch"
+    && lib.assertMsg (
+      ms1Eval.config.my.hermesCoordinator.gitea.enable
+      &&
+        ms1Eval.config.launchd.daemons.hermes-agent.serviceConfig.EnvironmentVariables.HERMES_GITEA_URL
+        == "https://gitea.prestonperanich.com:8444"
+      && builtins.elem {
+        address = "10.0.0.1";
+        port = 8444;
+      } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
+      && builtins.elem {
+        address = "100.64.0.1";
+        port = 8444;
+      } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
+      && builtins.elem {
+        address = "fd7a:115c:a1e0::1";
+        port = 8444;
+      } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
+    ) "pp-ms1 hermesCoordinator must wire direct Gitea :8444 auth and pf egress endpoints"
+    && lib.assertMsg (
+      wslEval.config.my.hermesWorker.gitea.enable
+      && builtins.elem {
+        address = "10.0.0.1";
+        port = 8444;
+      } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
+      && builtins.elem {
+        address = "100.64.0.1";
+        port = 8444;
+      } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
+      && builtins.elem {
+        address = "fd7a:115c:a1e0::1";
+        port = 8444;
+      } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
+    ) "pp-wsl1 hermesWorker must wire direct Gitea :8444 auth and nftables egress endpoints"
+    && lib.assertMsg (
+      routerBackupEval.config.services.caddy.virtualHosts."https://gitea.prestonperanich.com:8444".listenAddresses
+      == [
+        "10.0.0.1"
+        "100.64.0.1"
+        "fd7a:115c:a1e0::1"
+      ]
+    ) "pp-router1 dedicated Gitea :8444 vhost must listen on LAN and tailnet addresses"
     && lib.assertMsg (
       darwinEnabledEval.config.launchd.daemons ? restic-gdrive
     ) "darwin synthetic eval missing restic-gdrive daemon"
@@ -177,7 +193,6 @@ let
       darwinEnabledEval.config.launchd.daemons.caddy
       darwinEnabledEval.config.launchd.daemons.hermes-agent
       darwinEnabledEval.config.launchd.daemons.hermes-pf
-      darwinEnabledEval.config.launchd.daemons.git-token-broker
       darwinEnabledEval.config.launchd.daemons.gitea-runner-primer
       darwinEnabledEval.config.launchd.daemons.gitea-runner-sccache-webdav
     ]) "RunAtLoad Darwin launchd jobs must wrap /nix/store binaries with /bin/wait4path /nix/store"

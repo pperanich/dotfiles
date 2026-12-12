@@ -148,12 +148,6 @@ in
             description = "Coding coordinator";
           }
           {
-            name = "Git Token Broker";
-            icon = "github";
-            sub = "git-broker";
-            description = "Scoped Git approval queue";
-          }
-          {
             name = "Headplane";
             icon = "headscale";
             sub = "headplane";

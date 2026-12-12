@@ -1,27 +1,28 @@
-"""Critic-scoped Hermes tool for queuing broker-guarded Gitea integration branch merges."""
+"""Critic-scoped Hermes tool for queuing guarded Gitea integration branch merges."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
-import subprocess
-import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import yaml
 
+from .merge_runner import DEFAULT_ALLOWED_BRANCHES, run_merge
+
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
-_RUNNER_PATH = Path(__file__).resolve().with_name("merge_runner.py")
 
 MERGE_TOOL_SCHEMA: dict[str, Any] = {
     "name": "gitea_queue_integration_merge",
     "description": (
-        "Queue a broker-guarded squash auto-merge (merge_when_checks_succeed=true, "
+        "Queue a guarded squash auto-merge (merge_when_checks_succeed=true, "
         "delete_branch_after_merge=true) for an approved Gitea PR targeting an allowed "
-        "integration branch (dev). Requires exact reviewed head_sha. Never merges main."
+        "integration branch (dev). Verifies the PR is open, non-draft, targets dev, and "
+        "matches head_sha before queuing. Never merges main."
     ),
     "parameters": {
         "type": "object",
@@ -47,35 +48,46 @@ def _active_hermes_home() -> Path:
         return Path(raw).expanduser() if raw else Path.home() / ".hermes"
 
 
-def is_merge_allowed_for_active_profile(*, hermes_home: Path | None = None) -> bool:
+def _fleet_policy_settings(*, hermes_home: Path | None = None) -> dict[str, Any]:
     home = hermes_home or _active_hermes_home()
     cfg_path = home / "config.yaml"
     if not cfg_path.is_file():
-        return False
+        return {}
     try:
         data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
-        return False
+        return {}
     if not isinstance(data, dict):
-        return False
+        return {}
     entries = ((data.get("plugins") or {}).get("entries") or {}) if isinstance(data.get("plugins"), dict) else {}
     fp_entry = entries.get("fleet-policy") if isinstance(entries, dict) else None
     settings = fp_entry.get("settings") if isinstance(fp_entry, dict) else None
-    return isinstance(settings, dict) and settings.get("allow_integration_merge") is True
+    return settings if isinstance(settings, dict) else {}
+
+
+def is_merge_allowed_for_active_profile(*, hermes_home: Path | None = None) -> bool:
+    return _fleet_policy_settings(hermes_home=hermes_home).get("allow_integration_merge") is True
 
 
 def handle_gitea_queue_integration_merge(
     params: dict[str, Any],
     *,
     hermes_home: Path | None = None,
-    run_fn: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    merge_fn: Callable[..., dict[str, Any]] = run_merge,
 ) -> str:
-    if not is_merge_allowed_for_active_profile(hermes_home=hermes_home):
+    settings = _fleet_policy_settings(hermes_home=hermes_home)
+    if settings.get("allow_integration_merge") is not True:
         return json.dumps({"ok": False, "error": "integration merge is disabled for this profile"})
 
     repo = str(params.get("repo") or "").strip()
     if not _REPO_RE.fullmatch(repo):
         return json.dumps({"ok": False, "error": f"invalid repo {repo!r}; expected owner/name"})
+
+    raw_allowed_repos = settings.get("allowed_integration_repos")
+    if isinstance(raw_allowed_repos, list) and raw_allowed_repos:
+        allowed_repos = {str(r).strip() for r in raw_allowed_repos if str(r).strip()}
+        if repo not in allowed_repos:
+            return json.dumps({"ok": False, "error": f"repo {repo!r} is not allowed for integration merge"})
 
     raw_pr = params.get("pr_number")
     if isinstance(raw_pr, bool) or not isinstance(raw_pr, int) or raw_pr < 1:
@@ -90,51 +102,19 @@ def handle_gitea_queue_integration_merge(
     if (title and "\u2014" in title) or (message and "\u2014" in message):
         return json.dumps({"ok": False, "error": "title and message must not contain em dashes"})
 
-    reason = f"Queue integration squash-merge for {repo} PR #{raw_pr} at {head_sha[:12]}"
-    cmd = [
-        "git-broker",
-        "exec",
-        "--forge",
-        "gitea",
-        "--repo",
+    raw_branches = settings.get("allowed_integration_branches")
+    allowed_branches = (
+        tuple(str(b).strip() for b in raw_branches if str(b).strip())
+        if isinstance(raw_branches, list) and raw_branches
+        else DEFAULT_ALLOWED_BRANCHES
+    )
+
+    result = merge_fn(
         repo,
-        "--perm",
-        "pull_requests:write",
-        "--ttl",
-        "120s",
-        "--reason",
-        reason,
-        "--",
-        sys.executable,
-        str(_RUNNER_PATH),
-        "--repo",
-        repo,
-        "--pr",
-        str(raw_pr),
-        "--head-sha",
+        raw_pr,
         head_sha,
-    ]
-    if title:
-        cmd.extend(["--title", title])
-    if message:
-        cmd.extend(["--message", message])
-
-    try:
-        proc = run_fn(cmd, capture_output=True, text=True, timeout=60, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return json.dumps({"ok": False, "error": f"git-broker invocation failed: {exc}"})
-
-    stdout = (proc.stdout or "").strip()
-    if stdout:
-        try:
-            parsed = json.loads(stdout.splitlines()[-1])
-            if isinstance(parsed, dict):
-                return json.dumps(parsed)
-        except json.JSONDecodeError:
-            pass
-    stderr = (proc.stderr or "").strip()
-    return json.dumps({
-        "ok": proc.returncode == 0,
-        "returncode": proc.returncode,
-        "error": stderr[:500] or stdout[:500] or f"git-broker exited with {proc.returncode}",
-    })
+        title=title,
+        message=message,
+        allowed_branches=allowed_branches,
+    )
+    return json.dumps(result)

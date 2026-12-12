@@ -36,7 +36,6 @@
           "LICENSE"
           # sops rewrites these on every edit; reformatting them gains nothing.
           "sops/cloudflared-tunnel.json"
-          "sops/git-broker-ca.yaml"
           "sops/machines/*.yaml"
           "sops/users/*.yaml"
           # Starlight / Bun artifacts and Nix-generated reference docs

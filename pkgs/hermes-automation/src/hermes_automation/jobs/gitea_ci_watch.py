@@ -1,4 +1,4 @@
-"""Zero-token Gitea CI failure and open PR delta watcher using git-broker read leases."""
+"""Zero-token Gitea CI failure and open PR delta watcher."""
 
 from __future__ import annotations
 
@@ -8,32 +8,20 @@ from pathlib import Path
 from typing import Any
 
 from hermes_automation.config import HermesPaths, env_csv, env_flag
-from hermes_automation.gitea import GiteaBrokerClient, broker_exec_json, run_broker_subcommand
+from hermes_automation.gitea import GiteaClient
 from hermes_automation.state import load_json_state, save_json_state
 
 BAD_STATUSES = frozenset({"failure", "cancelled", "timed_out"})
-_MODULE = "hermes_automation.jobs.gitea_ci_watch"
 
 
-def fetch_repo_via_env(repo: str) -> dict[str, Any]:
-    """Fetch recent workflow runs and open PRs using active GIT_BROKER_* env vars."""
-    client = GiteaBrokerClient.from_env()
-    runs_raw = client.get_json(f"/api/v1/repos/{repo}/actions/runs?limit=5", timeout=15.0)
-    pulls_raw = client.get_json(f"/api/v1/repos/{repo}/pulls?state=open&limit=10", timeout=15.0)
+def fetch_repo(repo: str, client: GiteaClient | None = None) -> dict[str, Any]:
+    """Fetch recent workflow runs and open PRs directly from Gitea."""
+    api = client or GiteaClient.from_env()
+    runs_raw = api.get_json(f"/api/v1/repos/{repo}/actions/runs?limit=5", timeout=15.0)
+    pulls_raw = api.get_json(f"/api/v1/repos/{repo}/pulls?state=open&limit=10", timeout=15.0)
     runs = runs_raw.get("workflow_runs", []) if isinstance(runs_raw, dict) else runs_raw
     pulls = pulls_raw if isinstance(pulls_raw, list) else []
     return {"runs": runs, "pulls": pulls}
-
-
-def broker_fetch_repo(repo: str) -> dict[str, Any]:
-    """Run ``--fetch-repo`` inside a short-lived read-only git-broker lease."""
-    return broker_exec_json(
-        repo=repo,
-        perms="actions:read,pull_requests:read,statuses:read,contents:read",
-        reason="cron CI/PR watch",
-        module=_MODULE,
-        sub_args=["--fetch-repo", repo],
-    )
 
 
 def diff_repo_state(
@@ -118,7 +106,7 @@ def format_report(
 def run_watch(
     repos: Sequence[str],
     state_path: Path,
-    fetcher: Callable[[str], dict[str, Any]] = broker_fetch_repo,
+    fetcher: Callable[[str], dict[str, Any]] = fetch_repo,
     report_initial: bool = False,
 ) -> str:
     if not repos:
@@ -153,23 +141,14 @@ def run_watch(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    return argparse.ArgumentParser(
         prog="gitea-ci-watch",
-        description="Watch Gitea Actions failures and open PR updates via git-broker.",
+        description="Watch Gitea Actions failures and open PR updates.",
     )
-    parser.add_argument(
-        "--fetch-repo",
-        metavar="OWNER/REPO",
-        help="Internal broker-lease helper: fetch runs and PRs using GIT_BROKER_* env vars.",
-    )
-    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
-    if args.fetch_repo:
-        return run_broker_subcommand(lambda: fetch_repo_via_env(args.fetch_repo))
-
+    _build_parser().parse_args(argv)
     paths = HermesPaths.from_env()
     repos = env_csv("HERMES_GITEA_WATCH_REPOS")
     out = run_watch(

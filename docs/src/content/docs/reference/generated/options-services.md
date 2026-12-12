@@ -245,7 +245,7 @@ MagicDNS base domain for tailnet nodes (must differ from domain).
 
 #### `my.headscale.devGiteaPort`
 
-Dedicated tailnet HTTPS port on the router exposing Gitea alone to tag:dev nodes.
+Dedicated LAN + tailnet HTTPS port on the router exposing Gitea alone to confined hosts.
 
 - **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
 - **Default**: `8444`
@@ -344,6 +344,7 @@ Declarative Headscale zero-trust ACL policy (serialized as JSON).
         "tag:router:22"
         "tag:router:53"
         "tag:router:443"
+        "tag:router:8444"
         "tag:nas:22"
         "tag:nas:443"
         "tag:dev:22"
@@ -2350,82 +2351,6 @@ root-owned sops secret works as-is.
 - **Platform**: NixOS
 - **Declared in**: `modules/services/docuseal.nix`
 
-### `my.gitBrokerClient`
-
-#### `my.gitBrokerClient.caCertSecret`
-
-SOPS key holding the broker private CA certificate PEM.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.clientCertSecret`
-
-SOPS key holding this worker's mTLS client certificate PEM.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.clientKeySecret`
-
-SOPS key holding this worker's mTLS client private key PEM.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.enable`
-
-Whether to enable remote TLS 1.3 mTLS git-broker client configuration.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.envVars`
-
-Read-only environment variables pointing git-broker at the remote mTLS daemon.
-
-- **Type**: `attribute set of string`
-- **Default**: `{ }`
-- **Read-only**: yes
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.group`
-
-Local group owning the mTLS client certificate and key.
-
-- **Type**: `string`
-- **Default**: `"users"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.installPackage`
-
-Install pkgs.git-token-broker system-wide.
-
-- **Type**: `boolean`
-- **Default**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.requestUrl`
-
-HTTPS origin of the central broker mTLS requester API.
-
-- **Type**: `string matching the pattern https://[^/ ]+(:[0-9]+)?`
-- **Default**: `"https://broker.example.invalid:9488"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitBrokerClient.user`
-
-Local user owning the mTLS client certificate and key.
-
-- **Type**: `string`
-- **Default**: `"hermes"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
 ### `my.gitPages`
 
 #### `my.gitPages.address`
@@ -2566,605 +2491,6 @@ HTTP port for serving and publishing pages (fronted by Caddy).
 - **Default**: `3020`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/git-pages.nix`
-
-### `my.gitTokenBroker`
-
-#### `my.gitTokenBroker.adminGroup`
-
-Group allowed to traverse the admin CLI socket directory.
-
-- **Type**: `string`
-- **Default**: `"wheel"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.adminUids`
-
-Kernel-verified peer UIDs (in addition to root) allowed on admin.sock.
-
-- **Type**: `list of signed integer`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-**Default:**
-
-```nix
-[
-  1000
-]
-```
-
-#### `my.gitTokenBroker.defaultTtlSeconds`
-
-Default lease TTL in seconds when a request omits ttl_seconds.
-
-- **Type**: `positive integer, meaning >0`
-- **Default**: `900`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.enable`
-
-Whether to enable the privilege-separated Git token broker daemon.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gid`
-
-GID for the dedicated token broker service group.
-
-- **Type**: `signed integer`
-- **Default**: `451`
-- **Platform**: Darwin
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.allowedPermissions`
-
-Hard Gitea permission ceiling enforced per-repo by giteaproxy.
-
-- **Type**: `attribute set of list of (one of "read", "write")`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-**Default:**
-
-```nix
-{
-  actions = [
-    "read"
-  ];
-  contents = [
-    "read"
-    "write"
-  ];
-  issues = [
-    "read"
-    "write"
-  ];
-  pull_requests = [
-    "read"
-    "write"
-  ];
-  statuses = [
-    "read"
-  ];
-}
-```
-
-#### `my.gitTokenBroker.gitea.allowedRepos`
-
-Explicit owner/repo allowlist for Gitea requests.
-
-- **Type**: `list of string`
-- **Default**: `[ ]`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.autoApproveBranchPush`
-
-Automatically approve Gitea contents:write leases guarded to non-protected refs/heads/* branches.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.autoApproveDenyBranchDelete`
-
-Deny remote branch deletions (zero target OID) on branch-guarded auto-approved Gitea leases.
-
-- **Type**: `boolean`
-- **Default**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.autoApprovePullRequests`
-
-Automatically approve Gitea pull_requests:write leases (merge stays forbidden; /update blocked under branch guard).
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.autoApproveRead`
-
-Automatically approve strictly read-only requests on allowlisted Gitea repos.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.autoMergeRepos`
-
-Gitea repos (owner/name) where pull_requests:write leases may queue CI-gated squash auto-merges targeting integrationBranches.
-
-- **Type**: `list of string`
-- **Default**: `[ ]`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.baseUrl`
-
-HTTPS base URL of the Gitea instance.
-
-- **Type**: `string`
-- **Default**: `""`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.botPasswordSecret`
-
-SOPS key holding the Gitea bot account password.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.botUsername`
-
-Dedicated Gitea bot username used on the broker -&gt; Gitea hop.
-
-- **Type**: `string`
-- **Default**: `"hermes-bot"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.enable`
-
-Whether to enable lease-enforcing Gitea proxy backed by broker bot credentials.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.integrationBranches`
-
-Integration branch names (e.g. dev) blocked from direct pushes and eligible for guarded PR auto-merge on opted-in repos.
-
-- **Type**: `list of string`
-- **Default**: `[ ]`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.gitea.protectedBranches`
-
-Branch names protected from auto-approved Gitea pushes (case-insensitive refs/heads/&lt;name&gt;).
-
-- **Type**: `list of string`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-**Default:**
-
-```nix
-[
-  "main"
-  "master"
-]
-```
-
-#### `my.gitTokenBroker.gitea.proxyListen`
-
-Optional loopback TCP address for the local Gitea proxy (empty when remote-only).
-
-- **Type**: `string`
-- **Default**: `""`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.github.allowedPermissions`
-
-Hard GitHub permission ceiling per resource.
-
-- **Type**: `attribute set of list of (one of "read", "write")`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-**Default:**
-
-```nix
-{
-  contents = [
-    "read"
-    "write"
-  ];
-  issues = [
-    "read"
-    "write"
-  ];
-  pull_requests = [
-    "read"
-    "write"
-  ];
-}
-```
-
-#### `my.gitTokenBroker.github.allowedRepos`
-
-Explicit owner/repo allowlist for GitHub token minting.
-
-- **Type**: `list of string`
-- **Default**: `[ ]`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.github.appId`
-
-GitHub App ID.
-
-- **Type**: `string`
-- **Default**: `""`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.github.autoApproveRead`
-
-Automatically approve strictly read-only requests on allowlisted GitHub repos.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.github.enable`
-
-Whether to enable GitHub App installation token minting.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.github.installationId`
-
-Default GitHub App installation ID.
-
-- **Type**: `signed integer`
-- **Default**: `0`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.github.privateKeySecret`
-
-SOPS key holding the GitHub App RSA private key PEM.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.github.repoInstallations`
-
-Optional per-repo GitHub App installation ID overrides (owner/repo -&gt; id).
-
-- **Type**: `attribute set of signed integer`
-- **Default**: `{ }`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.group`
-
-Dedicated Linux group for the token broker daemon.
-
-- **Type**: `string`
-- **Default**: `"git-broker"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.localRequester.enable`
-
-Whether to enable local Unix request.sock alongside or instead of mTLS.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.localRequester.group`
-
-Group allowed to traverse sockets/req.
-
-- **Type**: `string`
-- **Default**: `"hermes"`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.localRequester.uid`
-
-Kernel-verified peer UID allowed on local request.sock.
-
-- **Type**: `signed integer`
-- **Default**: `0`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.maxTtlSeconds`
-
-Hard upper bound on approved lease TTL in seconds.
-
-- **Type**: `positive integer, meaning >0`
-- **Default**: `3600`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.openTailscaleFirewall`
-
-Open configured remoteMtls ports on tailscaleInterface in the host firewall.
-
-- **Type**: `boolean`
-- **Default**: `true`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.caCertSecret`
-
-SOPS key holding the PEM CA certificate verifying client certificates.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.enable`
-
-Whether to enable TLS 1.3 mTLS remote requester API and Gitea proxy.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.giteaProxyListen`
-
-Explicit non-wildcard host:port for the mTLS Gitea proxy.
-
-- **Type**: `string`
-- **Default**: `""`
-- **Example**: `"100.64.0.3:9489"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.giteaProxyPublicUrl`
-
-HTTPS origin returned as gitea_proxy_url to mTLS clients.
-
-- **Type**: `string`
-- **Default**: `""`
-- **Example**: `"https://100.64.0.3:9489"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.principals`
-
-Authorized client certificate CNs mapped to per-principal policy.
-
-- **Type**: `attribute set of (submodule)`
-- **Default**: `{ }`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.principals.<name>.allowedCertSha256`
-
-Optional hex SHA-256 leaf certificate fingerprint allowlist.
-
-- **Type**: `list of string`
-- **Default**: `[ ]`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.principals.<name>.allowedRepos`
-
-Optional narrower owner/repo allowlist for this principal.
-
-- **Type**: `list of string`
-- **Default**: `[ ]`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.principals.<name>.autoApproveRead`
-
-Optional override; false disables read auto-approval for this principal.
-
-- **Type**: `null or boolean`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.principals.<name>.autoApproveWrite`
-
-Optional override; false disables guarded Gitea branch/PR write auto-approval for this principal.
-
-- **Type**: `null or boolean`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.principals.<name>.canListAllMetadata`
-
-Allow GET /v1/requests to return sanitized metadata for all principals.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.principals.<name>.enabled`
-
-Whether this client certificate Common Name is accepted.
-
-- **Type**: `boolean`
-- **Default**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.requestListen`
-
-Explicit non-wildcard host:port for the mTLS requester API.
-
-- **Type**: `string`
-- **Default**: `""`
-- **Example**: `"100.64.0.3:9488"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.tlsCertSecret`
-
-SOPS key holding the broker server TLS certificate PEM.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.remoteMtls.tlsKeySecret`
-
-SOPS key holding the broker server TLS private key PEM.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.requesterGroup`
-
-Group allowed to traverse the requester socket directory.
-
-- **Type**: `string`
-- **Default**: `"hermes"`
-- **Platform**: Darwin
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.requesterUid`
-
-Kernel-verified peer UID allowed to create and redeem token requests.
-
-- **Type**: `signed integer`
-- **Default**: `502`
-- **Platform**: Darwin
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.stateDir`
-
-Persistent base directory holding private 0700 state/ and sockets/.
-
-- **Type**: `string`
-- **Default**: `"/var/lib/git-token-broker"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.tailscaleInterface`
-
-Network interface permitted to reach remoteMtls ports.
-
-- **Type**: `string`
-- **Default**: `"tailscale0"`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.uid`
-
-UID for the dedicated token broker service user.
-
-- **Type**: `signed integer`
-- **Default**: `451`
-- **Platform**: Darwin
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.user`
-
-Dedicated unprivileged Linux user holding forge credentials.
-
-- **Type**: `string`
-- **Default**: `"git-broker"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.allowedUids`
-
-Kernel-verified peer UIDs allowed on web.sock (defaults to Caddy UID).
-
-- **Type**: `list of signed integer`
-- **Default**: `[ ]`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.auth.enable`
-
-Whether to enable built-in session cookie and optional TOTP authentication on web UI.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.auth.idleTtlSeconds`
-
-Inactivity timeout for web sessions in seconds.
-
-- **Type**: `positive integer, meaning >0`
-- **Default**: `7200`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.auth.passwordHashSecret`
-
-SOPS key holding a pbkdf2-sha256 password hash from git-broker hash-password.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.auth.sessionSecretSecret`
-
-SOPS key holding a &gt;=16-byte random secret for signing session cookies.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.auth.sessionTtlSeconds`
-
-Absolute session cookie lifetime in seconds.
-
-- **Type**: `positive integer, meaning >0`
-- **Default**: `43200`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.auth.totpSecretSecret`
-
-Optional SOPS key holding a Base32 RFC 6238 TOTP secret.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.auth.username`
-
-Operator username for the built-in web login form.
-
-- **Type**: `string`
-- **Default**: `"operator"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.csrfSecret`
-
-SOPS key holding a &gt;=16-byte secret for HMAC CSRF form tokens.
-
-- **Type**: `null or string`
-- **Default**: `null`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.group`
-
-Group allowed to traverse sockets/web (reverse proxy group).
-
-- **Type**: `string`
-- **Default**: `"caddy"`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.publicUrl`
-
-Public HTTPS origin of the review UI printed in approval links.
-
-- **Type**: `string matching the pattern https://[^/ ]+`
-- **Default**: `"https://git-broker.example.invalid"`
-- **Declared in**: `modules/services/git-token-broker.nix`
-
-#### `my.gitTokenBroker.web.socketPath`
-
-Unix domain socket path for Caddy reverse_proxy to the human review UI.
-
-- **Type**: `string`
-- **Default**: `"/var/lib/git-token-broker/sockets/web/web.sock"`
-- **Read-only**: yes
-- **Declared in**: `modules/services/git-token-broker.nix`
 
 ### `my.gitea`
 
@@ -3816,6 +3142,66 @@ Git user.name written to the coordinator account's .gitconfig.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.gitea.baseUrl`
+
+Dedicated Gitea HTTPS origin reachable through egress confinement.
+
+- **Type**: `string matching the pattern https://[^/ ]+`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+**Default:**
+
+```nix
+"https://${lib.my.homelab.giteaDev.domain}:${toString lib.my.homelab.giteaDev.port}"
+```
+
+#### `my.hermesCoordinator.gitea.enable`
+
+Whether to enable direct Gitea HTTPS authentication (git, tea, and API token file).
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.gitea.rewriteFromUrl`
+
+Optional standard Gitea HTTPS origin rewritten to baseUrl via git url.insteadOf.
+
+- **Type**: `null or string matching the pattern https://[^/ ]+`
+- **Default**: `"https://${lib.my.homelab.giteaDev.domain}"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.gitea.sshHost`
+
+Optional Gitea hostname rewritten from SSH remotes to baseUrl and registered as tea ssh_host.
+
+- **Type**: `null or string`
+- **Default**: `lib.my.homelab.giteaDev.domain`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.gitea.tokenSecret`
+
+SOPS key holding the scoped Gitea personal access token.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.gitea.username`
+
+Gitea username paired with the scoped personal access token.
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Default**: `"hermes-bot"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.group`
 
 Dedicated macOS group for the Hermes coordinator (isolated from staff).
@@ -4434,6 +3820,66 @@ Git user.name written to each worker account's .gitconfig.
 
 - **Type**: `string`
 - **Default**: `"Preston Peranich"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.gitea.baseUrl`
+
+Dedicated Gitea HTTPS origin reachable through egress confinement.
+
+- **Type**: `string matching the pattern https://[^/ ]+`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+**Default:**
+
+```nix
+"https://${lib.my.homelab.giteaDev.domain}:${toString lib.my.homelab.giteaDev.port}"
+```
+
+#### `my.hermesWorker.gitea.enable`
+
+Whether to enable direct Gitea HTTPS authentication (git, tea, and API token file).
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.gitea.rewriteFromUrl`
+
+Optional standard Gitea HTTPS origin rewritten to baseUrl via git url.insteadOf.
+
+- **Type**: `null or string matching the pattern https://[^/ ]+`
+- **Default**: `"https://${lib.my.homelab.giteaDev.domain}"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.gitea.sshHost`
+
+Optional Gitea hostname rewritten from SSH remotes to baseUrl and registered as tea ssh_host.
+
+- **Type**: `null or string`
+- **Default**: `lib.my.homelab.giteaDev.domain`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.gitea.tokenSecret`
+
+SOPS key holding the scoped Gitea personal access token.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.gitea.username`
+
+Gitea username paired with the scoped personal access token.
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Default**: `"hermes-bot"`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-worker.nix`
 

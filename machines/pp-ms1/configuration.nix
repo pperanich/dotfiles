@@ -8,7 +8,7 @@
   ...
 }:
 let
-  inherit (lib.my.homelab) mkSub rexWorker;
+  inherit (lib.my.homelab) giteaDev mkSub rexWorker;
 in
 {
   imports = [
@@ -32,12 +32,11 @@ in
     # Container runtime
     colima
 
-    # Local split-horizon TLS + isolated Hermes coordinator + Honcho + token broker + CI runner + backups
+    # Local split-horizon TLS + isolated Hermes coordinator + Honcho + CI runner + backups
     cloudflareCredentials
     caddyDns01
     hermesCoordinator
     honcho
-    gitBrokerClient
     giteaRunner
     backup
   ]);
@@ -114,24 +113,22 @@ in
         sops
         age
         rustup
-        git-token-broker
         hermes-automation
       ];
       extraPythonPackages = pyPkgs: [
         (pkgs.honcho-ai.override { targetPythonPackages = pyPkgs; })
       ];
-      extraAgentsMd = lib.optionalString config.my.gitBrokerClient.enable ''
-        You hold no ambient push credentials. Always fetch latest `origin/main` before branching.
-        On Gitea (`--forge gitea`), `git-broker exec` auto-approves read leases (`contents:read`,
-        `actions:read`, `statuses:read`), pushes to non-`main`/`master` branches (`contents:write`,
-        branch deletes and tags blocked), and opening/updating/reviewing PRs (`pull_requests:write`,
-        PR merges forbidden). For Gitea REST API calls inside `git-broker exec` (including PRs,
-        `/actions/runs`, `/actions/jobs/{id}/logs`, and `/actions/artifacts/{id}/zip`), pass mTLS
-        client certs `--cacert "$GIT_BROKER_TLS_CA" --cert "$GIT_BROKER_TLS_CERT" --key "$GIT_BROKER_TLS_KEY"`
-        and `-H "Authorization: token $GIT_BROKER_TOKEN"` against `"$GIT_BROKER_GITEA_PROXY_URL/api/v1/repos/..."`.
-        Pushes to `main`/`master` (`--branch main`), tag pushes (`--branch refs/tags/...`), branch
-        deletes, `issues:write`, and all GitHub (`--forge github`) leases still require explicit
-        human approval. If a request is rejected, read the feedback and adjust before requesting again.
+      gitea = {
+        enable = true;
+        tokenSecret = "hermes/gitea-token";
+      };
+      extraAgentsMd = lib.optionalString config.my.hermesCoordinator.gitea.enable ''
+        You hold a scoped `hermes-bot` Gitea token (`$HERMES_GITEA_URL`, `$HERMES_GITEA_TOKEN_FILE`)
+        wired into `git` and `tea` over the dedicated Gitea HTTPS listener (`:8444`). Always fetch
+        latest `origin/main` before branching. Push feature branches and open/update/review PRs
+        directly with `git` and `tea`; Gitea enforces branch protection on `main`/`master` and
+        protected tags (`*`). You hold no GitHub write credentials; GitHub (`pperanich/dotfiles`)
+        is human-only.
       '';
       colima = {
         enable = true;
@@ -233,7 +230,7 @@ in
           }
         ];
       };
-      extraEnv = config.my.gitBrokerClient.envVars // {
+      extraEnv = {
         HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/passage,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
         HERMES_WIKI_DIR = "${config.my.hermesCoordinator.stateDir}/wiki";
         REX_COCKPIT_HOSTS = builtins.toJSON [
@@ -267,12 +264,16 @@ in
             inherit (rexWorker) address port;
           }
           {
-            address = "100.64.0.3";
-            port = 9488;
+            address = giteaDev.lanAddress;
+            inherit (giteaDev) port;
           }
           {
-            address = "100.64.0.3";
-            port = 9489;
+            address = giteaDev.tailscaleIpv4;
+            inherit (giteaDev) port;
+          }
+          {
+            address = giteaDev.tailscaleIpv6;
+            inherit (giteaDev) port;
           }
         ];
       };
@@ -289,17 +290,6 @@ in
       openaiApiKeySecret = "honcho/openai-api-key";
       postgresPasswordSecret = "honcho/postgres-password";
       jwtSecret = "honcho/jwt-secret";
-    };
-
-    # Remote TLS 1.3 mTLS client pointing at the central git-token-broker on pp-nas1.
-    gitBrokerClient = {
-      enable = true;
-      user = config.my.hermesCoordinator.user;
-      group = config.my.hermesCoordinator.group;
-      requestUrl = "https://100.64.0.3:9488";
-      caCertSecret = "git-broker/ca-cert";
-      clientCertSecret = "git-broker/client-cert";
-      clientKeySecret = "git-broker/client-key";
     };
 
     giteaRunner = {

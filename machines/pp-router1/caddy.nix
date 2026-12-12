@@ -116,7 +116,6 @@ in
         "paperless" # document archive (pp-nas1)
         "docuseal" # document signing (pp-nas1)
         "hermes" # coding coordinator (pp-ms1)
-        "git-broker" # human-approved Git token broker (pp-nas1)
         "dav" # radicale caldav/carddav (pp-nas1)
         "hass" # home assistant (pp-nas1)
         "home" # dashboard (pp-router1)
@@ -180,9 +179,10 @@ in
           }
         '';
 
-        # Dedicated tailnet-only Gitea port so tag:dev nodes never reach other :443 vhosts.
+        # Dedicated Gitea-only HTTPS port so confined hosts never reach other :443 vhosts.
         "https://${mkSub "gitea"}:${toString config.my.headscale.devGiteaPort}" = {
           listenAddresses = [
+            routerIp
             config.my.headscale.routerTailscaleIpv4
             config.my.headscale.routerTailscaleIpv6
           ];
@@ -191,6 +191,9 @@ in
             header Strict-Transport-Security "max-age=31536000"
             reverse_proxy http://localhost:${toString config.my.gitea.port} {
               header_up X-Forwarded-Proto {scheme}
+              header_down Location ^https://${
+                lib.replaceStrings [ "." ] [ "\\." ] (mkSub "gitea")
+              }/ https://${mkSub "gitea"}:${toString config.my.headscale.devGiteaPort}/
             }
             request_body {
               max_size 5G
@@ -283,9 +286,6 @@ in
         # Media servers
         "${mkSub "jellyfin"}" = mkNasProxy (mkSub "jellyfin") "";
         "${mkSub "navidrome"}" = mkNasProxy (mkSub "navidrome") "";
-
-        # Central Git token broker (pp-nas1)
-        "${mkSub "git-broker"}" = mkNasProxy (mkSub "git-broker") "";
 
         # --- Mac Studio services (pp-ms1) ---
         "${mkSub "hermes"}" = mkUpstreamTlsProxy ms1Host (mkSub "hermes") "";

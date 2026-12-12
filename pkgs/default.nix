@@ -17,7 +17,6 @@
   webos-devmode-renew = pkgs.callPackage ./webos-devmode-renew { };
   webos-tv = pkgs.callPackage ./webos-tv { };
   macos-lock-screen = pkgs.callPackage ./macos-lock-screen { };
-  git-token-broker = pkgs.callPackage ./git-token-broker { };
   restic-gdrive-darwin = pkgs.callPackage ./restic-gdrive-darwin { };
   honcho-ai = pkgs.callPackage ./honcho-ai { };
   hermes-automation = pkgs.callPackage ./hermes-automation {

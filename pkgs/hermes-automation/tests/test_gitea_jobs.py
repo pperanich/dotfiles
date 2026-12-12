@@ -72,11 +72,11 @@ def test_gitea_ci_watch_surfaces_fetcher_error(tmp_path: Path) -> None:
     state_path = tmp_path / "gitea-ci-watch.json"
 
     def boom(_repo: str) -> dict[str, Any]:
-        raise RuntimeError("broker unreachable")
+        raise RuntimeError("gitea unreachable")
 
     out = ci.run_watch(["pperanich/dotfiles"], state_path, fetcher=boom)
     assert "Gitea Watch Errors" in out
-    assert "broker unreachable" in out
+    assert "gitea unreachable" in out
 
 
 def test_gitea_weekly_digest_filters_merged_and_stale(tmp_path: Path) -> None:

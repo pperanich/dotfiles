@@ -258,6 +258,10 @@ export default defineConfig({
               label: "0010: Bare-Metal Hermes GUI User",
               slug: "decisions/0010-pp-ms1-bare-metal-hermes-gui-user",
             },
+            {
+              label: "0011: Retire git-token-broker",
+              slug: "decisions/0011-retire-git-token-broker",
+            },
           ],
         },
       ],

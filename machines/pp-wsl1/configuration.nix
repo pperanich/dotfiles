@@ -1,13 +1,12 @@
 {
   inputs,
-  config,
   lib,
   modules,
   pkgs,
   ...
 }:
 let
-  inherit (lib.my.homelab) rexWorker;
+  inherit (lib.my.homelab) giteaDev rexWorker;
   workers = lib.attrValues rexWorker.users;
 in
 {
@@ -30,7 +29,6 @@ in
 
     # Isolated Linux coding worker for the Hermes coordinator
     hermesWorker
-    gitBrokerClient
 
     # Offsite Google Drive Restic backup (docs/src/content/docs/guides/backups-and-recovery.md)
     backup
@@ -61,23 +59,16 @@ in
     ];
   };
 
-  my.gitBrokerClient = {
-    enable = true;
-    user = "hermes";
-    group = "users";
-    requestUrl = "https://100.64.0.3:9488";
-    caCertSecret = "git-broker/ca-cert";
-    clientCertSecret = "git-broker/client-cert";
-    clientKeySecret = "git-broker/client-key";
-  };
-
   my.hermesWorker = {
     enable = true;
     users = workers;
     wslConfinement = true;
     gitUserName = "Preston Peranich";
     gitUserEmail = "pperanich@gmail.com";
-    extraEnv = config.my.gitBrokerClient.envVars;
+    gitea = {
+      enable = true;
+      tokenSecret = "hermes/gitea-token";
+    };
     egressFirewall = {
       enable = true;
       allowedDnsServers = [
@@ -88,12 +79,16 @@ in
       ];
       allowedTcpEndpoints = [
         {
-          address = "100.64.0.3";
-          port = 9488;
+          address = giteaDev.lanAddress;
+          inherit (giteaDev) port;
         }
         {
-          address = "100.64.0.3";
-          port = 9489;
+          address = giteaDev.tailscaleIpv4;
+          inherit (giteaDev) port;
+        }
+        {
+          address = giteaDev.tailscaleIpv6;
+          inherit (giteaDev) port;
         }
       ];
       blockedLoopbackPorts = [ 47990 ];

@@ -34,7 +34,7 @@ Complete base machine onboarding from [Adding a Machine](/guides/adding-a-machin
 
 1. Determinate Nix, Homebrew, and the host's SOPS compartment (`sops/machines/<host>.yaml`) are active.
 2. The host is enrolled in Headscale with **`tag:agent-host`** (not `tag:admin`), so it cannot reach keyless `pperanich` Rex sessions on other hosts.
-3. On `pp-router1`, split-horizon DNS, Caddy TLS re-proxy, and Blackbox targets route `hermes.prestonperanich.com` (and optionally `git-broker.prestonperanich.com`) to the Mac's LAN IP.
+3. On `pp-router1`, split-horizon DNS, Caddy TLS re-proxy, and Blackbox targets route `hermes.prestonperanich.com` to the Mac's LAN IP, and the dedicated Gitea listener (`:8444`) is reachable from LAN and Tailscale.
 4. `sops/machines/<host>.yaml` contains the Cloudflare API token required by `my.cloudflare.enable = true` and `my.caddyDns01.enable = true`.
 
 ### Step 1: Create the Isolated macOS GUI Account (`hermes`, UID/GID `502`)
@@ -87,7 +87,7 @@ Generate a recovery password, its scrypt verifier hash, and a 32-byte session si
 
 ### Step 3: Configure the Host in Nix
 
-In `machines/<host>/configuration.nix`, import `cloudflareCredentials`, `caddyDns01`, `hermesCoordinator`, `gitTokenBroker`, and `backup` from `modules.darwin`, configure always-on `power` settings and Homebrew build dependencies (`mise`, `xcodegen`, `openjdk@17`, `binaryen`, `wabt`, `swiftformat`, `swiftlint`, `android-commandlinetools`, `android-ndk`), and enable `my.hermesCoordinator` (see `machines/pp-ms1/configuration.nix` for the full working host file):
+In `machines/<host>/configuration.nix`, import `cloudflareCredentials`, `caddyDns01`, `hermesCoordinator`, and `backup` from `modules.darwin`, configure always-on `power` settings and Homebrew build dependencies (`mise`, `xcodegen`, `openjdk@17`, `binaryen`, `wabt`, `swiftformat`, `swiftlint`, `android-commandlinetools`, `android-ndk`), and enable `my.hermesCoordinator` (see `machines/pp-ms1/configuration.nix` for the full working host file):
 
 ```nix
 my.hermesCoordinator = {
@@ -109,8 +109,12 @@ my.hermesCoordinator = {
     sops
     age
     rustup
-    git-token-broker
+    hermes-automation
   ];
+  gitea = {
+    enable = true;
+    tokenSecret = "hermes/gitea-token";
+  };
   colima = {
     enable = true;
     profile = "hermes";
@@ -140,6 +144,18 @@ my.hermesCoordinator = {
     allowedTcpEndpoints = [
       {
         inherit (rexWorker) address port;
+      }
+      {
+        address = giteaDev.lanAddress;
+        inherit (giteaDev) port;
+      }
+      {
+        address = giteaDev.tailscaleIpv4;
+        inherit (giteaDev) port;
+      }
+      {
+        address = giteaDev.tailscaleIpv6;
+        inherit (giteaDev) port;
       }
     ];
   };
@@ -245,9 +261,9 @@ sudo hermes-ctl codex login status
 sudo hermes-ctl claude auth login
 ```
 
-### Step 8: Enable Optional `git-token-broker` and Offsite Backups
+### Step 8: Enroll Scoped Gitea Token and Offsite Backups
 
-1. **`git-token-broker`**: Enroll `git-broker/csrf-secret`, `git-broker/basic-auth` (Caddy bcrypt hash), `git-broker/github-private-key`, and `git-broker/gitea-bot-password` in `sops/machines/<host>.yaml`, fill in `github.appId` / `github.installationId`, set `my.gitTokenBroker.enable = true`, and switch.
+1. **Direct Gitea authentication ([decision 0011](/decisions/0011-retire-git-token-broker/))**: Create the non-admin `hermes-bot` user in Gitea, run `GITEA_ADMIN_TOKEN=... bin/sync-gitea-protection.sh --apply` to configure Write collaborator access, `main`/`master` branch protection, `ferro/dev` CI-gated merge protection, and `*` tag protection, mint a scoped PAT (`read:user`, `write:repository`, `write:issue`) for `hermes-bot`, enroll it as `hermes/gitea-token` in `sops/machines/<host>.yaml`, set `my.hermesCoordinator.gitea.enable = true`, and switch.
 2. **Offsite Restic backup**: Enroll `restic-gdrive-password` and `rclone-gdrive-conf` in `sops/machines/<host>.yaml`, run a one-time manual `restic init` against the Google Drive repository, set `my.backup.googleDrive.enable = true`, and switch. See [Backups & Recovery](/guides/backups-and-recovery/).
 
 ### Step 9: Verify Isolation and Shell Experience
@@ -337,7 +353,7 @@ command -v zsh nvim claude codex opencode pi herdr qmd gh tea go node bun delta 
 When moving Hermes to a replacement machine:
 
 1. Follow Part 1 (Steps 1–6) on the replacement Mac or Part 2 (Steps 1–3) on the replacement Linux worker.
-2. Restore `~hermes/.hermes` (SQLite snapshot + memories/sessions) and `/var/lib/git-token-broker/state` from the Google Drive Restic repository (see [Backups & Recovery](/guides/backups-and-recovery/)).
+2. Restore `~hermes/.hermes` (SQLite snapshot + memories/sessions) from the Google Drive Restic repository (see [Backups & Recovery](/guides/backups-and-recovery/)).
 3. Update `pp-router1` DNS/Caddy/Blackbox (for a coordinator IP change) or `lib/default.nix` `rexWorker.address` + `pp-router1` `extraAcls` (for a worker IP change) and redeploy `pp-router1`.
 4. Re-authorize provider OAuth tokens if the host identity changed, and verify with the checklist in [AI Agents (Hermes)](/services/ai-agents/#verification).
 

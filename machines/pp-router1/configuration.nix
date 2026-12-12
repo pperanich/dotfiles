@@ -94,18 +94,6 @@ in
           src = [ "tag:agent-host" ];
           dst = [ "${lib.my.homelab.rexWorker.address}:${toString lib.my.homelab.rexWorker.port}" ];
         }
-        {
-          action = "accept";
-          proto = "tcp";
-          src = [
-            "tag:agent-host"
-            "tag:dev"
-          ];
-          dst = [
-            "tag:nas:9488"
-            "tag:nas:9489"
-          ];
-        }
       ];
     };
 
@@ -187,7 +175,6 @@ in
         "https://${mkSub "home"}"
         "https://${config.my.vaultwarden.domain}"
         "https://${mkSub "hermes"}/api/status"
-        "https://${mkSub "git-broker"}/login"
         # End-to-end probe of the public site through the Cloudflare tunnel
         "https://${publicDomain}"
         # Self-hosted Headscale control plane (:9443 TLS + /health)
@@ -220,15 +207,6 @@ in
       ];
       blackbox.authHttpTargets = [
         "https://${mkSub "scan"}"
-      ];
-      extraLokiAlertRules = [
-        {
-          alert = "GitBrokerAuthFailureBurst";
-          expr = ''sum by (host, site, client_ip, network) (count_over_time({job="caddy", exposure="internal", probe="false", site="${mkSub "git-broker"}"} | json client_ip="request.client_ip", status="status" | status=~"401|403|429" [5m])) >= 5'';
-          for = "1m";
-          labels.severity = "warning";
-          annotations.description = "{{ $labels.client_ip }} ({{ $labels.network }}) triggered {{ $value }} auth failures on {{ $labels.site }} in 5m.";
-        }
       ];
       # One probe through the router Caddy → NAS Caddy leg (the tailnet
       # client path). Regular probes resolve via split-horizon straight to
@@ -344,6 +322,7 @@ in
         # Open HTTPS for Caddy on LAN
         extraInputRules = ''
           iifname "br-main" tcp dport 443 accept comment "Caddy HTTPS from LAN"
+          iifname "br-main" tcp dport ${toString config.my.headscale.devGiteaPort} accept comment "Gitea-only HTTPS from LAN"
           iifname "br-main" tcp dport 631 accept comment "CUPS IPP from LAN"
           iifname "br-main" ip saddr 10.0.0.105 tcp dport 3100 accept comment "Loki ingest from pp-nas1"
           iifname "tailscale0" tcp dport { 22, 443, ${toString config.my.headscale.devGiteaPort} } accept comment "SSH and Caddy HTTPS from Tailscale"
@@ -353,6 +332,7 @@ in
         '';
         extraInputRulesV6 = ''
           iifname "br-main" tcp dport 443 accept comment "Caddy HTTPS from LAN"
+          iifname "br-main" tcp dport ${toString config.my.headscale.devGiteaPort} accept comment "Gitea-only HTTPS from LAN"
           iifname "br-main" tcp dport 631 accept comment "CUPS IPP from LAN"
           iifname "tailscale0" tcp dport { 22, 443, ${toString config.my.headscale.devGiteaPort} } accept comment "SSH and Caddy HTTPS from Tailscale"
           iifname "tailscale0" tcp dport ${toString config.my.rex.loginServer.port} accept comment "Rex login server from Tailscale"
@@ -416,7 +396,6 @@ in
           "docuseal"
           "dav"
           "hass"
-          "git-broker"
         ]
         # Split-horizon: LAN clients resolve pp-ms1 services directly to 10.0.0.50.
         ++ map (sub: "${mkSub sub}. A 10.0.0.50") [

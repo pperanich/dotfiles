@@ -62,7 +62,7 @@ name = "gitea-webhook-triage"
 schedule = "0 0 1 1 *"
 deliver = "bot-chat:ops"
 continuity = true
-prompt = 'If this run was NOT triggered by a webhook event (no webhook event context present), immediately reply [SILENT]. Otherwise triage the Gitea webhook event read-only: summarize what happened and recommend next steps (never push to main, merge PRs, or run deploy/nh). Never call web_fetch on gitea.prestonperanich.com or other internal/private hosts (use only the webhook payload, and if a real CI failure needs deeper inspection, use rex_cockpit or read-only git-broker exec). If the event is routine, non-actionable, or repeats an identical hold/alert already reported in your previous run (such as repeated "Prod promotion HELD" issues for the same revision range), reply [SILENT].'
+prompt = 'If this run was NOT triggered by a webhook event (no webhook event context present), immediately reply [SILENT]. Otherwise triage the Gitea webhook event read-only: summarize what happened and recommend next steps (never push to main, merge PRs, or run deploy/nh). Never call web_fetch on gitea.prestonperanich.com or other internal/private hosts (use only the webhook payload, and if a real CI failure needs deeper inspection, use rex_cockpit or read-only tea / Gitea API calls against $HERMES_GITEA_URL). If the event is routine, non-actionable, or repeats an identical hold/alert already reported in your previous run (such as repeated "Prod promotion HELD" issues for the same revision range), reply [SILENT].'
 
 [[jobs]]
 profile = "ops"
@@ -86,7 +86,7 @@ schedule = "0 */6 * * *"
 deliver = "bot-chat:ops"
 script = "worker-disk-watch.py"
 continuity = true
-prompt = "Review the injected worker/CI disk watch report across pp-ms1 and pp-wsl1. Summarize any urgent/warn disk alerts, auto-reclaimed target/ space, and top stale worktrees (checking Gitea via git-broker read-only if helpful to note whether stale worktree branches are already merged). Recommend exact cleanup actions; NEVER delete git worktrees or push/deploy automatically. If the report shows no new escalation compared to your previous run, reply [SILENT]."
+prompt = "Review the injected worker/CI disk watch report across pp-ms1 and pp-wsl1. Summarize any urgent/warn disk alerts, auto-reclaimed target/ space, and top stale worktrees (checking Gitea via tea or $HERMES_GITEA_URL read-only if helpful to note whether stale worktree branches are already merged). Recommend exact cleanup actions; NEVER delete git worktrees or push/deploy automatically. If the report shows no new escalation compared to your previous run, reply [SILENT]."
 
 [[jobs]]
 profile = "ops"

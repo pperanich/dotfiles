@@ -39,10 +39,17 @@ in
     }
   );
 
-  # Homelab-wide constants — single source of truth for the public zone
+  # Homelab-wide constants: single source of truth for the public zone
   homelab = rec {
     publicDomain = "prestonperanich.com";
     mkSub = sub: "${sub}.${publicDomain}";
+    giteaDev = {
+      domain = mkSub "gitea";
+      port = 8444;
+      lanAddress = "10.0.0.1";
+      tailscaleIpv4 = "100.64.0.1";
+      tailscaleIpv6 = "fd7a:115c:a1e0::1";
+    };
     rexWorker = {
       address = "100.64.0.4"; # pp-wsl1 on Headscale
       port = 7297;

@@ -668,18 +668,31 @@ def run_glitchtip_watch(args: argparse.Namespace) -> int:
     return 0
 
 
+def parse_systemd_timestamp(raw: str) -> float:
+    """Parse systemctl --timestamp=unix values like '@1797050438' or numeric seconds."""
+    text = raw.strip()
+    if text.startswith("@"):
+        text = text[1:]
+    try:
+        val = float(text)
+        return val if val > 0 else 0.0
+    except ValueError:
+        return 0.0
+
+
 def inspect_systemd_unit(unit: str) -> dict[str, Any]:
     proc = subprocess.run(
         [
             "systemctl",
             "show",
             unit,
+            "--timestamp=unix",
             "-p",
             "Result",
             "-p",
             "ActiveState",
             "-p",
-            "ExecMainExitTimestampUSec",
+            "ExecMainExitTimestamp",
         ],
         capture_output=True,
         text=True,
@@ -690,16 +703,11 @@ def inspect_systemd_unit(unit: str) -> dict[str, Any]:
         if "=" in line:
             k, v = line.split("=", 1)
             kv[k.strip()] = v.strip()
-    usec_raw = kv.get("ExecMainExitTimestampUSec", "0")
-    try:
-        usec = int(usec_raw)
-    except ValueError:
-        usec = 0
     return {
         "unit": unit,
         "result": kv.get("Result", "unknown"),
         "active_state": kv.get("ActiveState", "unknown"),
-        "exit_ts": usec / 1_000_000.0 if usec > 0 else 0.0,
+        "exit_ts": parse_systemd_timestamp(kv.get("ExecMainExitTimestamp", "")),
     }
 
 

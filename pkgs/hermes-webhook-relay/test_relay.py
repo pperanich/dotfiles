@@ -503,6 +503,8 @@ class TestPaperlessAndGlitchtipAndBackupAudit(unittest.TestCase):
         )
         self.assertFalse(stale["ok"])
         self.assertTrue(any("exit-code" in p for p in stale["problems"]))
+        self.assertEqual(relay.parse_systemd_timestamp("@1797050438"), 1797050438.0)
+        self.assertEqual(relay.parse_systemd_timestamp(""), 0.0)
 
 
 if __name__ == "__main__":

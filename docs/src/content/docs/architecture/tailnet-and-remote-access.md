@@ -60,11 +60,11 @@ On `pp-router1`, `tailscale0` is **not** in `networking.firewall.trustedInterfac
 
 Managed in `lib/default.nix` and `lib/ssh-host-keys.nix`:
 
-| Tier             | Nix Definition                                            | Used For                                                                                                                                          |
-| ---------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| User login keys  | `lib.my.sshKeys` (`pp-ml1` admin key)                     | `users.users.pperanich.openssh.authorizedKeys.keys` across hosts (never add untrusted VM/WSL keys)                                                |
-| Deploy root keys | `lib.my.deploySshKeys` (`adminKey` only)                  | `users.users.root.openssh.authorizedKeys.keys` for `deploy-rs` ([ADR 0008](/decisions/0008-deploys-log-in-as-root/))                              |
-| Pinned host keys | `lib.my.sshHostKeys` (`pp-nas1`, `pp-router1`, `pp-wsl1`) | Populates `programs.ssh.knownHosts` via `lib.my.mkKnownHosts` for `<host>`, `<host>.home.arpa`, `<host>.pp-ts` (plus `gitea.prestonperanich.com`) |
+| Tier             | Nix Definition                                                      | Used For                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User login keys  | `lib.my.sshKeys` (`pp-ml1`, `pp-ms1`)                               | `users.users.pperanich.openssh.authorizedKeys.keys` across hosts (never add untrusted VM/WSL keys)                                                                      |
+| Deploy root keys | `lib.my.deploySshKeys` (`pp-ml1`, `pp-ms1`)                         | `users.users.root.openssh.authorizedKeys.keys` for `deploy-rs` on NixOS and `my.remoteDeploy.enable` Darwin hosts ([ADR 0008](/decisions/0008-deploys-log-in-as-root/)) |
+| Pinned host keys | `lib.my.sshHostKeys` (`pp-ms1`, `pp-nas1`, `pp-router1`, `pp-wsl1`) | Populates `programs.ssh.knownHosts` via `lib.my.mkKnownHosts` for `<host>`, `<host>.home.arpa`, `<host>.pp-ts` (plus `gitea.prestonperanich.com`)                       |
 
 ## Rex Login Server Topology
 
@@ -76,7 +76,7 @@ Managed in `lib/default.nix` and `lib/ssh-host-keys.nix`:
 | `pp-nas1`           | `http://pp-nas1.pp-ts:7297`    | `tag:admin`, `tag:mobile`                                                                     | Fallback `ssh://pp-nas1.pp-ts`                                                 |
 | `pp-wsl1`           | `http://pp-wsl1.pp-ts:7297`    | `pperanich`: `tag:admin`, `tag:mobile`; `hermes`: `tag:agent-host`, `tag:admin`, `tag:mobile` | Isolated Linux worker account (`pp-wsl1-hermes` in `init.lua`)                 |
 | `pp-wd1`            | `http://pp-wd1.pp-ts:7298`     | Windows host                                                                                  | Port `7298` avoids collision with `pp-wsl1:7297` under WSL mirrored networking |
-| `pp-ms1`            | `ssh://pp-ms1.pp-ts`           | Key-only `sshd` (`AllowUsers pperanich`)                                                      | No Darwin login server                                                         |
+| `pp-ms1`            | `ssh://pp-ms1.pp-ts`           | Key-only `sshd` (`AllowUsers pperanich root`; `root` via `deploySshKeys`)                     | No Darwin login server                                                         |
 | `pp-ms1` (`hermes`) | `http://pp-ms1.pp-ts:7298`     | Tailscale WhoIs (`tag:admin`, `tag:mobile` via Headscale ACL)                                 | Dedicated `org.nixos.hermes-rex` daemon (`pp-ms1-hermes` in `init.lua`)        |
 | `pp-ml1`            | —                              | `sshd` disabled                                                                               | Awaits Headscale `0.30.0` (`tailscale cert` + `tailscale serve`)               |
 

@@ -46,13 +46,14 @@ bin/gen-docs-reference.sh
 ### System Build Commands
 
 ```bash
-# Darwin workstations switch locally
+# Laptop Darwin workstation switches locally
 nh darwin switch . -H pp-ml1
-nh darwin switch . -H pp-ms1
 
-# NixOS hosts: deploy-rs builds on the target, activates, and rolls back if
-# it cannot reconnect (needs the dev shell; logs in as root with an admin Mac's key)
-deploy .#pp-wsl1                                  # target pp-wsl1.pp-ts
+# Remote hosts (NixOS + stationary Darwin): deploy-rs builds on the target,
+# activates, and rolls back if it cannot reconnect (needs the dev shell;
+# logs in as root with an admin Mac's key)
+deploy .#pp-ms1                                       # target pp-ms1.pp-ts
+deploy .#pp-wsl1                                      # target pp-wsl1.pp-ts
 deploy --hostname pp-nas1.pp-ts .#pp-nas1             # tailnet names: Nix-launched ssh on
 deploy --hostname pp-router1.pp-ts .#pp-router1       # the Mac cannot resolve home.arpa
 
@@ -84,7 +85,7 @@ This is a **dendritic Nix flake** using:
 - **flake-parts**: Composable flake architecture
 - **import-tree**: Automatic module discovery (all `.nix` files in `/modules` auto-imported)
 - **`modules/flake-parts/hosts.nix`**: Builds every `machines/<host>/configuration.nix` as a `nixosConfigurations` or `darwinConfigurations` entry; the class comes from the `nixpkgs.hostPlatform` that file declares
-- **deploy-rs**: Remote NixOS deployment with rollback (`modules/flake-parts/deploy.nix`)
+- **deploy-rs**: Remote NixOS and stationary Darwin deployment with rollback (`modules/flake-parts/deploy.nix`)
 - **sops-nix**: One encrypted file per host, decrypted with the host's SSH key
 - **Headscale and Tailscale**: Remote access. Headscale runs on `pp-router1`, every host runs a Tailscale client, and tailnet names are `<host>.pp-ts`. `home.arpa` names resolve on the LAN only
 - **GNU Stow**: Dotfiles deployment (runs automatically as a home-manager activation script)

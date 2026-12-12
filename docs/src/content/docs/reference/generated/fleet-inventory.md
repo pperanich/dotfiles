@@ -10,7 +10,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | Host | Class | Platform | Deploy Target | Remote Build | LAN IP | SSH Host Key |
 | --- | --- | --- | --- | --- | --- | --- |
 | `pp-ml1` | darwin | `aarch64-darwin` | - | - | - | - |
-| `pp-ms1` | darwin | `aarch64-darwin` | - | - | `10.0.0.50` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGK36nhRsZpwtpIy8xawvMKCa+I77gQYdC4LYftnZhGT` |
+| `pp-ms1` | darwin | `aarch64-darwin` | `pp-ms1.pp-ts` | yes | `10.0.0.50` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGK36nhRsZpwtpIy8xawvMKCa+I77gQYdC4LYftnZhGT` |
 | `pp-nas1` | nixos | `x86_64-linux` | `pp-nas1.home.arpa` | yes | `10.0.0.105` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEgsuBDxHDx8irZVlgID0eevgFTCpbRFKPZRyWFcvgQO` |
 | `pp-router1` | nixos | `x86_64-linux` | `pp-router1.home.arpa` | yes | `10.0.0.1` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINVgI2U5fF7kf1nwwl7RU0GN7K/4XHCk27obtjhCxqNF` |
 | `pp-rpi1` | nixos | `aarch64-linux` | - | - | - | - |
@@ -20,13 +20,13 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 
 | Domain | Service | Exposure | LAN Target | Public DNS / Tunnel | Blackbox Probe |
 | --- | --- | --- | --- | --- | --- |
-| `argocd.prestonperanich.com` | Argo CD (GitOps continuous delivery) | LAN + Tailnet (pp-ms1 split-horizon) | `10.0.0.50` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://argocd.prestonperanich.com/healthz` |
+| `argocd.feedme.kitchen` | Argo CD (GitOps continuous delivery) | LAN + Tailnet (pp-ms1 split-horizon) | `10.0.0.50` | - | `https://argocd.feedme.kitchen/healthz` |
 | `audiobookshelf.prestonperanich.com` | Audiobookshelf (Audiobooks & podcasts) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://audiobookshelf.prestonperanich.com` |
 | `dav.prestonperanich.com` | Radicale (Calendar & contacts sync) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | - |
 | `docuseal.prestonperanich.com` | DocuSeal (Document signing) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://docuseal.prestonperanich.com` |
-| `feedme-grafana.prestonperanich.com` | FeedMe Grafana (Metrics & dashboards) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://feedme-grafana.prestonperanich.com/api/health` |
 | `git-broker.prestonperanich.com` | Git Token Broker (Scoped Git approval queue) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://git-broker.prestonperanich.com/login` |
 | `gitea.prestonperanich.com` | Gitea (Self-hosted git) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://gitea.prestonperanich.com` |
+| `grafana.feedme.kitchen` | FeedMe Grafana (Metrics & dashboards) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | - | `https://grafana.feedme.kitchen/api/health` |
 | `grafana.prestonperanich.com` | Grafana (Metrics, logs & alerts), Alertmanager (Alert routing & silences) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://grafana.prestonperanich.com` |
 | `hass.prestonperanich.com` | Home Assistant (Home automation) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://hass.prestonperanich.com` |
 | `headplane.prestonperanich.com` | Headplane (Tailnet admin (Headscale)) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://headplane.prestonperanich.com` |

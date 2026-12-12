@@ -63,6 +63,11 @@ in
   };
 
   homebrew = {
+    # Keep remote deploy-rs activations fast and non-interactive (upgrade manually with brew).
+    onActivation = {
+      autoUpdate = false;
+      upgrade = false;
+    };
     brews = [
       "mise"
       "xcodegen"
@@ -79,6 +84,8 @@ in
   };
 
   my = {
+    remoteDeploy.enable = true;
+
     # M5 Max (36 GB RAM, 1 TB SSD): size Colima above the shared laptop defaults.
     colima = {
       cpus = 6;
@@ -387,7 +394,7 @@ in
   services.feedme.proxy = {
     enable = true;
     argocd = {
-      domain = mkSub "argocd";
+      domain = "argocd.feedme.kitchen";
       listenAddresses = [ "10.0.0.50" ];
       webhookAllowedIps = [ "10.0.0.1" ];
     };

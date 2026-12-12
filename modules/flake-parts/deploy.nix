@@ -29,6 +29,7 @@ let
   deployPkgs = lib.genAttrs [
     "x86_64-linux"
     "aarch64-linux"
+    "aarch64-darwin"
   ] mkDeployPkgs;
 in
 {
@@ -39,9 +40,17 @@ in
     autoRollback = true;
 
     # Nodes build on themselves: no other host is set up as a builder for them.
-    # Darwin workstations switch locally with nh darwin switch.
+    # Laptop Darwin workstations switch locally with nh darwin switch.
     # Powered-off SBC hosts omit a deploy node until re-imaged.
     nodes = {
+      pp-ms1 = {
+        hostname = "pp-ms1.pp-ts";
+        remoteBuild = true;
+        activationTimeout = 600;
+        profiles.system.path =
+          deployPkgs."aarch64-darwin".deploy-rs.lib.activate.darwin
+            self.darwinConfigurations.pp-ms1;
+      };
       pp-router1 = {
         hostname = "pp-router1.home.arpa";
         remoteBuild = true;
@@ -73,6 +82,7 @@ in
     }:
     let
       expectedNodes = [
+        "pp-ms1"
         "pp-nas1"
         "pp-router1"
         "pp-wsl1"

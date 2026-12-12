@@ -64,6 +64,22 @@ _: {
       );
 
       serviceList = builtins.attrValues cfg.services;
+
+      managedZone =
+        if hasCloudflareDns && config.my.cloudflareDns.enable then
+          lib.toLower (lib.removeSuffix "." config.my.cloudflareDns.zone)
+        else
+          "";
+
+      inManagedZone =
+        domain:
+        let
+          d = lib.toLower (lib.removeSuffix "." domain);
+        in
+        managedZone != "" && (d == managedZone || lib.hasSuffix ".${managedZone}" d);
+
+      inZoneServices = lib.filter (svc: inManagedZone svc.domain) serviceList;
+      externalZoneServices = lib.filter (svc: !(inManagedZone svc.domain)) serviceList;
     in
     {
       options.my.splitHorizonProxy = {
@@ -129,16 +145,19 @@ _: {
             ) cfg.services;
           }
 
+          # Only sync records under my.cloudflareDns.zone; external zones manage their own AAAA records.
           (lib.optionalAttrs hasCloudflareDns {
             my.cloudflareDns.records = map (svc: {
               type = "AAAA";
               name = svc.domain;
               content = config.my.headscale.routerTailscaleIpv6;
-            }) serviceList;
+            }) inZoneServices;
           })
 
+          # Exempt out-of-zone FQDNs from rebind stripping so Blocky/Unbound serve local split-horizon A records.
           (lib.optionalAttrs hasRouter {
             my.router.dns.extraLocalData = map (svc: "${svc.domain}. A ${svc.upstreamIp}") serviceList;
+            my.router.dns.privateDomains = lib.unique (map (svc: svc.domain) externalZoneServices);
           })
 
           (lib.optionalAttrs hasObservability {

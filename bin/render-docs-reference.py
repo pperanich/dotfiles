@@ -26,7 +26,7 @@ ROUTER_SUBMODULE_ORDER: list[tuple[str, str]] = [
 ]
 
 SERVICE_CATEGORIES: list[tuple[str, list[str]]] = [
-    ("System, Workstations and User", ["desktop", "pperanich", "rex", "colima"]),
+    ("System, Workstations and User", ["desktop", "remoteDeploy", "pperanich", "rex", "colima"]),
     (
         "Tailnet, VPN and Cloudflare",
         [

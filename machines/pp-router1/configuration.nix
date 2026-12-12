@@ -670,13 +670,13 @@ in
     feedme.router = {
       enable = true;
       argocd = {
-        domain = mkSub "argocd";
+        domain = "argocd.feedme.kitchen";
         upstreamHost = "pp-ms1.${domain}";
         upstreamIp = "10.0.0.50";
       };
       grafana = {
         enable = true;
-        domain = mkSub "feedme-grafana";
+        domain = "grafana.feedme.kitchen";
         upstreamHost = "pp-nas1.${domain}";
         upstreamIp = "10.0.0.105";
       };

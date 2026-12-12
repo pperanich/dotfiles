@@ -165,8 +165,8 @@ On activation, `nix-darwin` automatically:
 5. Enables macOS Fast User Switching (`MultipleSessionEnabled = true`) so you can click **Switch User** from the locked `hermes` screen to sign in as `pperanich` without logging `hermes` out and killing `gui/502`.
 6. Loads the `org.homelab.hermes-egress` `pf` anchor and starts `ai.hermes.gateway`.
 
-:::note[Remote `nh darwin switch` over SSH]
-`system.defaults.CustomUserPreferences` writes to sandboxed `org.p0deje.Maccy` under `~/Library/Containers/`. While signed into the Mac desktop as `pperanich`, enable **System Settings -> General -> Sharing -> Remote Login (`i`) -> Allow full disk access for remote users** (restricted to **Administrators**) so future `nh darwin switch` runs over SSH succeed without TCC `Operation not permitted` errors.
+:::note[Remote `deploy-rs` and SSH switches]
+Sandboxed app preferences (`org.p0deje.Maccy` under `~/Library/Containers/`) are skipped automatically during non-Aqua/SSH activations (`modules/system/base.nix`) and applied only during interactive local switches, so you do **not** need to enable Remote Login Full Disk Access for `deploy .#pp-ms1` or remote `nh darwin switch` runs.
 :::
 
 The first interactive `zsh` shell opened as `hermes` downloads the SHA-256-verified `zimfw` release and Zim plugins (`powerlevel10k`, completions, syntax highlighting, autosuggestions) over public HTTPS (allowed by `pf`).

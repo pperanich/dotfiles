@@ -19,18 +19,20 @@ bin/update-inputs.sh nixpkgs home-manager
 bin/build-report.sh
 bin/build-report.sh --local   # skip ssh-ng store queries
 
-# Dry-run or deploy NixOS hosts (remote build + automatic rollback)
+# Dry-run or deploy remote hosts (remote build + automatic rollback)
 deploy --dry-activate --hostname pp-router1.pp-ts .#pp-router1
+deploy .#pp-ms1                                   # targets pp-ms1.pp-ts (Darwin; run `brew upgrade` manually)
 deploy .#pp-wsl1                                  # targets pp-wsl1.pp-ts
 deploy --hostname pp-nas1.pp-ts .#pp-nas1
 deploy --hostname pp-router1.pp-ts .#pp-router1
 
-# Darwin workstations switch locally
+# Laptop Darwin workstation switches locally
 nh darwin switch . -H pp-ml1
-nh darwin switch . -H pp-ms1
 ```
 
 Always pass `--hostname <host>.pp-ts` for `pp-nas1` and `pp-router1`: Nix-launched `ssh` on macOS cannot resolve `.home.arpa` even when interactive shells can.
+
+On `pp-ms1`, stick to `deploy .#pp-ms1` once bootstrapped rather than interleaving `nh darwin switch`: `deploy-rs` rollbacks expect the previous generation in `/nix/var/nix/profiles/system` to contain its `deploy-rs-activate` wrapper. Homebrew `onActivation.{autoUpdate,upgrade}` is off on `pp-ms1` so deploys stay fast and non-interactive (new formulae/casks still install; run `brew upgrade` manually when desired).
 
 :::note[Admin Mac Capabilities (`pp-ml1` vs `pp-ms1`)]
 

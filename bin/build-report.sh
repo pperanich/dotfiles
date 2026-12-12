@@ -3,13 +3,13 @@
 # Dry-runs every host's system, then keeps only derivations that really build:
 # not a fetch, not a local trivial step (preferLocalBuild), with a src.
 #
-#   bin/build-report.sh                 the Mac and every deploy-rs node
+#   bin/build-report.sh                 every Darwin host and deploy-rs node
 #   bin/build-report.sh pp-nas1 pp-ml1  only the named hosts
-#   bin/build-report.sh --local ...     skip asking NixOS hosts what their store already holds
+#   bin/build-report.sh --local ...     skip asking remote deploy hosts what their store already holds
 #
-# For a NixOS host it asks <host>.pp-ts over ssh (root, as deploy does) which outputs it already
-# has, and drops those along with anything only they needed. An unreachable host falls back to
-# this machine's store and substituters, which can list builds the host already holds.
+# For a remote deploy-rs host it asks <host>.pp-ts over ssh (root, as deploy does) which outputs it
+# already has, and drops those along with anything only they needed. An unreachable host falls back
+# to this machine's store and substituters, which can list builds the host already holds.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -19,27 +19,33 @@ if [[ ${1:-} == --local ]]; then
 	shift
 fi
 
+darwin_hosts=$(nix eval --json .#darwinConfigurations --apply builtins.attrNames)
+deploy_hosts=$(nix eval --json .#deploy.nodes --apply builtins.attrNames)
+local_host=$(scutil --get LocalHostName 2>/dev/null || hostname -s)
+
 if (($# > 0)); then
 	hosts=("$@")
 else
 	mapfile -t hosts < <(
-		nix eval --json .#darwinConfigurations --apply builtins.attrNames | jq -r '.[]'
-		nix eval --json .#deploy.nodes --apply builtins.attrNames | jq -r '.[]'
+		{
+			jq -r '.[]' <<<"$darwin_hosts"
+			jq -r '.[]' <<<"$deploy_hosts"
+		} | awk '!seen[$0]++'
 	)
 fi
-
-darwin_hosts=$(nix eval --json .#darwinConfigurations --apply builtins.attrNames)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export NIX_SSHOPTS="${NIX_SSHOPTS:-} -o ConnectTimeout=10 -o BatchMode=yes"
 
 for host in "${hosts[@]}"; do
-	darwin=false
 	if jq -e --arg h "$host" 'index($h)' <<<"$darwin_hosts" >/dev/null; then
-		darwin=true
 		attr=".#darwinConfigurations.$host.system"
 	else
 		attr=".#nixosConfigurations.$host.config.system.build.toplevel"
+	fi
+	is_deploy=false
+	if jq -e --arg h "$host" 'index($h)' <<<"$deploy_hosts" >/dev/null; then
+		is_deploy=true
 	fi
 
 	if ! nix build --dry-run --no-link "$attr" >"$tmp/out" 2>&1; then
@@ -61,7 +67,7 @@ for host in "${hosts[@]}"; do
 	# Outputs the host already holds; an empty list means "this machine's view".
 	view="this machine's store"
 	: >"$tmp/held"
-	if ! $darwin && ! $local_only; then
+	if $is_deploy && [[ $host != "$local_host" ]] && ! $local_only; then
 		jq -r '.[].outputs[].path // empty | "/nix/store/" + .' "$tmp/show.json" | sort -u >"$tmp/outs"
 		if xargs nix-store --store "ssh-ng://root@$host.pp-ts" --check-validity --print-invalid \
 			<"$tmp/outs" >"$tmp/missing" 2>"$tmp/err"; then

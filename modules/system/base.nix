@@ -133,6 +133,8 @@
       }:
       let
         primaryUser = config.system.primaryUser;
+        sshAllowUsers =
+          lib.optional (primaryUser != null) primaryUser ++ lib.optional config.my.remoteDeploy.enable "root";
         primaryUserEsc = lib.escapeShellArg primaryUser;
         primaryUserHome =
           if
@@ -180,9 +182,19 @@
           inputs.determinate.darwinModules.default
         ];
 
-        options.my.desktop.enable = lib.mkEnableOption "desktop workstation profile (GUI applications and roaming workstation defaults)";
+        options.my = {
+          desktop.enable = lib.mkEnableOption "desktop workstation profile (GUI applications and roaming workstation defaults)";
+          remoteDeploy.enable = lib.mkEnableOption "key-only root SSH login (lib.my.deploySshKeys) and Nix PATH for remote deploy-rs activation";
+        };
 
         config = {
+          assertions = [
+            {
+              assertion = !config.my.remoteDeploy.enable || config.services.openssh.enable == true;
+              message = "my.remoteDeploy.enable requires services.openssh.enable = true.";
+            }
+          ];
+
           home-manager.backupFileExtension = "hm-back";
 
           # Determinate's NixOS module substitutes from here already; on darwin it is only
@@ -229,6 +241,31 @@
               extraActivation.text = ''
                 pmset -c sleep 0 womp 1
               '';
+
+              # Sandboxed apps live under ~/Library/Containers, which TCC denies over SSH/non-FDA.
+              userDefaults.text = lib.mkIf (primaryUser != null) (
+                lib.mkAfter ''
+                  if [[ "$(launchctl managername 2>/dev/null || true)" == Aqua ]] \
+                    && /bin/launchctl print "gui/$(id -u -- ${primaryUserEsc})" >/dev/null 2>&1; then
+                    _maccy_uid="$(id -u -- ${primaryUserEsc})"
+                    _maccy_write() {
+                      launchctl asuser "$_maccy_uid" sudo --user=${primaryUserEsc} -- defaults write org.p0deje.Maccy "$@"
+                    }
+                    if _maccy_write KeyboardShortcuts_popup -string '{"carbonModifiers":768,"carbonKeyCode":9}' 2>/dev/null; then
+                      _maccy_write pasteByDefault -bool true
+                      _maccy_write searchMode -string fuzzy
+                      _maccy_write historySize -int 200
+                      _maccy_write popupPosition -string cursor
+                      _maccy_write showInStatusBar -bool false
+                      _maccy_write ignoredApps -array "com.1password.1password"
+                    else
+                      echo "warning: skipping org.p0deje.Maccy defaults (sandbox container TCC denied)" >&2
+                    fi
+                  else
+                    echo "skipping sandboxed org.p0deje.Maccy defaults (non-Aqua session)" >&2
+                  fi
+                ''
+              );
 
               # Guard Aqua LaunchAgent loads when gui/$uid is inactive (headless switch
               # otherwise exits 134 trying to load Aqua plists into Background).
@@ -322,6 +359,7 @@
                 Clicking = true;
                 TrackpadThreeFingerDrag = false;
               };
+              # Keep sandboxed apps out of CustomUserPreferences; TCC denies ~/Library/Containers writes over SSH.
               CustomUserPreferences = {
                 # Leader Key keeps its actions in config.json (stowed from
                 # home/Library/Application Support/), but the activation hotkey
@@ -331,19 +369,6 @@
                   KeyboardShortcuts_navigate = ''{"carbonModifiers":4096,"carbonKeyCode":49}'';
                   theme = "cheater";
                   autoOpenCheatsheet = "always";
-                };
-                # Maccy has no config file; everything is UserDefaults. Same
-                # KeyboardShortcuts library as Leader Key, same carbon encoding.
-                # History lives in its own SQLite store, nothing to stow.
-                "org.p0deje.Maccy" = {
-                  # cmd-shift-v: cmdKey (0x100) + shiftKey (0x200) + kVK_ANSI_V (9).
-                  KeyboardShortcuts_popup = ''{"carbonModifiers":768,"carbonKeyCode":9}'';
-                  pasteByDefault = true;
-                  searchMode = "fuzzy";
-                  historySize = 200;
-                  popupPosition = "cursor";
-                  showInStatusBar = false;
-                  ignoredApps = [ "com.1password.1password" ];
                 };
                 # Keep controller Home/Share buttons from opening macOS Games/Launchpad during streams.
                 "com.apple.GameController" = {
@@ -363,12 +388,23 @@
           # with `services.openssh.enable = true` and inherit key-only hardening.
           services.openssh = {
             enable = lib.mkDefault false;
-            extraConfig = lib.mkIf (config.services.openssh.enable == true) ''
-              PasswordAuthentication no
-              KbdInteractiveAuthentication no
-              PermitRootLogin no
-              ${lib.optionalString (config.system.primaryUser != null) "AllowUsers ${config.system.primaryUser}"}
-            '';
+            extraConfig = lib.mkIf (config.services.openssh.enable == true) (
+              ''
+                PasswordAuthentication no
+                KbdInteractiveAuthentication no
+                PermitRootLogin ${if config.my.remoteDeploy.enable then "prohibit-password" else "no"}
+              ''
+              + lib.optionalString (sshAllowUsers != [ ]) ''
+                AllowUsers ${lib.concatStringsSep " " sshAllowUsers}
+              ''
+              + lib.optionalString config.my.remoteDeploy.enable ''
+                SetEnv PATH=/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+              ''
+            );
+          };
+
+          users.users = lib.mkIf config.my.remoteDeploy.enable {
+            root.openssh.authorizedKeys.keys = lib.my.deploySshKeys;
           };
 
           programs.ssh.knownHosts = lib.my.mkKnownHosts lib.my.sshHostKeys;
@@ -406,8 +442,8 @@
               "maccy"
             ];
             onActivation = {
-              autoUpdate = true;
-              upgrade = true;
+              autoUpdate = lib.mkDefault true;
+              upgrade = lib.mkDefault true;
             };
           };
 

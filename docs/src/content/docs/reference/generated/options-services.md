@@ -18,6 +18,18 @@ Whether to enable desktop workstation profile (GUI applications and roaming work
 - **Example**: `true`
 - **Declared in**: `modules/system/base.nix`
 
+### `my.remoteDeploy`
+
+#### `my.remoteDeploy.enable`
+
+Whether to enable key-only root SSH login (lib.my.deploySshKeys) and Nix PATH for remote deploy-rs activation.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/system/base.nix`
+
 ### `my.pperanich`
 
 #### `my.pperanich.deploySshPrivateKey`

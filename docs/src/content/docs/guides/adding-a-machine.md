@@ -188,7 +188,7 @@ nh darwin switch . -H <hostname>                      # subsequent switches
 
 Verify `~/.config/sops-nix/secrets/api_keys/` exists and `~/Library/Logs/SopsNix/stderr` shows no decryption errors. If the installer self-enrolled keys locally, review the diff in `~/dotfiles`, run `nix fmt`, upload `~/.ssh/id_ed25519.pub` to GitHub/Gitea, commit, and push.
 
-## Step 7: Add the `deploy-rs` Node (NixOS)
+## Step 7: Add the `deploy-rs` Node (NixOS or Stationary Darwin)
 
 Add `<hostname>` alphabetically to `nodes` and `expectedNodes` in `modules/flake-parts/deploy.nix` (`checks.deploy-nodes-eval` requires `remoteBuild = true`):
 
@@ -202,7 +202,7 @@ Add `<hostname>` alphabetically to `nodes` and `expectedNodes` in `modules/flake
 };
 ```
 
-Use `deployPkgs."aarch64-linux"` for ARM hosts. Deploy from an admin Mac using `.pp-ts` (Nix-launched SSH on macOS cannot resolve `.home.arpa`):
+Use `deployPkgs."aarch64-linux"` for ARM Linux hosts, or `deployPkgs."aarch64-darwin".deploy-rs.lib.activate.darwin self.darwinConfigurations.<hostname>` (with `services.openssh.enable = true; my.remoteDeploy.enable = true;` and `activationTimeout = 600`) for stationary Apple Silicon Macs. Deploy from an admin Mac using `.pp-ts` (Nix-launched SSH on macOS cannot resolve `.home.arpa`):
 
 ```bash
 deploy --hostname <hostname>.pp-ts .#<hostname>
@@ -246,5 +246,5 @@ Check the authoritative live policy in [Headscale ACL Policy](/reference/generat
 4. Recipient and creation rule added in `sops/.sops.yaml`.
 5. `sops/machines/<hostname>.yaml` populated with all declared module secrets.
 6. Initial install (`nixos-anywhere` or `bin/install.sh`) completed.
-7. NixOS: node and `expectedNodes` added in `modules/flake-parts/deploy.nix`.
+7. NixOS (or stationary Darwin with `my.remoteDeploy.enable`): node and `expectedNodes` added in `modules/flake-parts/deploy.nix`.
 8. Headscale pre-auth key generated, `tailscale-headscale-up` run, `headscale nodes list` verified.

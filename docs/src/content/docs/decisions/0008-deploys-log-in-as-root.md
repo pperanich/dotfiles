@@ -5,7 +5,7 @@ description: Allow deploy-rs root SSH login restricted to physical admin Mac key
 
 ## Status
 
-Accepted 2026-11-16. Amended 2026-11-28.
+Accepted 2026-11-16. Amended 2026-11-28, 2026-12-12.
 
 ## Context
 
@@ -29,3 +29,7 @@ Two other ways to drop the prompt were turned down. Passwordless sudo for `ppera
 ## Amendment (2026-11-28)
 
 `lib.my.deploySshKeys` is widened from `pp-ml1` alone to physical admin Macs (`pp-ml1` and `pp-ms1`), each with its own locally generated SSH key. The trust boundary is unchanged: only physical personal macOS workstations are admitted as root deploy keys, never WSL, servers, or VMs. `pp-ms1` does not store the fleet admin age key on disk; fleet SOPS edits from `pp-ms1` require a YubiKey.
+
+## Amendment (2026-12-12)
+
+Stationary Darwin hosts can opt into the same key-only root `deploy-rs` path via `my.remoteDeploy.enable` (`modules/system/base.nix`), enabled on `pp-ms1`. When on, Darwin `sshd` sets `PermitRootLogin prohibit-password`, admits `root` alongside `system.primaryUser` in `AllowUsers`, authorizes `lib.my.deploySshKeys` via `users.users.root.openssh.authorizedKeys.keys`, and exports Nix directories on `PATH` with `SetEnv` so non-interactive `/bin/sh` root sessions find `nix-daemon` and `nix-env`. Laptop Darwin hosts (`pp-ml1`) keep Remote Login disabled and switch locally with `nh darwin switch`.

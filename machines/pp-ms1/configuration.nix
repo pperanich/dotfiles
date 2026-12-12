@@ -128,7 +128,7 @@ in
         memory = 8;
         disk = 60;
       };
-      model = "gpt-6.2-sol";
+      model = "gpt-6.3-astra";
       publicUrl = "https://${mkSub "hermes"}";
       username = "operator";
       operatorUsers = [ "pperanich" ];

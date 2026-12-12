@@ -3367,6 +3367,42 @@ Maximum number of concurrent jobs the runner will execute.
 - **Default**: `1`
 - **Declared in**: `modules/services/gitea-runner.nix`
 
+#### `my.giteaRunner.containerMounts`
+
+Pluggable persistent host-to-container bind mounts added by external or host modules.
+
+- **Type**: `list of (submodule)`
+- **Default**: `[ ]`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.containerMounts.*.containerPath`
+
+Mount target path inside Docker CI job containers.
+
+- **Type**: `string`
+- **Example**: `"/cache/ci-corpus"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.containerMounts.*.hostPath`
+
+Host directory created via tmpfiles and allowlisted in valid_volumes.
+
+- **Type**: `string`
+- **Example**: `"/var/cache/ci-corpus"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.containerMounts.*.mode`
+
+Directory permission mode for the host mount path.
+
+- **Type**: `string`
+- **Default**: `"0777"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
 #### `my.giteaRunner.containerOptions`
 
 Extra Docker CLI options passed when launching job containers.
@@ -3494,14 +3530,31 @@ Changing them makes the runner re-register on next start.
 ]
 ```
 
+#### `my.giteaRunner.sccacheWebdav.bindAddress`
+
+Host bridge IP (for example docker0) bound by the sccache WebDAV server.
+
+- **Type**: `string`
+- **Default**: `"172.17.0.1"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
+#### `my.giteaRunner.sccacheWebdav.cacheDirName`
+
+Subdirectory under /var/cache/ managed by systemd CacheDirectory.
+
+- **Type**: `string`
+- **Default**: `"ci-sccache"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea-runner.nix`
+
 #### `my.giteaRunner.sccacheWebdav.enable`
 
-Whether to enable local loopback WebDAV server for sccache across CI jobs.
+Whether to enable local WebDAV server for shared sccache across concurrent Docker CI jobs.
 
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
-- **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.sccacheWebdav.maxSizeGiB`
@@ -3509,17 +3562,15 @@ Whether to enable local loopback WebDAV server for sccache across CI jobs.
 High-water mark in GiB that triggers daily sccache pruning.
 
 - **Type**: `positive integer, meaning >0`
-- **Default**: `20`
-- **Platform**: Darwin
+- **Default**: `30`
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.sccacheWebdav.port`
 
-Loopback TCP port for the local sccache WebDAV server.
+TCP port for the local sccache WebDAV server.
 
 - **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
 - **Default**: `4227`
-- **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.sccacheWebdav.targetSizeGiB`
@@ -3527,8 +3578,7 @@ Loopback TCP port for the local sccache WebDAV server.
 Low-water mark in GiB pruned down to once maxSizeGiB is exceeded.
 
 - **Type**: `positive integer, meaning >0`
-- **Default**: `15`
-- **Platform**: Darwin
+- **Default**: `25`
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.stateDir`

@@ -13,6 +13,22 @@ _: {
       cfg = config.my.giteaRunner;
       instanceName = config.networking.hostName;
       unitName = "gitea-runner-${utils.escapeSystemdPath instanceName}.service";
+
+      mountFlags = map (m: "--volume ${m.hostPath}:${m.containerPath}") cfg.containerMounts;
+      optionParts =
+        lib.optional (cfg.containerOptions != null && cfg.containerOptions != "") cfg.containerOptions
+        ++ mountFlags;
+      effectiveContainerOptions =
+        if optionParts == [ ] then null else lib.concatStringsSep " " optionParts;
+      effectiveValidVolumes = cfg.validVolumes ++ map (m: m.hostPath) cfg.containerMounts;
+
+      effectiveEnvs =
+        lib.optionalAttrs cfg.sccacheWebdav.enable {
+          SCCACHE_WEBDAV_ENDPOINT = "http://${cfg.sccacheWebdav.bindAddress}:${toString cfg.sccacheWebdav.port}/";
+        }
+        // cfg.envs;
+
+      sccacheDir = "/var/cache/${cfg.sccacheWebdav.cacheDirName}";
     in
     {
       options.my.giteaRunner = {
@@ -72,6 +88,66 @@ _: {
           description = "Host paths or volume globs job containers are permitted to mount.";
         };
 
+        containerMounts = lib.mkOption {
+          type = lib.types.listOf (
+            lib.types.submodule {
+              options = {
+                hostPath = lib.mkOption {
+                  type = lib.types.str;
+                  example = "/var/cache/ci-corpus";
+                  description = "Host directory created via tmpfiles and allowlisted in valid_volumes.";
+                };
+                containerPath = lib.mkOption {
+                  type = lib.types.str;
+                  example = "/cache/ci-corpus";
+                  description = "Mount target path inside Docker CI job containers.";
+                };
+                mode = lib.mkOption {
+                  type = lib.types.str;
+                  default = "0777";
+                  description = "Directory permission mode for the host mount path.";
+                };
+              };
+            }
+          );
+          default = [ ];
+          description = "Pluggable persistent host-to-container bind mounts added by external or host modules.";
+        };
+
+        sccacheWebdav = {
+          enable = lib.mkEnableOption "local WebDAV server for shared sccache across concurrent Docker CI jobs";
+
+          bindAddress = lib.mkOption {
+            type = lib.types.str;
+            default = "172.17.0.1";
+            description = "Host bridge IP (for example docker0) bound by the sccache WebDAV server.";
+          };
+
+          port = lib.mkOption {
+            type = lib.types.port;
+            default = 4227;
+            description = "TCP port for the local sccache WebDAV server.";
+          };
+
+          cacheDirName = lib.mkOption {
+            type = lib.types.str;
+            default = "ci-sccache";
+            description = "Subdirectory under /var/cache/ managed by systemd CacheDirectory.";
+          };
+
+          maxSizeGiB = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 30;
+            description = "High-water mark in GiB that triggers daily sccache pruning.";
+          };
+
+          targetSizeGiB = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 25;
+            description = "Low-water mark in GiB pruned down to once maxSizeGiB is exceeded.";
+          };
+        };
+
         dockerAutoPrune = {
           enable = lib.mkOption {
             type = lib.types.bool;
@@ -91,72 +167,158 @@ _: {
         };
       };
 
-      config = lib.mkIf cfg.enable {
-        assertions = [
+      config = lib.mkIf cfg.enable (
+        lib.mkMerge [
           {
-            assertion = cfg.tokenSecret != null;
-            message = "my.giteaRunner.tokenSecret is unset; the runner cannot register with Gitea.";
-          }
-        ];
-
-        sops = lib.mkIf (cfg.tokenSecret != null) {
-          secrets.${cfg.tokenSecret} = { };
-          templates."gitea-runner.env" = {
-            content = "TOKEN=${config.sops.placeholder.${cfg.tokenSecret}}";
-            restartUnits = [ unitName ];
-          };
-        };
-
-        virtualisation.docker = {
-          enable = true;
-          autoPrune = lib.mkIf cfg.dockerAutoPrune.enable {
-            enable = true;
-            inherit (cfg.dockerAutoPrune) dates;
-            flags = [
-              "--all"
-              "--filter=until=${toString cfg.dockerAutoPrune.maxAgeHours}h"
+            assertions = [
+              {
+                assertion = cfg.tokenSecret != null;
+                message = "my.giteaRunner.tokenSecret is unset; the runner cannot register with Gitea.";
+              }
+              {
+                assertion =
+                  (!cfg.sccacheWebdav.enable) || (cfg.sccacheWebdav.targetSizeGiB < cfg.sccacheWebdav.maxSizeGiB);
+                message = "my.giteaRunner.sccacheWebdav.targetSizeGiB must be strictly less than maxSizeGiB.";
+              }
             ];
-          };
-        };
 
-        services.gitea-actions-runner.instances.${instanceName} = {
-          enable = true;
-          name = instanceName;
-          inherit (cfg) url labels;
-          settings = {
-            runner = {
-              inherit (cfg) capacity;
-            }
-            // lib.optionalAttrs (cfg.envs != { }) {
-              inherit (cfg) envs;
-            };
-            container =
-              lib.optionalAttrs cfg.containerPrivileged {
-                privileged = true;
-              }
-              // lib.optionalAttrs (cfg.containerOptions != null) {
-                options = cfg.containerOptions;
-              }
-              // lib.optionalAttrs (cfg.validVolumes != [ ]) {
-                valid_volumes = cfg.validVolumes;
+            sops = lib.mkIf (cfg.tokenSecret != null) {
+              secrets.${cfg.tokenSecret} = { };
+              templates."gitea-runner.env" = {
+                content = "TOKEN=${config.sops.placeholder.${cfg.tokenSecret}}";
+                restartUnits = [ unitName ];
               };
-          };
-          tokenFile = lib.mkIf (cfg.tokenSecret != null) config.sops.templates."gitea-runner.env".path;
-          # Upstream defaults plus nix, so `native:host` jobs can run `nix build`.
-          hostPackages = with pkgs; [
-            bash
-            coreutils
-            curl
-            gawk
-            git-pages-cli
-            gitMinimal
-            gnused
-            nix
-            nodejs
-            wget
-          ];
-        };
-      };
+            };
+
+            systemd.tmpfiles.rules = map (m: "d ${m.hostPath} ${m.mode} root root -") cfg.containerMounts;
+
+            virtualisation.docker = {
+              enable = true;
+              autoPrune = lib.mkIf cfg.dockerAutoPrune.enable {
+                enable = true;
+                inherit (cfg.dockerAutoPrune) dates;
+                flags = [
+                  "--all"
+                  "--filter=until=${toString cfg.dockerAutoPrune.maxAgeHours}h"
+                ];
+              };
+            };
+
+            services.gitea-actions-runner.instances.${instanceName} = {
+              enable = true;
+              name = instanceName;
+              inherit (cfg) url labels;
+              settings = {
+                runner = {
+                  inherit (cfg) capacity;
+                }
+                // lib.optionalAttrs (effectiveEnvs != { }) {
+                  envs = effectiveEnvs;
+                };
+                container =
+                  lib.optionalAttrs cfg.containerPrivileged {
+                    privileged = true;
+                  }
+                  // lib.optionalAttrs (effectiveContainerOptions != null) {
+                    options = effectiveContainerOptions;
+                  }
+                  // lib.optionalAttrs (effectiveValidVolumes != [ ]) {
+                    valid_volumes = effectiveValidVolumes;
+                  };
+              };
+              tokenFile = lib.mkIf (cfg.tokenSecret != null) config.sops.templates."gitea-runner.env".path;
+              # Upstream defaults plus nix, so `native:host` jobs can run `nix build`.
+              hostPackages = with pkgs; [
+                bash
+                coreutils
+                curl
+                gawk
+                git-pages-cli
+                gitMinimal
+                gnused
+                nix
+                nodejs
+                wget
+              ];
+            };
+          }
+
+          (lib.mkIf cfg.sccacheWebdav.enable {
+            users.users.sccache = {
+              isSystemUser = true;
+              group = "sccache";
+            };
+            users.groups.sccache = { };
+
+            systemd.services.sccache-webdav = {
+              description = "Local WebDAV server for CI sccache";
+              after = [
+                "docker.service"
+                "network.target"
+              ];
+              requires = [ "docker.service" ];
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig = {
+                User = "sccache";
+                Group = "sccache";
+                CacheDirectory = cfg.sccacheWebdav.cacheDirName;
+                CacheDirectoryMode = "0755";
+                ExecStart = "${pkgs.dufs}/bin/dufs --bind ${cfg.sccacheWebdav.bindAddress} --port ${toString cfg.sccacheWebdav.port} --allow-all ${sccacheDir}";
+                Restart = "on-failure";
+                RestartSec = "2s";
+                NoNewPrivileges = true;
+                PrivateTmp = true;
+                ProtectSystem = "strict";
+                ProtectHome = true;
+                ReadWritePaths = [ sccacheDir ];
+              };
+            };
+
+            systemd.services.sccache-webdav-prune = {
+              description = "Bound ${sccacheDir} disk usage";
+              serviceConfig = {
+                Type = "oneshot";
+                User = "sccache";
+                Group = "sccache";
+                NoNewPrivileges = true;
+                PrivateTmp = true;
+                ProtectSystem = "strict";
+                ProtectHome = true;
+                ReadWritePaths = [ sccacheDir ];
+              };
+              path = with pkgs; [
+                coreutils
+                findutils
+              ];
+              script = ''
+                set -euo pipefail
+                dir=${lib.escapeShellArg sccacheDir}
+                [ -d "$dir" ] || exit 0
+                max_bytes=$((${toString cfg.sccacheWebdav.maxSizeGiB} * 1024 * 1024 * 1024))
+                target_bytes=$((${toString cfg.sccacheWebdav.targetSizeGiB} * 1024 * 1024 * 1024))
+                total=$(du -sb "$dir" | cut -f1)
+                [ "$total" -le "$max_bytes" ] && exit 0
+                while IFS=$'\t' read -r _atime size path; do
+                  [ -n "$path" ] || continue
+                  rm -f -- "$path"
+                  total=$((total - size))
+                  [ "$total" -le "$target_bytes" ] && break
+                done < <(find "$dir" -type f -printf '%A@\t%s\t%p\n' | sort -n)
+                find "$dir" -mindepth 1 -type d -empty -delete
+              '';
+            };
+
+            systemd.timers.sccache-webdav-prune = {
+              description = "Daily prune of ${sccacheDir}";
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnCalendar = "daily";
+                Persistent = true;
+              };
+            };
+          })
+        ]
+      );
     };
 
   flake.modules.darwin.giteaRunner =

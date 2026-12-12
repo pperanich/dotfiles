@@ -22,7 +22,7 @@ Core inputs track rolling channels per [ADR 0005](/decisions/0005-nixpkgs-unstab
 | App & agent inputs               | `rex`                                                                                                             | Yes               | —                                                                                                                 |
 | Own `nixpkgs` (cached/pinned)    | `llm-agents` (`cache.numtide.com`), `hermes-agent` (`v1.0.0`), `personal-site`                                    | No                | `hermes-agent` keeps its own `patchelf` version ([ADR 0009](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)) |
 | Pinned in `bin/update-inputs.sh` | `nixpkgs-mongodb` (`8ce73368d1`), `nix-apple-fonts`                                                               | No                | Prevents hours-long UniFi MongoDB & font rebuilds                                                                 |
-| Private                          | `feed-me` (`git+ssh://git@gitea.prestonperanich.com/pperanich/feed-me.git`)                                       | —                 | Imported by `pp-nas1`, `pp-router1`, and `pp-ms1`                                                                 |
+| Private                          | `feed-me` (`git+ssh://git@gitea.prestonperanich.com/pperanich/feed-me.git`)                                       | —                 | Imported by `pp-nas1`, `pp-router1`, `pp-ms1`, and `pp-wsl1`                                                      |
 
 Update unpinned inputs via `bin/update-inputs.sh` (never a bare `nix flake update`):
 
@@ -123,4 +123,4 @@ bin/gen-docs-reference.sh                                  # Regenerate referenc
 nix build --no-link .#checks.aarch64-darwin.docs-reference-fresh .#checks.aarch64-darwin.docs-hygiene
 ```
 
-Verify private-input isolation on committed `HEAD` with `bin/check-private-input.sh feed-me pp-nas1 pp-router1 pp-ms1`.
+Verify private-input isolation on committed `HEAD` with `bin/check-private-input.sh feed-me pp-nas1 pp-router1 pp-ms1 pp-wsl1`.

@@ -16,6 +16,8 @@ def _build_ssl_context() -> ssl.SSLContext:
     cert_file = os.environ.get("GIT_BROKER_TLS_CERT", "").strip()
     key_file = os.environ.get("GIT_BROKER_TLS_KEY", "").strip()
     ctx = ssl.create_default_context(cafile=ca_file or None)
+    # Python 3.13+ enables VERIFY_X509_STRICT, rejecting private mTLS certs without AKI.
+    ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
     if cert_file and key_file:
         ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
     return ctx

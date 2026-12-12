@@ -166,7 +166,7 @@ On activation, `nix-darwin` automatically:
 6. Loads the `org.homelab.hermes-egress` `pf` anchor and starts `ai.hermes.gateway`.
 
 :::note[Remote `deploy-rs` and SSH switches]
-Sandboxed app preferences (`org.p0deje.Maccy` under `~/Library/Containers/`) are skipped automatically during non-Aqua/SSH activations (`modules/system/base.nix`) and applied only during interactive local switches, so you do **not** need to enable Remote Login Full Disk Access for `deploy .#pp-ms1` or remote `nh darwin switch` runs.
+On stationary Darwin hosts with `my.remoteDeploy.enable = true` and Home Manager `copyApps` (desktop profiles shipping notarized `.app` bundles), enable **Allow full disk access for remote users** under **System Settings → General → Sharing → Remote Login → (i)** so Home Manager can update `~/Applications/Home Manager Apps/*.app` over SSH (`sshd` restricts login via `AllowUsers` to key-only `pperanich` and `root`, keeping `hermes` excluded from SSH). Sandboxed `org.p0deje.Maccy` defaults are still skipped in non-Aqua sessions (`modules/system/base.nix`), and `userLaunchd` scopes `launchctl setenv` via `launchctl asuser "$primary_uid"`.
 :::
 
 The first interactive `zsh` shell opened as `hermes` downloads the SHA-256-verified `zimfw` release and Zim plugins (`powerlevel10k`, completions, syntax highlighting, autosuggestions) over public HTTPS (allowed by `pf`).

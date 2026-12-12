@@ -202,8 +202,9 @@ let
           ms1Eval.config.home-manager.users.pperanich.launchd.agents.atuin-daemon.domain == "user"
           && ms1Eval.config.home-manager.users.pperanich.launchd.agents.sops-nix.domain == "user"
           && lib.hasInfix ''launchctl print "gui/$primary_uid"'' ms1Eval.config.system.activationScripts.userLaunchd.text
+          && lib.hasInfix ''launchctl asuser "$primary_uid" sudo --user=pperanich -- launchctl setenv'' ms1Eval.config.system.activationScripts.userLaunchd.text
         )
-        "Darwin background agents must use user/$uid domain and userLaunchd must guard Aqua loads when gui/$uid is inactive"
+        "Darwin background agents must use user/$uid domain and userLaunchd must scope setenv and Aqua loads to primary_uid"
     && lib.assertMsg (
       ms1Eval.config.system.defaults.CustomSystemPreferences."/Library/Preferences/.GlobalPreferences".MultipleSessionEnabled
       == true

@@ -47,6 +47,8 @@ in
         hostname = "pp-ms1.pp-ts";
         remoteBuild = true;
         activationTimeout = 600;
+        # macOS /tmp -> /private/tmp breaks deploy-rs 1.0.0 FSEvents canary matching unless canonical.
+        tempPath = "/private/tmp";
         profiles.system.path =
           deployPkgs."aarch64-darwin".deploy-rs.lib.activate.darwin
             self.darwinConfigurations.pp-ms1;
@@ -99,6 +101,7 @@ in
         assert deployCfg.magicRollback;
         assert deployCfg.autoRollback;
         assert lib.all (n: n.remoteBuild or false) (builtins.attrValues deployCfg.nodes);
+        assert (deployCfg.nodes.pp-ms1.tempPath or null) == "/private/tmp";
         pkgs.runCommand "deploy-nodes-eval" { } ''
           cat <<'EOF' > "$out"
           nodes=${lib.concatStringsSep "," actualNodes}

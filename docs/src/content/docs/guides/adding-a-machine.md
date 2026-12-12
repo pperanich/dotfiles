@@ -202,7 +202,7 @@ Add `<hostname>` alphabetically to `nodes` and `expectedNodes` in `modules/flake
 };
 ```
 
-Use `deployPkgs."aarch64-linux"` for ARM Linux hosts, or `deployPkgs."aarch64-darwin".deploy-rs.lib.activate.darwin self.darwinConfigurations.<hostname>` (with `services.openssh.enable = true; my.remoteDeploy.enable = true;` and `activationTimeout = 600`) for stationary Apple Silicon Macs. Deploy from an admin Mac using `.pp-ts` (Nix-launched SSH on macOS cannot resolve `.home.arpa`):
+Use `deployPkgs."aarch64-linux"` for ARM Linux hosts, or `deployPkgs."aarch64-darwin".deploy-rs.lib.activate.darwin self.darwinConfigurations.<hostname>` (with `services.openssh.enable = true; my.remoteDeploy.enable = true;`, `activationTimeout = 600`, and `tempPath = "/private/tmp"` so macOS FSEvents matches the magic-rollback canary path) for stationary Apple Silicon Macs. On macOS hosts whose desktop Home Manager profile installs notarized `.app` bundles (`targets.darwin.copyApps`), also enable **Allow full disk access for remote users** under **System Settings → General → Sharing → Remote Login → (i)**. Deploy from an admin Mac using `.pp-ts` (Nix-launched SSH on macOS cannot resolve `.home.arpa`):
 
 ```bash
 deploy --hostname <hostname>.pp-ts .#<hostname>

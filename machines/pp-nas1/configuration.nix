@@ -751,6 +751,8 @@ in
       devMetricsTokenSecret = "feedme-dev-metrics-token";
       prometheus.listenAddress = "0.0.0.0";
       grafana = {
+        hostname = mkSub "feedme-grafana";
+        caddyProxy = true;
         adminPasswordSecret = "feedme-grafana-admin-password";
         secretKeySecret = "feedme-grafana-secret-key";
       };

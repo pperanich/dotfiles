@@ -674,6 +674,12 @@ in
         upstreamHost = "pp-ms1.${domain}";
         upstreamIp = "10.0.0.50";
       };
+      grafana = {
+        enable = true;
+        domain = mkSub "feedme-grafana";
+        upstreamHost = "pp-nas1.${domain}";
+        upstreamIp = "10.0.0.105";
+      };
       ciGateAcls.enable = true;
       homepage.docsUrl = "https://${config.my.gitPages.domain}/feed-me/";
     };

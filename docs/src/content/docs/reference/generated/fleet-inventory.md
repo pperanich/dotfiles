@@ -24,6 +24,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | `audiobookshelf.prestonperanich.com` | Audiobookshelf (Audiobooks & podcasts) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://audiobookshelf.prestonperanich.com` |
 | `dav.prestonperanich.com` | Radicale (Calendar & contacts sync) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | - |
 | `docuseal.prestonperanich.com` | DocuSeal (Document signing) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://docuseal.prestonperanich.com` |
+| `feedme-grafana.prestonperanich.com` | FeedMe Grafana (Metrics & dashboards) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://feedme-grafana.prestonperanich.com/api/health` |
 | `git-broker.prestonperanich.com` | Git Token Broker (Scoped Git approval queue) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://git-broker.prestonperanich.com/login` |
 | `gitea.prestonperanich.com` | Gitea (Self-hosted git) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://gitea.prestonperanich.com` |
 | `grafana.prestonperanich.com` | Grafana (Metrics, logs & alerts), Alertmanager (Alert routing & silences) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://grafana.prestonperanich.com` |

@@ -86,7 +86,7 @@ schedule = "0 */6 * * *"
 deliver = "bot-chat:ops"
 script = "worker-disk-watch.py"
 continuity = true
-prompt = "Review the injected worker/CI disk watch report across pp-ms1 and pp-wsl1. Summarize any urgent/warn disk alerts, auto-reclaimed target/ space, and top stale worktrees (checking Gitea via tea or $HERMES_GITEA_URL read-only if helpful to note whether stale worktree branches are already merged). Recommend exact cleanup actions; NEVER delete git worktrees or push/deploy automatically. If the report shows no new escalation compared to your previous run, reply [SILENT]."
+prompt = "Review the injected worker/CI disk watch report across pp-ms1 and pp-wsl1. Summarize any urgent/warn disk alerts, auto-pruned clean merged worktrees, auto-reclaimed target/ space, and remaining stale worktrees (checking Gitea via tea or $HERMES_GITEA_URL read-only if helpful). Recommend exact cleanup actions; NEVER delete dirty or unmerged git worktrees or push/deploy automatically. If the report shows no new escalation compared to your previous run, reply [SILENT]."
 
 [[jobs]]
 profile = "ops"

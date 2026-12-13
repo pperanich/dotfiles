@@ -179,3 +179,114 @@ def test_gitea_pr_critic_reply_extraction_and_never_auto_approve() -> None:
     assert reply == "Looks clean.\n\nVERDICT: APPROVE"
     assert critic.parse_verdict(reply) == "COMMENT"
     assert critic.is_draft_pr({"title": "[WIP] Experiment", "draft": False}) is True
+
+
+def test_gitea_pr_critic_skips_bot_prs_and_throttles_repeat_errors(tmp_path: Path) -> None:
+    state_path = tmp_path / "pr-reviews.json"
+    calls: list[int] = []
+    prs = [
+        {
+            "number": 10,
+            "title": "refactor: bot pr",
+            "draft": False,
+            "user": {"login": "hermes-bot"},
+            "head": {"sha": "bot1111111"},
+            "_review_bodies": [],
+        },
+        {
+            "number": 11,
+            "title": "fix: human pr",
+            "draft": False,
+            "user": {"login": "pperanich"},
+            "head": {"sha": "hum1111111"},
+            "_review_bodies": [],
+        },
+    ]
+
+    def failing_reviewer(_prompt: str) -> str:
+        calls.append(1)
+        raise RuntimeError("critic exit 1: max turns reached")
+
+    bundle = lambda _r, n, s: {  # noqa: E731
+        "pr": {
+            "number": n,
+            "title": "fix: human pr",
+            "head": {"ref": "fix/x", "sha": s},
+            "base": {"ref": "main"},
+        },
+        "files": [],
+        "diff": "+x",
+        "status": {"state": "pending"},
+    }
+
+    # First run skips hermes-bot PR #10 and records failure attempt 1/2 on human PR #11.
+    out1 = critic.run_critic_sweep(
+        ["pperanich/feed-me"],
+        state_path,
+        tmp_path,
+        list_prs=lambda _r: prs,
+        fetch_bundle=bundle,
+        reviewer=failing_reviewer,
+        post_review=lambda *_a: pytest.fail("should not post on failure"),
+        now_ts=1000.0,
+    )
+    assert len(calls) == 1
+    assert "PR #11" in out1
+    assert "PR #10" not in out1
+
+    # Immediate rerun within cooldown is completely silent and makes zero critic calls.
+    out2 = critic.run_critic_sweep(
+        ["pperanich/feed-me"],
+        state_path,
+        tmp_path,
+        list_prs=lambda _r: prs,
+        fetch_bundle=bundle,
+        reviewer=failing_reviewer,
+        post_review=lambda *_a: pytest.fail("should not post"),
+        now_ts=1300.0,
+    )
+    assert out2 == ""
+    assert len(calls) == 1
+
+    # After cooldown, attempt 2/2 runs; subsequent runs for same SHA stay silent.
+    out3 = critic.run_critic_sweep(
+        ["pperanich/feed-me"],
+        state_path,
+        tmp_path,
+        list_prs=lambda _r: prs,
+        fetch_bundle=bundle,
+        reviewer=failing_reviewer,
+        post_review=lambda *_a: pytest.fail("should not post"),
+        now_ts=5000.0,
+    )
+    assert len(calls) == 2
+    assert "attempt 2/2" in out3
+
+    out4 = critic.run_critic_sweep(
+        ["pperanich/feed-me"],
+        state_path,
+        tmp_path,
+        list_prs=lambda _r: prs,
+        fetch_bundle=bundle,
+        reviewer=failing_reviewer,
+        post_review=lambda *_a: pytest.fail("should not post"),
+        now_ts=10000.0,
+    )
+    assert out4 == ""
+    assert len(calls) == 2
+
+    # Pushing a new SHA resets the failure counter and posts cleanly.
+    prs[1]["head"] = {"sha": "hum2222222"}
+    posted: list[int] = []
+    out5 = critic.run_critic_sweep(
+        ["pperanich/feed-me"],
+        state_path,
+        tmp_path,
+        list_prs=lambda _r: prs,
+        fetch_bundle=bundle,
+        reviewer=lambda _p: "Clean.\n\nVERDICT: COMMENT",
+        post_review=lambda _r, n, _p: posted.append(n) or {},
+        now_ts=10010.0,
+    )
+    assert posted == [11]
+    assert "Reviewed **pperanich/feed-me** PR #11" in out5

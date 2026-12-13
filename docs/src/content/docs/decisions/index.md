@@ -18,3 +18,4 @@ Architecture Decision Records capture settled trade-offs, security boundaries, a
 | 0009 | [hermes-agent keeps its own nixpkgs](/decisions/0009-hermes-agent-keeps-its-own-nixpkgs/)                                  | Accepted                      | 2026-11-21 |
 | 0010 | [Bare-metal Hermes GUI user and zero-touch boot on pp-ms1](/decisions/0010-pp-ms1-bare-metal-hermes-gui-user/)             | Accepted                      | 2026-11-29 |
 | 0011 | [Retire git-token-broker in favor of direct Gitea RBAC and egress confinement](/decisions/0011-retire-git-token-broker/)   | Accepted                      | 2026-12-12 |
+| 0012 | [Guarded direct-to-main squash auto-merge for app repositories](/decisions/0012-direct-main-automerge-for-app-repos/)      | Accepted                      | 2026-12-12 |

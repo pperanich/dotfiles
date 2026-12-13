@@ -262,6 +262,10 @@ export default defineConfig({
               label: "0011: Retire git-token-broker",
               slug: "decisions/0011-retire-git-token-broker",
             },
+            {
+              label: "0012: Direct-to-main App Auto-Merge",
+              slug: "decisions/0012-direct-main-automerge-for-app-repos",
+            },
           ],
         },
       ],

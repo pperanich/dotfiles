@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.resources
 import json
 import shutil
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +18,16 @@ from hermes_automation.config import HermesPaths, env_float
 from hermes_automation.disk import (
     GIB,
     dir_size_bytes,
+    discover_local_worktree_dirs,
     disk_usage_snapshot,
     is_cargo_target_dir,
+    repo_origin_slug,
     worktree_git_info,
+    worktree_head_sha,
     worktree_latest_mtime,
+    worktree_parent_repo,
 )
+from hermes_automation.gitea import GiteaClient, GiteaError
 from hermes_automation.rex import (
     RexError,
     active_sessions_blob,
@@ -87,38 +93,227 @@ def clean_idle_worktree_targets(
     return cleaned
 
 
+def _is_worktree_clean(wt: Path) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(wt), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and not proc.stdout.strip()
+
+
+def _is_ancestor_of_origin_main(parent_repo: Path, head_sha: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(parent_repo), "merge-base", "--is-ancestor", head_sha, "origin/main"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _fetch_merged_pr_head_shas(repo_slug: str, client: GiteaClient | None = None) -> set[str]:
+    try:
+        api = client or GiteaClient.from_env()
+        pulls = api.get_json(f"/api/v1/repos/{repo_slug}/pulls?state=closed&limit=50")
+    except (GiteaError, Exception):
+        return set()
+    if not isinstance(pulls, list):
+        return set()
+    shas: set[str] = set()
+    for pr in pulls:
+        if not isinstance(pr, dict) or not pr.get("merged"):
+            continue
+        sha = str((pr.get("head") or {}).get("sha") or "").strip().lower()
+        if sha:
+            shas.add(sha)
+    return shas
+
+
+def prune_merged_worktrees(
+    worktree_dirs: Sequence[Path],
+    active_rex_blob: str,
+    active_ps_blob: str,
+    *,
+    min_prune_hours: float = 2.0,
+    now_ts: float | None = None,
+    merged_shas_fetcher: Callable[[str], set[str]] | None = None,
+    fetch_origin: bool = True,
+) -> list[dict[str, Any]]:
+    """Safely remove clean, inactive linked worktrees verified merged into origin/main or Gitea."""
+    if min_prune_hours < 0:
+        return []
+    now = time.time() if now_ts is None else now_ts
+    cutoff = now - (min_prune_hours * 3600.0)
+    fetcher = merged_shas_fetcher or _fetch_merged_pr_head_shas
+    fetched_parents: set[Path] = set()
+    merged_sha_cache: dict[str, set[str]] = {}
+    pruned: list[dict[str, Any]] = []
+
+    for wt_root in worktree_dirs:
+        if not wt_root.is_dir():
+            continue
+        for wt in sorted(wt_root.iterdir()):
+            if not wt.is_dir() or wt.is_symlink():
+                continue
+            if wt.name in active_rex_blob or str(wt) in active_rex_blob:
+                continue
+            if wt.name in active_ps_blob or str(wt) in active_ps_blob:
+                continue
+            mtime = worktree_latest_mtime(wt)
+            if min_prune_hours > 0 and (mtime <= 0 or mtime > cutoff):
+                continue
+            parent = worktree_parent_repo(wt)
+            if parent is None or wt.resolve() == parent.resolve():
+                continue
+            if not _is_worktree_clean(wt):
+                continue
+            branch, _ = worktree_git_info(wt)
+            if branch in {"main", "master"}:
+                continue
+            head_sha = worktree_head_sha(wt)
+            if not head_sha:
+                continue
+
+            if fetch_origin and parent not in fetched_parents:
+                fetched_parents.add(parent)
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    subprocess.run(
+                        ["git", "-C", str(parent), "fetch", "--prune", "origin", "main"],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=False,
+                    )
+
+            reason = ""
+            if _is_ancestor_of_origin_main(parent, head_sha):
+                reason = "ancestor-of-origin/main"
+            else:
+                slug = repo_origin_slug(parent)
+                if slug:
+                    if slug not in merged_sha_cache:
+                        merged_sha_cache[slug] = {s.lower() for s in fetcher(slug)}
+                    if head_sha.lower() in merged_sha_cache[slug]:
+                        reason = "merged-pr-head-sha"
+            if not reason:
+                continue
+
+            size_b = dir_size_bytes(wt)
+            try:
+                rm_proc = subprocess.run(
+                    ["git", "-C", str(parent), "worktree", "remove", str(wt)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if rm_proc.returncode != 0:
+                continue
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    ["git", "-C", str(parent), "worktree", "prune"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                if branch not in {"HEAD", "main", "master", "?"}:
+                    subprocess.run(
+                        ["git", "-C", str(parent), "branch", "-D", branch],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+            pruned.append(
+                {
+                    "worktree": wt.name,
+                    "repo": parent.name,
+                    "path": str(wt),
+                    "branch": branch,
+                    "head_sha": head_sha[:12],
+                    "reason": reason,
+                    "reclaimed_gib": round(size_b / GIB, 2),
+                }
+            )
+    return pruned
+
+
 def inspect_local_host(
     host_label: str,
     disk_path: Path,
     worktrees_dir: Path,
     extra_dirs: dict[str, Path],
     *,
+    extra_worktree_dirs: Sequence[Path] = (),
     auto_clean_days: float = 7.0,
+    prune_merged_hours: float = 2.0,
     now_ts: float | None = None,
+    merged_shas_fetcher: Callable[[str], set[str]] | None = None,
+    fetch_origin: bool = True,
 ) -> dict[str, Any]:
     now = time.time() if now_ts is None else now_ts
-    cleaned = clean_idle_worktree_targets(
-        worktrees_dir,
-        auto_clean_days,
-        active_sessions_blob(None),
-        _active_processes_blob(),
+    active_rex = active_sessions_blob(None)
+    active_ps = _active_processes_blob()
+
+    seen_dirs: set[Path] = set()
+    all_wt_dirs: list[Path] = []
+    for cand in (worktrees_dir, *extra_worktree_dirs):
+        if cand.is_dir():
+            resolved = cand.resolve()
+            if resolved not in seen_dirs:
+                seen_dirs.add(resolved)
+                all_wt_dirs.append(cand)
+
+    pruned = prune_merged_worktrees(
+        all_wt_dirs,
+        active_rex,
+        active_ps,
+        min_prune_hours=prune_merged_hours,
         now_ts=now,
+        merged_shas_fetcher=merged_shas_fetcher,
+        fetch_origin=fetch_origin,
     )
+
+    cleaned: list[dict[str, Any]] = []
+    for wt_dir in all_wt_dirs:
+        cleaned.extend(
+            clean_idle_worktree_targets(
+                wt_dir,
+                auto_clean_days,
+                active_rex,
+                active_ps,
+                now_ts=now,
+            )
+        )
 
     usage = disk_usage_snapshot(disk_path)
     worktrees: list[dict[str, Any]] = []
     wt_total_b = 0
-    if worktrees_dir.is_dir():
-        for wt in sorted(worktrees_dir.iterdir()):
+    for wt_dir in all_wt_dirs:
+        for wt in sorted(wt_dir.iterdir()):
             if not wt.is_dir():
                 continue
             sz = dir_size_bytes(wt)
             wt_total_b += sz
             age_d = round((now - worktree_latest_mtime(wt)) / 86400.0, 1)
             branch, dirty = worktree_git_info(wt)
+            label = wt.name if wt_dir == worktrees_dir else f"{wt_dir.parent.name}/{wt.name}"
             worktrees.append(
                 {
-                    "name": wt.name,
+                    "name": label,
                     "size_gib": round(sz / GIB, 2),
                     "age_days": age_d,
                     "branch": branch,
@@ -141,6 +336,7 @@ def inspect_local_host(
         "worktrees": worktrees,
         "extras_gib": extras,
         "cleaned_targets": cleaned,
+        "pruned_worktrees": pruned,
     }
 
 
@@ -219,6 +415,8 @@ def evaluate_and_format(
         next_used[host] = used_gib
 
         reclaimed_host = sum(float(c.get("reclaimed_gib", 0.0)) for c in rep.get("cleaned_targets") or [])
+        pruned_host = rep.get("pruned_worktrees") or []
+        pruned_gib = sum(float(p.get("reclaimed_gib", 0.0)) for p in pruned_host)
 
         host_flags: list[str] = []
         if used_pct >= urgent_pct or avail_gib < (min_avail_gib / 2.0):
@@ -246,6 +444,13 @@ def evaluate_and_format(
                 severity = "CLEANED"
             host_flags.append(f"auto-reclaimed {round(reclaimed_host, 1)} GiB from idle target/ dirs")
 
+        if pruned_gib >= 1.0:
+            if severity == "OK":
+                severity = "CLEANED"
+            host_flags.append(
+                f"auto-pruned {len(pruned_host)} clean merged worktree(s) ({round(pruned_gib, 1)} GiB)"
+            )
+
         if host_flags:
             alerts.append(f"- **{host}**: " + "; ".join(host_flags))
 
@@ -263,6 +468,12 @@ def evaluate_and_format(
             f"#### {host}: {rep['used_gib']}/{rep['total_gib']} GiB "
             f"({rep['used_pct']}% used, {rep['avail_gib']} GiB free)"
         )
+        if rep.get("pruned_worktrees"):
+            items = ", ".join(
+                f"`{p['repo']}/{p['worktree']}` ({p['reclaimed_gib']} GiB, {p['reason']})"
+                for p in rep["pruned_worktrees"]
+            )
+            lines.append(f"- Auto-pruned clean merged worktrees: {items}")
         if rep.get("cleaned_targets"):
             items = ", ".join(f"`{c['worktree']}` ({c['reclaimed_gib']} GiB)" for c in rep["cleaned_targets"])
             lines.append(f"- Auto-cleaned idle `target/` dirs: {items}")
@@ -292,6 +503,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     _build_parser().parse_args(argv)
     paths = HermesPaths.from_env()
     auto_clean_days = env_float("HERMES_AUTO_CLEAN_TARGET_DAYS", 7.0)
+    prune_merged_hours = env_float("HERMES_PRUNE_MERGED_WORKTREE_HOURS", 2.0)
+    local_wt_dirs = discover_local_worktree_dirs(paths.user_home / "repos", paths.worktrees_dir)
+    extra_wt_dirs = [d for d in local_wt_dirs if d.resolve() != paths.worktrees_dir.resolve()]
 
     reports = [
         inspect_local_host(
@@ -303,7 +517,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "cargo": paths.user_home / ".cargo",
                 "cache": paths.user_home / ".cache",
             },
+            extra_worktree_dirs=extra_wt_dirs,
             auto_clean_days=auto_clean_days,
+            prune_merged_hours=prune_merged_hours,
         )
     ]
     for host in discover_remote_hosts():

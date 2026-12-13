@@ -204,3 +204,111 @@ def test_public_tls_watch_parsing_and_thresholds() -> None:
     assert tls_watch.run_tls_watch(["example.com:443"], warn_days=21.0, prober=lambda _h, _p: 45.0) == ""
     warn = tls_watch.run_tls_watch(["example.com:443"], warn_days=21.0, prober=lambda _h, _p: 10.0)
     assert "expires in `10.0` days" in warn
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return proc.stdout.strip()
+
+
+def test_prune_merged_worktrees_prunes_ancestor_and_squash_and_preserves_dirty_active_unmerged(
+    tmp_path: Path,
+) -> None:
+    now = 2_000_000_000.0
+    old = now - 5 * 3600.0
+    fresh = now - 600.0
+
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+
+    repos_dir = tmp_path / "repos"
+    repo = repos_dir / "ferro"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "remote", "add", "origin", "https://gitea.prestonperanich.com:8444/pperanich/ferro.git")
+    (repo / "README.md").write_text("v1\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "init")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+    # Create origin/main ref at base_sha without network.
+    _git(repo, "update-ref", "refs/remotes/origin/main", base_sha)
+
+    wt_root = repo / ".worktrees"
+    wt_root.mkdir()
+
+    # 1) Ancestor-merged clean old worktree -> PRUNED.
+    wt_anc = wt_root / "t_ancestor"
+    _git(repo, "worktree", "add", "-b", "wt/t_ancestor", str(wt_anc), "main")
+    os.utime(wt_anc, (old, old))
+    os.utime(wt_anc / "README.md", (old, old))
+
+    # 2) Squash-merged clean old worktree (commit not ancestor of origin/main, but SHA in Gitea merged PRs) -> PRUNED.
+    wt_sq = wt_root / "t_squashed"
+    _git(repo, "worktree", "add", "-b", "wt/t_squashed", str(wt_sq), "main")
+    (wt_sq / "squashed.txt").write_text("done\n", encoding="utf-8")
+    _git(wt_sq, "add", "squashed.txt")
+    _git(wt_sq, "commit", "-m", "feat: squashed")
+    sq_sha = _git(wt_sq, "rev-parse", "HEAD")
+    os.utime(wt_sq, (old, old))
+    os.utime(wt_sq / "squashed.txt", (old, old))
+    os.utime(wt_sq / "README.md", (old, old))
+
+    # 3) Dirty merged worktree -> KEPT.
+    wt_dirty = wt_root / "t_dirty"
+    _git(repo, "worktree", "add", "-b", "wt/t_dirty", str(wt_dirty), "main")
+    (wt_dirty / "untracked.txt").write_text("wip\n", encoding="utf-8")
+    os.utime(wt_dirty, (old, old))
+    os.utime(wt_dirty / "untracked.txt", (old, old))
+    os.utime(wt_dirty / "README.md", (old, old))
+
+    # 4) Active in Rex -> KEPT.
+    wt_rex = wt_root / "t_active"
+    _git(repo, "worktree", "add", "-b", "wt/t_active", str(wt_rex), "main")
+    os.utime(wt_rex, (old, old))
+    os.utime(wt_rex / "README.md", (old, old))
+
+    # 5) Fresh (< 2h) merged worktree -> KEPT.
+    wt_fresh = wt_root / "t_fresh"
+    _git(repo, "worktree", "add", "-b", "wt/t_fresh", str(wt_fresh), "main")
+    os.utime(wt_fresh, (fresh, fresh))
+    os.utime(wt_fresh / "README.md", (fresh, fresh))
+
+    # 6) Unmerged clean old worktree -> KEPT.
+    wt_unmerged = wt_root / "t_unmerged"
+    _git(repo, "worktree", "add", "-b", "wt/t_unmerged", str(wt_unmerged), "main")
+    (wt_unmerged / "wip.txt").write_text("wip\n", encoding="utf-8")
+    _git(wt_unmerged, "add", "wip.txt")
+    _git(wt_unmerged, "commit", "-m", "feat: unmerged")
+    os.utime(wt_unmerged, (old, old))
+    os.utime(wt_unmerged / "wip.txt", (old, old))
+    os.utime(wt_unmerged / "README.md", (old, old))
+
+    found_dirs = disk_watch.discover_local_worktree_dirs(repos_dir, repos_dir / ".worktrees")
+    assert wt_root in found_dirs
+
+    pruned = disk_watch.prune_merged_worktrees(
+        found_dirs,
+        active_rex_blob="session t_active",
+        active_ps_blob="",
+        min_prune_hours=2.0,
+        now_ts=now,
+        merged_shas_fetcher=lambda slug: {sq_sha} if slug == "pperanich/ferro" else set(),
+        fetch_origin=False,
+    )
+    assert [(p["worktree"], p["reason"]) for p in pruned] == [
+        ("t_ancestor", "ancestor-of-origin/main"),
+        ("t_squashed", "merged-pr-head-sha"),
+    ]
+    assert not wt_anc.exists()
+    assert not wt_sq.exists()
+    assert wt_dirty.is_dir()
+    assert wt_rex.is_dir()
+    assert wt_fresh.is_dir()
+    assert wt_unmerged.is_dir()

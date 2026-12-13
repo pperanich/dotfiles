@@ -9,14 +9,18 @@ from typing import Any
 if __package__:
     from .fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
     from .fleet_policy.merge_tool import (
+        INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
+        handle_gitea_inspect_pr,
         handle_gitea_queue_integration_merge,
         is_merge_allowed_for_active_profile,
     )
 else:
     from fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
     from fleet_policy.merge_tool import (
+        INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
+        handle_gitea_inspect_pr,
         handle_gitea_queue_integration_merge,
         is_merge_allowed_for_active_profile,
     )
@@ -52,6 +56,13 @@ def register(ctx: Any) -> None:
     _register_section_idempotent(ctx, "fleet-policy.common", _common)
     _register_section_idempotent(ctx, "fleet-policy.role", _role)
 
+    ctx.register_tool(
+        name="gitea_inspect_pr",
+        toolset="fleet_merge",
+        schema=INSPECT_PR_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_gitea_inspect_pr(params),
+        check_fn=is_merge_allowed_for_active_profile,
+    )
     ctx.register_tool(
         name="gitea_queue_integration_merge",
         toolset="fleet_merge",

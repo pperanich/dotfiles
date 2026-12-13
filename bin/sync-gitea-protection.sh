@@ -104,6 +104,23 @@ ensure_branch_protection() {
 	fi
 }
 
+remove_branch_protection() {
+	local repo="$1"
+	local branch="$2"
+	local existing_status
+	existing_status="$(api_status "/repos/${OWNER}/${repo}/branch_protections/${branch}")"
+
+	if [ "$existing_status" != "200" ]; then
+		return 0
+	fi
+	if [ "$APPLY" -eq 0 ]; then
+		echo "  [plan] DELETE obsolete branch protection ${OWNER}/${repo}:${branch}"
+		return 0
+	fi
+	api DELETE "/repos/${OWNER}/${repo}/branch_protections/${branch}" >/dev/null
+	echo "  [ok] deleted obsolete branch protection ${OWNER}/${repo}:${branch}"
+}
+
 ensure_tag_protection() {
 	local repo="$1"
 	local existing_json existing_id payload
@@ -143,22 +160,55 @@ for repo in "${REPOS[@]}"; do
 		echo "  [ok] ensured collaborator ${BOT_USER} (write)"
 	fi
 
-	main_payload="$(jq -nc \
-		--arg branch "main" \
-		--arg admin "$ADMIN_USER" \
-		'{
-      branch_name: $branch,
-      rule_name: $branch,
-      enable_push: true,
-      enable_push_whitelist: true,
-      push_whitelist_usernames: [$admin],
-      enable_force_push: false,
-      enable_merge_whitelist: true,
-      merge_whitelist_usernames: [$admin],
-      block_on_rejected_reviews: true,
-      dismiss_stale_approvals: true
-    }')"
-	ensure_branch_protection "$repo" "main" "$main_payload"
+	main_status_context=""
+	case "$repo" in
+	ferro) main_status_context="Spec & Rust Conformance / conformance (pull_request)" ;;
+	feed-me) main_status_context="CI / Presubmit (pull_request)" ;;
+	fuji-recipe-lab) main_status_context="CI / Rust Workspace, Lint & Codegen (pull_request)" ;;
+	passage) main_status_context="CI / check (pull_request)" ;;
+	esac
+
+	if [ -n "$main_status_context" ]; then
+		main_payload="$(jq -nc \
+			--arg branch "main" \
+			--arg admin "$ADMIN_USER" \
+			--arg bot "$BOT_USER" \
+			--arg ctx "$main_status_context" \
+			'{
+        branch_name: $branch,
+        rule_name: $branch,
+        enable_push: true,
+        enable_push_whitelist: true,
+        push_whitelist_usernames: [$admin],
+        enable_force_push: false,
+        enable_merge_whitelist: true,
+        merge_whitelist_usernames: [$admin, $bot],
+        enable_status_check: true,
+        status_check_contexts: [$ctx],
+        block_on_outdated_branch: false,
+        block_on_rejected_reviews: true,
+        dismiss_stale_approvals: true
+      }')"
+		ensure_branch_protection "$repo" "main" "$main_payload"
+		remove_branch_protection "$repo" "dev"
+	else
+		main_payload="$(jq -nc \
+			--arg branch "main" \
+			--arg admin "$ADMIN_USER" \
+			'{
+        branch_name: $branch,
+        rule_name: $branch,
+        enable_push: true,
+        enable_push_whitelist: true,
+        push_whitelist_usernames: [$admin],
+        enable_force_push: false,
+        enable_merge_whitelist: true,
+        merge_whitelist_usernames: [$admin],
+        block_on_rejected_reviews: true,
+        dismiss_stale_approvals: true
+      }')"
+		ensure_branch_protection "$repo" "main" "$main_payload"
+	fi
 
 	if [ "$(api_status "/repos/${OWNER}/${repo}/branches/master")" = "200" ]; then
 		master_payload="$(jq -nc \
@@ -177,38 +227,6 @@ for repo in "${REPOS[@]}"; do
         dismiss_stale_approvals: true
       }')"
 		ensure_branch_protection "$repo" "master" "$master_payload"
-	fi
-
-	dev_status_context=""
-	case "$repo" in
-	ferro) dev_status_context="Spec & Rust Conformance / conformance (pull_request)" ;;
-	feed-me) dev_status_context="CI / Presubmit (pull_request)" ;;
-	fuji-recipe-lab) dev_status_context="CI / Rust Workspace, Lint & Codegen (pull_request)" ;;
-	passage) dev_status_context="CI / check (pull_request)" ;;
-	esac
-
-	if [ -n "$dev_status_context" ]; then
-		dev_payload="$(jq -nc \
-			--arg branch "dev" \
-			--arg admin "$ADMIN_USER" \
-			--arg bot "$BOT_USER" \
-			--arg ctx "$dev_status_context" \
-			'{
-        branch_name: $branch,
-        rule_name: $branch,
-        enable_push: true,
-        enable_push_whitelist: true,
-        push_whitelist_usernames: [$admin],
-        enable_force_push: false,
-        enable_merge_whitelist: true,
-        merge_whitelist_usernames: [$admin, $bot],
-        enable_status_check: true,
-        status_check_contexts: [$ctx],
-        block_on_outdated_branch: false,
-        block_on_rejected_reviews: true,
-        dismiss_stale_approvals: true
-      }')"
-		ensure_branch_protection "$repo" "dev" "$dev_payload"
 	fi
 
 	ensure_tag_protection "$repo"

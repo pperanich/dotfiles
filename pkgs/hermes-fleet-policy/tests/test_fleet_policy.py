@@ -17,8 +17,9 @@ if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
 from fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section  # noqa: E402
-from fleet_policy.merge_runner import run_merge  # noqa: E402
+from fleet_policy.merge_runner import inspect_pr, run_merge  # noqa: E402
 from fleet_policy.merge_tool import (  # noqa: E402
+    handle_gitea_inspect_pr,
     handle_gitea_queue_integration_merge,
     is_merge_allowed_for_active_profile,
 )
@@ -41,7 +42,7 @@ def _write_policies(tmp_path: Path) -> Path:
     pdir = tmp_path / "policies"
     pdir.mkdir()
     (pdir / "all-bots.md").write_text("# Common Rules\nZero em dashes.", encoding="utf-8")
-    (pdir / "orchestrator.md").write_text("# Orchestrator Rules\nRebase onto origin/dev.", encoding="utf-8")
+    (pdir / "orchestrator.md").write_text("# Orchestrator Rules\nRebase onto origin/main.", encoding="utf-8")
     (pdir / "critic-review.md").write_text("# Critic Rules\nRequire RED/GREEN proof.", encoding="utf-8")
     (pdir / "roles.yaml").write_text(
         "\n".join(
@@ -67,7 +68,7 @@ def test_role_routing_and_live_reload(tmp_path: Path) -> None:
 
     assert "Common Rules" in (render_common_section({"profile_name": "personal"}, policies_dir=pdir) or "")
     assert render_role_section({"profile_name": "personal"}, policies_dir=pdir) is None
-    assert "Rebase onto origin/dev" in (render_role_section({"profile_name": "ferro"}, policies_dir=pdir) or "")
+    assert "Rebase onto origin/main" in (render_role_section({"profile_name": "ferro"}, policies_dir=pdir) or "")
     assert "RED/GREEN" in (render_role_section({"profile_name": "critic"}, policies_dir=pdir) or "")
 
     # Editing the single policy file updates the next render with zero reload/restart.
@@ -113,6 +114,7 @@ def test_multiplex_idempotent_registration(tmp_path: Path) -> None:
     assert sorted(sections.keys()) == ["fleet-policy.common", "fleet-policy.role"]
     assert sections["fleet-policy.role"]({"profile_name": "ferro"}).startswith("# Orchestrator Rules")
     assert sections["fleet-policy.role"]({"profile_name": "personal"}) == ""
+    assert ("gitea_inspect_pr", "fleet_merge") in tools
     assert ("gitea_queue_integration_merge", "fleet_merge") in tools
 
 
@@ -132,7 +134,7 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
         *,
         title: str | None = None,
         message: str | None = None,
-        allowed_branches: tuple[str, ...] = ("dev",),
+        allowed_branches: tuple[str, ...] = ("main",),
     ) -> dict[str, Any]:
         called.append(
             {
@@ -156,18 +158,37 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
     assert denied["ok"] is False
     assert called == []
 
-    # Critic profile with allow_integration_merge: true succeeds cleanly.
+    # Missing allowed_integration_repos fails closed even when allow_integration_merge is true.
+    bare_critic_home = tmp_path / "bare-critic"
+    bare_critic_home.mkdir()
+    (bare_critic_home / "config.yaml").write_text(
+        "plugins:\n  enabled: [fleet-policy]\n  entries:\n    fleet-policy:\n      settings:\n"
+        "        allow_integration_merge: true\n",
+        encoding="utf-8",
+    )
+    no_allowlist = json.loads(
+        handle_gitea_queue_integration_merge(
+            {"repo": "pperanich/ferro", "pr_number": 2, "head_sha": "41afecf"},
+            hermes_home=bare_critic_home,
+            merge_fn=fake_merge,
+        )
+    )
+    assert no_allowlist["ok"] is False
+    assert called == []
+
+    # Critic profile with explicit allowlist succeeds for allowlisted repos and still blocks dotfiles.
     critic_home = tmp_path / "critic"
     critic_home.mkdir()
     (critic_home / "config.yaml").write_text(
         "plugins:\n  enabled: [fleet-policy]\n  entries:\n    fleet-policy:\n      settings:\n"
         "        allow_integration_merge: true\n"
-        "        allowed_integration_repos: [pperanich/ferro]\n",
+        "        allowed_integration_branches: [main]\n"
+        "        allowed_integration_repos: [pperanich/ferro, pperanich/dotfiles]\n",
         encoding="utf-8",
     )
     assert is_merge_allowed_for_active_profile(hermes_home=critic_home)
 
-    # Disallowed repo rejected before invoking merge_fn.
+    # Hard-denied dotfiles is rejected even if misconfigured into allowed_integration_repos.
     bad_repo = json.loads(
         handle_gitea_queue_integration_merge(
             {"repo": "pperanich/dotfiles", "pr_number": 2, "head_sha": "41afecf"},
@@ -176,6 +197,17 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
         )
     )
     assert bad_repo["ok"] is False
+    assert called == []
+
+    # Non-allowlisted repo is rejected before invoking merge_fn.
+    unlisted_repo = json.loads(
+        handle_gitea_queue_integration_merge(
+            {"repo": "pperanich/hermes-wiki", "pr_number": 2, "head_sha": "41afecf"},
+            hermes_home=critic_home,
+            merge_fn=fake_merge,
+        )
+    )
+    assert unlisted_repo["ok"] is False
     assert called == []
 
     # Bad SHA rejected before invoking merge_fn.
@@ -217,19 +249,42 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
             "head_sha": "41afecfe88c76e4bf9a0387c97ae808dbaf92751",
             "title": None,
             "message": None,
-            "allowed_branches": ("dev",),
+            "allowed_branches": ("main",),
         }
     ]
+
+    # Read-only gitea_inspect_pr fails closed for non-critic profiles and allows dotfiles inspection for critic.
+    denied_inspect = json.loads(
+        handle_gitea_inspect_pr({"repo": "pperanich/dotfiles", "pr_number": 2}, hermes_home=ferro_home)
+    )
+    assert denied_inspect["ok"] is False
+
+    inspected: list[tuple[str, int, int]] = []
+    ok_inspect = json.loads(
+        handle_gitea_inspect_pr(
+            {"repo": "pperanich/dotfiles", "pr_number": 5, "max_diff_chars": 4000},
+            hermes_home=critic_home,
+            inspect_fn=lambda r, n, *, max_diff_chars: inspected.append((r, n, max_diff_chars)) or {"ok": True, "repo": r},
+        )
+    )
+    assert ok_inspect["ok"] is True
+    assert inspected == [("pperanich/dotfiles", 5, 4000)]
 
 
 def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     full_sha = "41afecfe88c76e4bf9a0387c97ae808dbaf92751"
     pr_payload: dict[str, Any] = {
         "number": 2,
+        "title": "fix(visuals): clean",
+        "body": "Verified live.",
         "state": "open",
         "draft": False,
-        "base": {"ref": "dev"},
-        "head": {"sha": full_sha},
+        "merged": False,
+        "mergeable": True,
+        "user": {"login": "hermes-bot"},
+        "base": {"ref": "main"},
+        "head": {"ref": "fix/clean", "sha": full_sha},
+        "html_url": "https://gitea.example/pperanich/ferro/pulls/2",
     }
     posts: list[tuple[str, str, dict[str, Any]]] = []
     next_post_code = {"status": 201}
@@ -239,10 +294,25 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
             pass
 
         def do_GET(self) -> None:
+            if self.path.endswith(".diff"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"diff --git a/a.rs b/a.rs\n+fn ok() {}\n")
+                return
+            if self.path.endswith("/files"):
+                payload: Any = [{"filename": "a.rs", "status": "modified", "additions": 1, "deletions": 0}]
+            elif self.path.endswith("/status"):
+                payload = {
+                    "state": "success",
+                    "statuses": [{"context": "Spec & Rust Conformance / conformance (pull_request)", "status": "success", "description": "ok"}],
+                }
+            else:
+                payload = pr_payload
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps(pr_payload).encode("utf-8"))
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
@@ -266,9 +336,20 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
         monkeypatch.setenv("HERMES_GITEA_TOKEN_FILE", str(tok_file))
         monkeypatch.delenv("HERMES_GITEA_TOKEN", raising=False)
 
-        # Open non-draft dev PR matching short SHA queues merge with full head_commit_id.
+        # Read-only inspect_pr returns metadata, files, bounded diff, and CI status.
+        insp = inspect_pr("pperanich/ferro", 2)
+        assert insp["ok"] is True
+        assert insp["base_branch"] == "main"
+        assert insp["head_branch"] == "fix/clean"
+        assert insp["head_sha"] == full_sha
+        assert insp["ci_state"] == "success"
+        assert insp["files"][0]["filename"] == "a.rs"
+        assert "+fn ok()" in insp["diff"]
+
+        # Open non-draft main PR matching short SHA queues merge with full head_commit_id.
         r201 = run_merge("pperanich/ferro", 2, "41afecf", title="fix(visuals): clean")
         assert r201["ok"] is True and r201["status"] == "queued_for_ci"
+        assert r201["base_branch"] == "main"
         assert posts[-1][0] == "/api/v1/repos/pperanich/ferro/pulls/2/merge"
         assert posts[-1][1] == "token pat_direct_test"
         assert posts[-1][2]["Do"] == "squash"
@@ -288,14 +369,19 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
 
         post_count = len(posts)
 
-        # Target branch main is always rejected before POST /merge, even if listed in allowed_branches.
-        pr_payload["base"] = {"ref": "main"}
-        rmain = run_merge("pperanich/ferro", 2, full_sha, allowed_branches=("main", "dev"))
-        assert rmain["ok"] is False and rmain["status"] == "rejected"
+        # Hard-denied pperanich/dotfiles is always rejected before POST /merge.
+        rdot = run_merge("pperanich/dotfiles", 2, full_sha, allowed_branches=("main",))
+        assert rdot["ok"] is False and rdot["status"] == "rejected"
+        assert len(posts) == post_count
+
+        # Disallowed base branch is rejected before POST /merge.
+        pr_payload["base"] = {"ref": "release"}
+        rrel = run_merge("pperanich/ferro", 2, full_sha, allowed_branches=("main",))
+        assert rrel["ok"] is False and rrel["status"] == "rejected"
         assert len(posts) == post_count
 
         # Draft PR is rejected before POST /merge.
-        pr_payload["base"] = {"ref": "dev"}
+        pr_payload["base"] = {"ref": "main"}
         pr_payload["draft"] = True
         rdraft = run_merge("pperanich/ferro", 2, full_sha)
         assert rdraft["ok"] is False and rdraft["status"] == "rejected"

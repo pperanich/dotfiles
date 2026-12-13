@@ -1,4 +1,4 @@
-"""Stdlib HTTPS runner queuing a guarded Gitea integration branch squash-merge."""
+"""Stdlib HTTPS runner for read-only PR inspection and guarded Gitea squash auto-merges."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-FORBIDDEN_TARGET_BRANCHES = frozenset({"main", "master"})
-DEFAULT_ALLOWED_BRANCHES: tuple[str, ...] = ("dev",)
+DENIED_REPOS = frozenset({"pperanich/dotfiles"})
+DEFAULT_ALLOWED_BRANCHES: tuple[str, ...] = ("main",)
+DEFAULT_MAX_DIFF_CHARS = 32_000
 
 
 def _load_token(env: Mapping[str, str]) -> str:
@@ -28,14 +29,160 @@ def _load_token(env: Mapping[str, str]) -> str:
     return env.get("HERMES_GITEA_TOKEN", "").strip()
 
 
-def _headers(token: str, *, content_type: str | None = None) -> dict[str, str]:
+def _headers(token: str, *, accept: str = "application/json", content_type: str | None = None) -> dict[str, str]:
     headers = {
         "Authorization": f"token {token}",
-        "Accept": "application/json",
+        "Accept": accept,
     }
     if content_type:
         headers["Content-Type"] = content_type
     return headers
+
+
+def _get_json(url: str, token: str, ctx: ssl.SSLContext, *, timeout: int = 20, max_bytes: int = 262_144) -> Any:
+    req = urllib.request.Request(url, headers=_headers(token))
+    with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
+        return json.loads(resp.read(max_bytes).decode("utf-8", errors="replace"))
+
+
+def _get_text(
+    url: str,
+    token: str,
+    ctx: ssl.SSLContext,
+    *,
+    accept: str = "text/plain",
+    timeout: int = 20,
+    max_bytes: int = 131_072,
+) -> str:
+    req = urllib.request.Request(url, headers=_headers(token, accept=accept))
+    with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
+        return resp.read(max_bytes).decode("utf-8", errors="replace")
+
+
+def inspect_pr(
+    repo: str,
+    pr_number: int,
+    *,
+    max_diff_chars: int = DEFAULT_MAX_DIFF_CHARS,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Fetch read-only Gitea PR metadata, changed files, bounded diff, and CI status."""
+    source = os.environ if env is None else env
+    base_url = source.get("HERMES_GITEA_URL", "").strip().rstrip("/")
+    token = _load_token(source)
+    if not base_url or not token:
+        return {
+            "ok": False,
+            "status": "error",
+            "error": "HERMES_GITEA_URL or HERMES_GITEA_TOKEN_FILE/HERMES_GITEA_TOKEN missing",
+        }
+
+    ctx = ssl.create_default_context()
+    pr_url = f"{base_url}/api/v1/repos/{repo}/pulls/{pr_number}"
+    try:
+        pr_data = _get_json(pr_url, token, ctx)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
+        return {
+            "ok": False,
+            "status": "rejected",
+            "http_status": int(exc.code),
+            "repo": repo,
+            "pr_number": pr_number,
+            "error": f"PR lookup failed: {err_body[:400] or f'HTTP {exc.code}'}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "pr_number": pr_number,
+            "error": f"PR lookup failed: {str(exc)[:400]}",
+        }
+
+    if not isinstance(pr_data, dict):
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "pr_number": pr_number,
+            "error": "PR lookup returned unexpected payload",
+        }
+
+    head_info = pr_data.get("head") if isinstance(pr_data.get("head"), dict) else {}
+    base_info = pr_data.get("base") if isinstance(pr_data.get("base"), dict) else {}
+    user_info = pr_data.get("user") if isinstance(pr_data.get("user"), dict) else {}
+    head_sha = str(head_info.get("sha") or "").strip()
+
+    files_out: list[dict[str, Any]] = []
+    try:
+        raw_files = _get_json(f"{pr_url}/files", token, ctx)
+        if isinstance(raw_files, list):
+            for entry in raw_files[:100]:
+                if isinstance(entry, dict):
+                    files_out.append(
+                        {
+                            "filename": entry.get("filename"),
+                            "status": entry.get("status"),
+                            "additions": entry.get("additions"),
+                            "deletions": entry.get("deletions"),
+                        }
+                    )
+    except Exception:
+        files_out = []
+
+    diff_text = ""
+    diff_truncated = False
+    try:
+        raw_diff = _get_text(f"{pr_url}.diff", token, ctx, max_bytes=max(max_diff_chars * 2, 65_536))
+        if len(raw_diff) > max_diff_chars:
+            diff_text = raw_diff[:max_diff_chars] + f"\n... [diff truncated at {max_diff_chars} chars]"
+            diff_truncated = True
+        else:
+            diff_text = raw_diff
+    except Exception:
+        diff_text = ""
+
+    ci_state = "unknown"
+    statuses_out: list[dict[str, Any]] = []
+    if head_sha:
+        try:
+            raw_status = _get_json(f"{base_url}/api/v1/repos/{repo}/commits/{head_sha}/status", token, ctx)
+            if isinstance(raw_status, dict):
+                ci_state = str(raw_status.get("state") or "unknown")
+                for st in (raw_status.get("statuses") or [])[:30]:
+                    if isinstance(st, dict):
+                        statuses_out.append(
+                            {
+                                "context": st.get("context"),
+                                "status": st.get("status"),
+                                "description": st.get("description"),
+                            }
+                        )
+        except Exception:
+            ci_state = "unknown"
+
+    return {
+        "ok": True,
+        "repo": repo,
+        "pr_number": pr_number,
+        "html_url": pr_data.get("html_url"),
+        "title": pr_data.get("title"),
+        "state": pr_data.get("state"),
+        "draft": bool(pr_data.get("draft")),
+        "merged": bool(pr_data.get("merged")),
+        "mergeable": pr_data.get("mergeable"),
+        "author": user_info.get("login"),
+        "base_branch": str(base_info.get("ref") or "").strip(),
+        "head_branch": str(head_info.get("ref") or "").strip(),
+        "head_sha": head_sha,
+        "body": str(pr_data.get("body") or "")[:4000],
+        "ci_state": ci_state,
+        "statuses": statuses_out,
+        "files": files_out,
+        "diff": diff_text,
+        "diff_truncated": diff_truncated,
+    }
 
 
 def _sha_matches(actual_sha: str, expected_sha: str) -> bool:
@@ -68,9 +215,17 @@ def run_merge(
             "error": "HERMES_GITEA_URL or HERMES_GITEA_TOKEN_FILE/HERMES_GITEA_TOKEN missing",
         }
 
-    effective_allowed = {
-        b.strip() for b in allowed_branches if isinstance(b, str) and b.strip()
-    } - FORBIDDEN_TARGET_BRANCHES
+    if repo.strip().lower() in DENIED_REPOS:
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": head_sha,
+            "error": f"repo {repo!r} is permanently excluded from automated merge",
+        }
+
+    effective_allowed = {b.strip() for b in allowed_branches if isinstance(b, str) and b.strip()}
     if not effective_allowed:
         return {
             "ok": False,
@@ -78,7 +233,7 @@ def run_merge(
             "repo": repo,
             "pr_number": pr_number,
             "head_sha": head_sha,
-            "error": "no allowed non-main integration branches configured",
+            "error": "no allowed merge target branches configured",
         }
 
     ctx = ssl.create_default_context()
@@ -140,14 +295,14 @@ def run_merge(
         }
 
     base_ref = str((pr_data.get("base") or {}).get("ref") or "").strip()
-    if base_ref in FORBIDDEN_TARGET_BRANCHES or base_ref not in effective_allowed:
+    if base_ref not in effective_allowed:
         return {
             "ok": False,
             "status": "rejected",
             "repo": repo,
             "pr_number": pr_number,
             "head_sha": head_sha,
-            "error": f"target branch {base_ref!r} is not an allowed integration branch",
+            "error": f"target branch {base_ref!r} is not an allowed merge target",
         }
 
     actual_head_sha = str((pr_data.get("head") or {}).get("sha") or "").strip()
@@ -230,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         dest="allowed_branches",
         default=None,
-        help="Allowed integration base branch (repeatable; defaults to dev; main/master always rejected).",
+        help="Allowed merge target branch (repeatable; defaults to main; dotfiles always rejected).",
     )
     args = parser.parse_args(argv)
     branches = tuple(args.allowed_branches) if args.allowed_branches else DEFAULT_ALLOWED_BRANCHES

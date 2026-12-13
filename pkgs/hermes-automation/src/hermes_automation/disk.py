@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ MIB = 1024**2
 KIB = 1024
 
 _IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build"})
+_ORIGIN_SLUG_RE = re.compile(r"(?:://[^/]+/|[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,3 +126,87 @@ def is_cargo_target_dir(target_dir: Path) -> bool:
         or (target_dir / "debug").is_dir()
         or (target_dir / "release").is_dir()
     )
+
+
+def discover_local_worktree_dirs(repos_dir: Path, primary_worktrees_dir: Path) -> list[Path]:
+    """Return existing managed .worktrees directories across top-level and per-repo layouts."""
+    seen: set[Path] = set()
+    roots: list[Path] = []
+
+    def _add(cand: Path) -> None:
+        if not cand.is_dir():
+            return
+        resolved = cand.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            roots.append(cand)
+
+    _add(primary_worktrees_dir)
+    if repos_dir.is_dir():
+        for entry in sorted(repos_dir.iterdir()):
+            if entry.is_dir() and not entry.name.startswith("."):
+                _add(entry / ".worktrees")
+    return roots
+
+
+def worktree_parent_repo(wt: Path) -> Path | None:
+    """Return the main checkout root if *wt* is a linked git worktree, else None."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(wt), "rev-parse", "--git-dir", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return None
+    git_dir = Path(lines[0])
+    common_dir = Path(lines[1])
+    git_dir = (wt / git_dir).resolve() if not git_dir.is_absolute() else git_dir.resolve()
+    common_dir = (wt / common_dir).resolve() if not common_dir.is_absolute() else common_dir.resolve()
+    if git_dir == common_dir:
+        return None
+    return common_dir.parent
+
+
+def worktree_head_sha(wt: Path) -> str | None:
+    """Return the full HEAD commit SHA for a git worktree, or None on error."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(wt), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    sha = proc.stdout.strip()
+    return sha if len(sha) >= 7 else None
+
+
+def repo_origin_slug(repo_dir: Path) -> str | None:
+    """Extract ``owner/name`` from ``origin`` remote URL, or None if unavailable."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout.strip()
+    match = _ORIGIN_SLUG_RE.search(raw)
+    return match.group(1) if match else None

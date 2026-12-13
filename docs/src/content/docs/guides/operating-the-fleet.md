@@ -34,7 +34,7 @@ Always pass `--hostname <host>.pp-ts` for `pp-nas1` and `pp-router1`: Nix-launch
 
 On `pp-ms1`, stick to `deploy .#pp-ms1` once bootstrapped rather than interleaving `nh darwin switch`: `deploy-rs` rollbacks expect the previous generation in `/nix/var/nix/profiles/system` to contain its `deploy-rs-activate` wrapper. Homebrew `onActivation.{autoUpdate,upgrade}` is off on `pp-ms1` so deploys stay fast and non-interactive (new formulae/casks still install; run `brew upgrade` manually when desired).
 
-Before running `deploy .#pp-ms1`, check that no Hermes Kanban cards are actively `running` (or temporarily set `kanban.max_in_progress: 0` in `~hermes/.hermes/config.yaml` and let in-flight cards finish): activating `pp-ms1` reloads `ai.hermes.gateway`, which interrupts running Kanban orchestrators (`exit 130`) even though Rex worker panes survive and can trip `failure_limit = 2`.
+Before running `deploy .#pp-ms1`, check that no Hermes Kanban cards are actively `running` (or temporarily set `kanban.max_spawn: 0` in `~hermes/.hermes/config.yaml`, let in-flight cards finish, then restore `max_spawn: 2` after deploy): activating `pp-ms1` reloads `ai.hermes.gateway`, which interrupts running Kanban orchestrators (`exit 130`) even though Rex worker panes survive and can trip `failure_limit = 2`.
 
 :::note[Admin Mac Capabilities (`pp-ml1` vs `pp-ms1`)]
 

@@ -126,6 +126,17 @@ def parse_verdict(review_text: str) -> str:
     return "COMMENT"
 
 
+def _extract_error_detail(stdout: str, stderr: str, *, max_chars: int = 400) -> str:
+    """Return the most diagnostic error tail, avoiding the echoed Query prompt prefix."""
+    err_text = stderr.strip()
+    if err_text:
+        return err_text[-max_chars:]
+    out_text = stdout.strip()
+    if not out_text:
+        return "(no output)"
+    return out_text[-max_chars:]
+
+
 def invoke_critic(prompt: str, hermes_root: Path, *, max_turns: int = DEFAULT_MAX_TURNS) -> str:
     env = dict(os.environ)
     env["HERMES_HOME"] = str(hermes_root)
@@ -140,7 +151,7 @@ def invoke_critic(prompt: str, hermes_root: Path, *, max_turns: int = DEFAULT_MA
         check=False,
     )
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()[:400]
+        detail = _extract_error_detail(proc.stdout, proc.stderr)
         raise RuntimeError(f"critic exit {proc.returncode}: {detail}")
     reply = extract_hermes_reply(proc.stdout)
     if not reply:

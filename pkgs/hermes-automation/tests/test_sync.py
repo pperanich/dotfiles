@@ -16,8 +16,16 @@ from hermes_automation.sync import reconciler
 
 def test_packaged_catalog_loads_and_validates() -> None:
     catalog = cat_mod.load_catalog()
-    assert len(catalog.jobs) == 17
+    assert len(catalog.jobs) == 18
     assert len(catalog.webhooks) == 6
+    by_key = {j.key: j for j in catalog.jobs}
+    assert by_key[("critic", "gitea-pr-critic")].enabled is False
+    assert by_key[("critic", "gitea-pr-critic")].paused_reason is not None
+    assert by_key[("personal", "gmail-hermes-triage")].reasoning_effort == "low"
+    assert by_key[("personal", "gmail-hermes-triage")].schedule == "0 7-22 * * *"
+    assert by_key[("personal", "dot-proactive-scan")].schedule == "15 9,14,19 * * *"
+    assert by_key[("personal", "dot-proactive-scan")].script == "dot-context.py"
+    assert by_key[("personal", "dot-proactive-scan")].reasoning_effort == "medium"
     assert {w.name for w in catalog.webhooks} == {
         "gitea",
         "alertmanager",
@@ -235,9 +243,178 @@ def test_new_webhook_requires_secret_and_redacts_display_command(tmp_path: Path)
 
 def test_sync_cli_validate_and_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert sync_cli.main(["validate"]) == 0
-    assert "17 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
+    assert "18 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
 
     assert sync_cli.main(["list", "--profile", "critic"]) == 0
     out = capsys.readouterr().out
     assert "critic/gitea-pr-critic" in out
+    assert "[paused]" in out
     assert "ops/gitea-ci-watch" not in out
+
+
+def test_catalog_validates_reasoning_effort_and_paused_reason() -> None:
+    bad_effort = """
+    [[jobs]]
+    profile = "personal"
+    name = "triage"
+    schedule = "0 9 * * *"
+    deliver = "bot-chat:personal"
+    reasoning_effort = "turbo"
+    """
+    with pytest.raises(cat_mod.CatalogValidationError, match="invalid reasoning_effort"):
+        cat_mod.parse_catalog_toml(bad_effort)
+
+    bad_pause = """
+    [[jobs]]
+    profile = "critic"
+    name = "gitea-pr-critic"
+    schedule = "*/5 * * * *"
+    deliver = "bot-chat:critic"
+    paused_reason = "should require enabled=false"
+    """
+    with pytest.raises(cat_mod.CatalogValidationError, match="paused_reason requires enabled=false"):
+        cat_mod.parse_catalog_toml(bad_pause)
+
+
+def test_reconcile_paused_state_and_reasoning_effort(tmp_path: Path) -> None:
+    spec_toml = """
+    [defaults]
+    timezone = "America/New_York"
+
+    [[jobs]]
+    profile = "critic"
+    name = "gitea-pr-critic"
+    schedule = "*/5 * * * *"
+    deliver = "bot-chat:critic"
+    script = "gitea-pr-critic.py"
+    no_agent = true
+    enabled = false
+    paused_reason = "Conserve usage"
+    prompt = "Critic"
+
+    [[jobs]]
+    profile = "personal"
+    name = "gmail-triage"
+    schedule = "0 7-22 * * *"
+    deliver = "bot-chat:personal"
+    reasoning_effort = "low"
+    prompt = "Fast path."
+    """
+    catalog = cat_mod.parse_catalog_toml(spec_toml)
+
+    # Missing live jobs: create passes --paused, --paused-reason, and --reasoning-effort.
+    actions_create, _ = reconciler.reconcile(catalog, tmp_path, apply=False)
+    by_target = {a.target: a for a in actions_create}
+    critic_cmd = by_target["critic/gitea-pr-critic"].command
+    assert "--paused" in critic_cmd
+    assert "--paused-reason" in critic_cmd
+    assert "Conserve usage" in critic_cmd
+    gmail_cmd = by_target["personal/gmail-triage"].command
+    assert "--reasoning-effort" in gmail_cmd
+    assert "low" in gmail_cmd
+
+    # Existing live jobs: simultaneous field drift + enabled True -> False emits edit then pause.
+    critic_jobs = tmp_path / "profiles" / "critic" / "cron" / "jobs.json"
+    critic_jobs.parent.mkdir(parents=True)
+    critic_jobs.write_text(
+        json.dumps(
+            {
+                "jobs": [
+                    {
+                        "id": "job-critic",
+                        "name": "gitea-pr-critic",
+                        "schedule": {"expr": "*/5 * * * *"},
+                        "timezone": "America/New_York",
+                        "deliver": "bot-chat:critic",
+                        "script": "gitea-pr-critic.py",
+                        "no_agent": True,
+                        "enabled": True,
+                        "state": "scheduled",
+                        "prompt": "Old prompt",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    personal_jobs = tmp_path / "profiles" / "personal" / "cron" / "jobs.json"
+    personal_jobs.parent.mkdir(parents=True)
+    personal_jobs.write_text(
+        json.dumps(
+            {
+                "jobs": [
+                    {
+                        "id": "job-gmail",
+                        "name": "gmail-triage",
+                        "schedule": {"expr": "*/30 * * * *"},
+                        "timezone": "America/New_York",
+                        "deliver": "bot-chat:personal",
+                        "enabled": True,
+                        "state": "scheduled",
+                        "prompt": "Fast path.",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    executed: list[list[str]] = []
+
+    def fake_runner(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        executed.append(list(cmd))
+        return subprocess.CompletedProcess(list(cmd), 0, stdout="ok", stderr="")
+
+    actions_upd, _ = reconciler.reconcile(catalog, tmp_path, apply=True, runner=fake_runner)
+    by_upd = {a.target: a for a in actions_upd}
+    assert len(by_upd["critic/gitea-pr-critic"].all_commands) == 2
+    assert executed[0][:6] == ["hermes", "-p", "critic", "cron", "edit", "job-critic"]
+    assert executed[1] == ["hermes", "-p", "critic", "cron", "pause", "job-critic"]
+    assert executed[2][:6] == ["hermes", "-p", "personal", "cron", "edit", "job-gmail"]
+    assert "--reasoning-effort" in executed[2]
+
+    # Once live critic is paused and prompt matches, reconciliation is idempotent (ok).
+    critic_jobs.write_text(
+        json.dumps(
+            {
+                "jobs": [
+                    {
+                        "id": "job-critic",
+                        "name": "gitea-pr-critic",
+                        "schedule": {"expr": "*/5 * * * *"},
+                        "timezone": "America/New_York",
+                        "deliver": "bot-chat:critic",
+                        "script": "gitea-pr-critic.py",
+                        "no_agent": True,
+                        "enabled": False,
+                        "state": "paused",
+                        "prompt": "Critic",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    actions_ok, _ = reconciler.reconcile(catalog, tmp_path, apply=False)
+    assert {a.target: a.operation for a in actions_ok}["critic/gitea-pr-critic"] == "ok"
+
+    # Re-enabling a paused job emits cron resume.
+    resumed_catalog = cat_mod.parse_catalog_toml(
+        """
+        [defaults]
+        timezone = "America/New_York"
+
+        [[jobs]]
+        profile = "critic"
+        name = "gitea-pr-critic"
+        schedule = "*/5 * * * *"
+        deliver = "bot-chat:critic"
+        script = "gitea-pr-critic.py"
+        no_agent = true
+        enabled = true
+        prompt = "Critic"
+        """
+    )
+    actions_res, _ = reconciler.reconcile(resumed_catalog, tmp_path, apply=False)
+    assert actions_res[0].operation == "update"
+    assert actions_res[0].all_commands == (("hermes", "-p", "critic", "cron", "resume", "job-critic"),)

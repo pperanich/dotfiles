@@ -290,3 +290,31 @@ def test_gitea_pr_critic_skips_bot_prs_and_throttles_repeat_errors(tmp_path: Pat
     )
     assert posted == [11]
     assert "Reviewed **pperanich/feed-me** PR #11" in out5
+
+
+def test_gitea_pr_critic_error_detail_uses_tail_over_prompt_echo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    long_prompt_echo = (
+        "Query: Perform a fresh-context review\n" + ("x" * 600) + "\nError: max_iterations_reached(3/3)"
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(["hermes"], 1, stdout=long_prompt_echo, stderr=""),
+    )
+    with pytest.raises(RuntimeError, match=r"max_iterations_reached\(3/3\)") as exc_info:
+        critic.invoke_critic("review PR", tmp_path)
+    assert "Query:" not in str(exc_info.value)
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(
+            ["hermes"], 1, stdout=long_prompt_echo, stderr="fatal: auth expired\n"
+        ),
+    )
+    with pytest.raises(RuntimeError, match="fatal: auth expired"):
+        critic.invoke_critic("review PR", tmp_path)

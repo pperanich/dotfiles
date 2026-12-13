@@ -146,7 +146,7 @@ in
         memory = 8;
         disk = 60;
       };
-      model = "gpt-6.3-astra";
+      model = "gpt-6.2-sol";
       publicUrl = "https://${mkSub "hermes"}";
       username = "operator";
       operatorUsers = [ "pperanich" ];
@@ -173,7 +173,10 @@ in
         };
         gardener."wiki-garden-check.py" =
           "${pkgs.hermes-automation}/share/hermes-scripts/wiki-garden-check.py";
-        personal."morning-context.py" = "${pkgs.hermes-automation}/share/hermes-scripts/morning-context.py";
+        personal = {
+          "dot-context.py" = "${pkgs.hermes-automation}/share/hermes-scripts/dot-context.py";
+          "morning-context.py" = "${pkgs.hermes-automation}/share/hermes-scripts/morning-context.py";
+        };
         critic."gitea-pr-critic.py" = "${pkgs.hermes-automation}/share/hermes-scripts/gitea-pr-critic.py";
       };
       plugins = {

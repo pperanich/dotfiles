@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from hermes_automation.timeutil import parse_timestamp
 
@@ -31,6 +35,13 @@ class PendingApprovalSummary:
     @property
     def total(self) -> int:
         return self.memory + self.skills
+
+
+@dataclass(frozen=True, slots=True)
+class SentCronNotice:
+    timestamp: str
+    job_name: str
+    excerpt: str
 
 
 @contextmanager
@@ -166,3 +177,83 @@ def list_pending_wiki_reviews(wiki_dir: Path) -> list[str]:
     if not review_dir.is_dir():
         return []
     return [p.name for p in sorted(review_dir.glob("*.md")) if p.name != "README.md"]
+
+
+def _extract_cron_response_body(raw_text: str) -> str:
+    if "**Status:** silent (empty output)" in raw_text:
+        return ""
+    for marker in ("\n## Response\n", "\n## Output\n", "\n---\n"):
+        if marker in raw_text:
+            body = raw_text.rsplit(marker, 1)[1].strip()
+            return "" if body == "[SILENT]" else body
+    stripped = raw_text.strip()
+    return "" if stripped == "[SILENT]" else stripped
+
+
+def _load_profile_job_names(state_root: Path, profile: str) -> dict[str, str]:
+    jobs_path = state_root / "profiles" / profile / "cron" / "jobs.json"
+    if not jobs_path.is_file():
+        return {}
+    try:
+        data = json.loads(jobs_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    raw_jobs = data.get("jobs", []) if isinstance(data, dict) else data
+    if not isinstance(raw_jobs, list):
+        return {}
+    return {
+        str(j["id"]): str(j["name"])
+        for j in raw_jobs
+        if isinstance(j, dict) and j.get("id") and j.get("name")
+    }
+
+
+def recent_profile_cron_responses(
+    state_root: Path,
+    profile: str,
+    *,
+    now_ts: float,
+    lookback_days: float = 7.0,
+    limit: int = 12,
+    max_chars: int = 240,
+    tz_name: str = "America/New_York",
+) -> list[SentCronNotice]:
+    """Return recent non-silent cron responses for *profile* to prevent repeat notifications."""
+    out_root = state_root / "profiles" / profile / "cron" / "output"
+    if not out_root.is_dir():
+        return []
+
+    cutoff = now_ts - (lookback_days * 86400.0)
+    job_names = _load_profile_job_names(state_root, profile)
+    tz = ZoneInfo(tz_name)
+    candidates: list[tuple[float, str, Path]] = []
+
+    for job_dir in sorted(out_root.iterdir()):
+        if not job_dir.is_dir():
+            continue
+        job_name = job_names.get(job_dir.name, job_dir.name)
+        for path in job_dir.glob("*.md"):
+            try:
+                mtime = os.stat(path).st_mtime
+            except OSError:
+                continue
+            if mtime >= cutoff:
+                candidates.append((mtime, job_name, path))
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    notices: list[SentCronNotice] = []
+    for mtime, job_name, path in candidates:
+        if len(notices) >= limit:
+            break
+        try:
+            body = _extract_cron_response_body(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        if not body:
+            continue
+        one_line = " ".join(body.split())
+        if len(one_line) > max_chars:
+            one_line = one_line[: max_chars - 3].rstrip() + "..."
+        ts_str = datetime.fromtimestamp(mtime, tz=tz).strftime("%Y-%m-%d %H:%M %Z")
+        notices.append(SentCronNotice(timestamp=ts_str, job_name=job_name, excerpt=one_line))
+    return notices

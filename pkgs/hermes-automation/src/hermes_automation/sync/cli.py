@@ -87,7 +87,13 @@ def _cmd_list(catalog_path: Path | None, profile: str | None) -> int:
     for job in jobs:
         mode = "no-agent" if job.no_agent else ("monitor" if job.monitor_script else "agent")
         src = job.script or job.monitor_script or "-"
-        print(f"  - {job.profile}/{job.name}  [{job.schedule}]  mode={mode}  script={src}")
+        extras: list[str] = []
+        if job.reasoning_effort:
+            extras.append(f"effort={job.reasoning_effort}")
+        if not job.enabled:
+            extras.append("[paused]")
+        suffix = ("  " + "  ".join(extras)) if extras else ""
+        print(f"  - {job.profile}/{job.name}  [{job.schedule}]  mode={mode}  script={src}{suffix}")
 
     print(f"\nManaged webhook routes ({len(hooks)}):")
     for hook in hooks:
@@ -126,8 +132,9 @@ def _cmd_sync(args: argparse.Namespace) -> int:
             print(f"  - {change}")
         if action.detail:
             print(f"  ! {action.detail}")
-        if args.verbose and action.display_command:
-            print("  $ " + " ".join(shlex.quote(part) for part in action.display_command))
+        if args.verbose:
+            for cmd in action.all_display_commands:
+                print("  $ " + " ".join(shlex.quote(part) for part in cmd))
 
     if unmanaged:
         print(f"\nUnmanaged (left untouched): {', '.join(unmanaged)}")

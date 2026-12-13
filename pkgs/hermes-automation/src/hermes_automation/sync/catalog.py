@@ -10,8 +10,11 @@ from typing import Any
 
 VALID_SIGNATURES = frozenset({"generic", "github", "gitlab", "linear"})
 
+VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"})
+
 KNOWN_CRON_SCRIPTS = frozenset(
     {
+        "dot-context.py",
         "gitea-ci-watch.py",
         "gitea-pr-critic.py",
         "gitea-weekly-digest.py",
@@ -42,6 +45,9 @@ class CronJobSpec:
     no_agent: bool = False
     continuity: bool = False
     workdir: str | None = None
+    enabled: bool = True
+    paused_reason: str | None = None
+    reasoning_effort: str | None = None
 
     @property
     def key(self) -> tuple[str, str]:
@@ -98,6 +104,12 @@ class AutomationCatalog:
                 errors.append(f"job {job.profile}/{job.name}: unknown script {job.script!r}")
             if job.monitor_script and job.monitor_script not in KNOWN_CRON_SCRIPTS:
                 errors.append(f"job {job.profile}/{job.name}: unknown monitor_script {job.monitor_script!r}")
+            if job.reasoning_effort is not None and job.reasoning_effort not in VALID_REASONING_EFFORTS:
+                errors.append(
+                    f"job {job.profile}/{job.name}: invalid reasoning_effort {job.reasoning_effort!r}"
+                )
+            if job.paused_reason and job.enabled:
+                errors.append(f"job {job.profile}/{job.name}: paused_reason requires enabled=false")
 
         seen_webhooks: set[str] = set()
         for hook in self.webhooks:
@@ -144,6 +156,9 @@ def parse_catalog_toml(raw_toml: str) -> AutomationCatalog:
                 no_agent=bool(item.get("no_agent", False)),
                 continuity=bool(item.get("continuity", False)),
                 workdir=_opt_str(item.get("workdir")),
+                enabled=bool(item.get("enabled", True)),
+                paused_reason=_opt_str(item.get("paused_reason")),
+                reasoning_effort=_opt_str(item.get("reasoning_effort")),
             )
         )
 

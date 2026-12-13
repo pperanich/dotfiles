@@ -377,6 +377,7 @@ in
           auth.adopt_external_logins = false;
           security.allow_lazy_installs = false;
           browser.auto_local_for_private_urls = false;
+          plugins.auto_apply = false;
           webapp = {
             enabled = true;
             host = "127.0.0.1";
@@ -406,7 +407,7 @@ in
         };
 
         hermesConfig = (pkgs.formats.yaml { }).generate "hermes-config.yaml" (
-          hermesSeedAttrs // managedPolicyAttrs
+          lib.recursiveUpdate hermesSeedAttrs managedPolicyAttrs
         );
         managedPolicyConfig =
           (pkgs.formats.yaml { }).generate "hermes-managed-config.yaml"

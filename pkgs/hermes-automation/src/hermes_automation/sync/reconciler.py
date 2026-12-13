@@ -27,7 +27,21 @@ class SyncAction:
     changes: tuple[str, ...] = ()
     command: tuple[str, ...] = ()
     display_command: tuple[str, ...] = ()
+    extra_commands: tuple[tuple[str, ...], ...] = ()
+    extra_display_commands: tuple[tuple[str, ...], ...] = ()
     detail: str = ""
+
+    @property
+    def all_commands(self) -> tuple[tuple[str, ...], ...]:
+        if not self.command:
+            return self.extra_commands
+        return (self.command, *self.extra_commands)
+
+    @property
+    def all_display_commands(self) -> tuple[tuple[str, ...], ...]:
+        if not self.display_command:
+            return self.extra_display_commands
+        return (self.display_command, *self.extra_display_commands)
 
 
 def _read_profile_jobs(state_root: Path, profile: str) -> list[dict[str, Any]]:
@@ -74,6 +88,10 @@ def _opt_live_str(val: Any) -> str | None:
     return text or None
 
 
+def _live_enabled(live: dict[str, Any]) -> bool:
+    return bool(live.get("enabled", True)) and str(live.get("state") or "") != "paused"
+
+
 def _build_cron_create_cmd(hermes_bin: str, spec: CronJobSpec) -> list[str]:
     cmd = [
         hermes_bin,
@@ -98,6 +116,12 @@ def _build_cron_create_cmd(hermes_bin: str, spec: CronJobSpec) -> list[str]:
         cmd.append("--continuity")
     if spec.workdir:
         cmd.extend(["--workdir", spec.workdir])
+    if spec.reasoning_effort:
+        cmd.extend(["--reasoning-effort", spec.reasoning_effort])
+    if not spec.enabled:
+        cmd.append("--paused")
+        if spec.paused_reason:
+            cmd.extend(["--paused-reason", spec.paused_reason])
     return cmd
 
 
@@ -149,20 +173,37 @@ def plan_job_action(
     if _opt_live_str(live.get("workdir")) != spec.workdir:
         changes.append(f"workdir: {_opt_live_str(live.get('workdir'))!r} -> {spec.workdir!r}")
         edit_cmd.extend(["--workdir", spec.workdir or ""])
+    if _opt_live_str(live.get("reasoning_effort")) != spec.reasoning_effort:
+        changes.append(
+            f"reasoning_effort: {_opt_live_str(live.get('reasoning_effort'))!r} -> {spec.reasoning_effort!r}"
+        )
+        edit_cmd.extend(["--reasoning-effort", spec.reasoning_effort or ""])
     if str(live.get("prompt") or "") != spec.prompt:
         changes.append("prompt updated")
         edit_cmd.extend(["--prompt", spec.prompt])
 
-    if not changes:
+    cmds: list[tuple[str, ...]] = []
+    if len(edit_cmd) > 6:
+        cmds.append(tuple(edit_cmd))
+
+    live_enabled = _live_enabled(live)
+    if live_enabled != spec.enabled:
+        reason_note = f" ({spec.paused_reason})" if (not spec.enabled and spec.paused_reason) else ""
+        changes.append(f"enabled: {live_enabled} -> {spec.enabled}{reason_note}")
+        state_verb = "resume" if spec.enabled else "pause"
+        cmds.append((hermes_bin, "-p", spec.profile, "cron", state_verb, job_id))
+
+    if not cmds:
         return SyncAction(kind="job", target=target, operation="ok")
-    cmd = tuple(edit_cmd)
     return SyncAction(
         kind="job",
         target=target,
         operation="update",
         changes=tuple(changes),
-        command=cmd,
-        display_command=cmd,
+        command=cmds[0],
+        display_command=cmds[0],
+        extra_commands=tuple(cmds[1:]),
+        extra_display_commands=tuple(cmds[1:]),
     )
 
 
@@ -378,10 +419,11 @@ def reconcile(
         live = live_jobs_by_profile.get(spec.profile, {}).get(spec.name)
         action = plan_job_action(spec, live, hermes_bin=hermes_bin)
         if apply and action.operation in {"create", "update"}:
-            proc = runner(action.command)
-            if proc.returncode != 0:
-                detail = (proc.stderr or proc.stdout).strip()[:400]
-                raise SyncError(f"failed {action.operation} {action.target}: {detail}")
+            for cmd in action.all_commands:
+                proc = runner(cmd)
+                if proc.returncode != 0:
+                    detail = (proc.stderr or proc.stdout).strip()[:400]
+                    raise SyncError(f"failed {action.operation} {action.target}: {detail}")
         actions.append(action)
 
     # Reload live job IDs after apply so newly created jobs can bind webhooks in one pass.
@@ -416,10 +458,11 @@ def reconcile(
         if apply and action.operation == "error":
             raise SyncError(f"{action.target}: {action.detail}")
         if apply and action.operation in {"create", "update"}:
-            proc = runner(action.command)
-            if proc.returncode != 0:
-                detail = (proc.stderr or proc.stdout).strip()[:400]
-                raise SyncError(f"failed {action.operation} {action.target}: {detail}")
+            for cmd in action.all_commands:
+                proc = runner(cmd)
+                if proc.returncode != 0:
+                    detail = (proc.stderr or proc.stdout).strip()[:400]
+                    raise SyncError(f"failed {action.operation} {action.target}: {detail}")
         actions.append(action)
 
     return actions, unmanaged

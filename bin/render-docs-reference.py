@@ -477,6 +477,8 @@ def render_fleet_inventory(fleet: dict) -> str:
             svc_cell = "Redirect to apex"
         elif domain == f"home.{fleet.get('publicDomain')}":
             svc_cell = "Homepage dashboard"
+        elif domain == f"share.{fleet.get('publicDomain')}":
+            svc_cell = "Git Pages (Cloudflare Access)"
         else:
             svc_cell = "-"
 

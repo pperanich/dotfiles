@@ -166,6 +166,14 @@ let
       ]
     ) "pp-router1 dedicated Gitea :8444 vhost must listen on LAN and tailnet addresses"
     && lib.assertMsg (
+      routerBackupEval.config.my.cloudflareAccess.enable
+      &&
+        routerBackupEval.config.my.cloudflareTunnel.ingress."share.prestonperanich.com"
+        == "http://localhost:8225"
+      && builtins.elem "cf-access-sync.service" routerBackupEval.config.systemd.services.cf-tunnel-dns-sync.after
+      && builtins.elem "cf-access-sync.service" routerBackupEval.config.systemd.services.cf-tunnel-dns-sync.wants
+    ) "pp-router1 must gate share.prestonperanich.com via Cloudflare Access before tunnel DNS sync"
+    && lib.assertMsg (
       darwinEnabledEval.config.launchd.daemons ? restic-gdrive
     ) "darwin synthetic eval missing restic-gdrive daemon"
     && lib.assertMsg (

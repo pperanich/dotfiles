@@ -44,6 +44,7 @@ REPOS=(
 	"dotfiles"
 	"ferro"
 	"fuji-recipe-lab"
+	"pages"
 	"passage"
 	"hermes-wiki"
 	"hermes-rex-cockpit"
@@ -165,6 +166,7 @@ for repo in "${REPOS[@]}"; do
 	ferro) main_status_context="Spec & Rust Conformance / conformance (pull_request)" ;;
 	feed-me) main_status_context="CI / Presubmit (pull_request)" ;;
 	fuji-recipe-lab) main_status_context="CI / Rust Workspace, Lint & Codegen (pull_request)" ;;
+	pages) main_status_context="CI / check (pull_request)" ;;
 	passage) main_status_context="CI / check (pull_request)" ;;
 	esac
 

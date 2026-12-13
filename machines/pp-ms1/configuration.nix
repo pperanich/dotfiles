@@ -244,7 +244,7 @@ in
         ];
       };
       extraEnv = {
-        HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/passage,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
+        HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/pages,pperanich/passage,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
         HERMES_WIKI_DIR = "${config.my.hermesCoordinator.stateDir}/wiki";
         REX_COCKPIT_HOSTS = builtins.toJSON [
           {

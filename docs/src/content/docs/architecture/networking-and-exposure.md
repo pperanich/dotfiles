@@ -5,11 +5,11 @@ description: Three service exposure pathways, split-horizon TLS between pp-route
 
 Services are exposed through **three** pathways depending on who needs access and which wire protocol is required.
 
-| Pathway                   | Transport                         | Access From                  | DNS                                                   | Reverse Proxy                                   | WAN Ports               |
-| ------------------------- | --------------------------------- | ---------------------------- | ----------------------------------------------------- | ----------------------------------------------- | ----------------------- |
-| **Private Split-Horizon** | Caddy + LAN / Tailnet             | LAN, Tailnet                 | Unbound `A` (LAN) + Cloudflare `AAAA` (Tailnet)       | Router Caddy / NAS Caddy                        | None                    |
-| **Public Tunnel**         | Cloudflare Tunnel (`cloudflared`) | Internet                     | Cloudflare `CNAME` to tunnel                          | `cloudflared` -> Router Caddy (`:8223`/`:8224`) | None                    |
-| **Direct WAN (`:9443`)**  | Caddy TLS + WireGuard             | Internet (Tailscale clients) | Cloudflare gray-cloud DDNS (`hs.prestonperanich.com`) | Router Caddy `:9443` -> Headscale `:8085`       | TCP `9443`, UDP `41641` |
+| Pathway                   | Transport                         | Access From                  | DNS                                                   | Reverse Proxy                                           | WAN Ports               |
+| ------------------------- | --------------------------------- | ---------------------------- | ----------------------------------------------------- | ------------------------------------------------------- | ----------------------- |
+| **Private Split-Horizon** | Caddy + LAN / Tailnet             | LAN, Tailnet                 | Unbound `A` (LAN) + Cloudflare `AAAA` (Tailnet)       | Router Caddy / NAS Caddy                                | None                    |
+| **Public Tunnel**         | Cloudflare Tunnel (`cloudflared`) | Internet                     | Cloudflare `CNAME` to tunnel                          | `cloudflared` -> Router Caddy (`:8223`/`:8224`/`:8225`) | None                    |
+| **Direct WAN (`:9443`)**  | Caddy TLS + WireGuard             | Internet (Tailscale clients) | Cloudflare gray-cloud DDNS (`hs.prestonperanich.com`) | Router Caddy `:9443` -> Headscale `:8085`               | TCP `9443`, UDP `41641` |
 
 See the [Fleet & Service Inventory](/reference/generated/fleet-inventory/#exposed-services-and-vhosts) for the live list of exposed domains, LAN targets, public DNS/tunnel mappings, and Blackbox probes.
 
@@ -24,7 +24,7 @@ flowchart LR
   subgraph Router["pp-router1 (10.0.0.1 / 100.64.0.1)"]
     RCaddy["Router Caddy :443\n(LAN + Tailnet IPs)"]
     RCaddyWan["Router Caddy :9443\n(all interfaces)"]
-    TunnelCaddy["Router Caddy :8223 / :8224\n(127.0.0.1 + CrowdSec)"]
+    TunnelCaddy["Router Caddy :8223 / :8224 / :8225\n(127.0.0.1 + CrowdSec)"]
     Cloudflared["cloudflared\n(outbound tunnel)"]
     Headscale["Headscale\n127.0.0.1:8085"]
     RApps["Router Services\n(Vaultwarden, Gitea, Grafana, ...)"]
@@ -75,7 +75,7 @@ Unbound serves the split-horizon `A` records via `my.router.dns.extraLocalData`.
 
 `cloudflared` establishes an outbound connection from `pp-router1` to Cloudflare's edge with no inbound WAN ports.
 
-- **Localhost Caddy listeners (`machines/pp-router1/caddy.nix`)**: `my.cloudflareTunnel.ingress` in `machines/pp-router1/configuration.nix` routes `prestonperanich.com` / `www.prestonperanich.com` to `http://localhost:8224` and `vault.prestonperanich.com` to `http://localhost:8223`. Both listeners bind `127.0.0.1`, apply CrowdSec (`crowdsec`), and `:8223` explicitly blocks `/admin*` with `403 Forbidden`. Administrative access to Vaultwarden uses the private `vault-admin.prestonperanich.com` vhost on `:443` only.
+- **Localhost Caddy listeners (`machines/pp-router1/caddy.nix`, `machines/pp-router1/tunnel-apps.nix`)**: `my.cloudflareTunnel.ingress` in `machines/pp-router1/configuration.nix` routes `prestonperanich.com` / `www.prestonperanich.com` to `http://localhost:8224` and `vault.prestonperanich.com` to `http://localhost:8223`. Both listeners bind `127.0.0.1`, apply CrowdSec (`crowdsec`), and `:8223` explicitly blocks `/admin*` with `403 Forbidden`. Administrative access to Vaultwarden uses the private `vault-admin.prestonperanich.com` vhost on `:443` only. Externally gated services live in `machines/pp-router1/tunnel-apps.nix`, which wires the localhost Caddy listener, tunnel ingress, and declarative Cloudflare Access allowlist (`modules/services/cloudflare-access.nix`, `cf-access-sync.service`) together — currently `share.prestonperanich.com` on `:8225` (read-only `GET`/`HEAD` proxy to `git-pages`, blocking `/.git-pages/*`, gated by the `pages-share-allowlist` sops secret). `cf-tunnel-dns-sync` orders after `cf-access-sync` so the Access gate is reconciled before DNS is published.
 - **Boot resilience & DNS sync (`modules/services/cloudflare-tunnel.nix`)**: `cloudflared-tunnel-<uuid>` orders after `blocky.service` with `StartLimitIntervalSec = 0` and `RestartSec = "10s"` so transient boot DNS gaps do not exhaust systemd start limits. `cf-tunnel-dns-sync` runs `cf tunnel sync-dns` on activation and every 12 hours.
 
 ### One-Time Tunnel Provisioning
@@ -118,6 +118,7 @@ Headscale (`hs.prestonperanich.com:9443`) cannot sit behind Cloudflare Tunnel or
 | Concern                                                                                                               | Location                                          |
 | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | Router Caddy vhosts (`mkVhost`, `mkProxy`, `mkNasProxy`, `:8223`, `:8224`, `:9443`) & `my.cloudflareDns`              | `machines/pp-router1/caddy.nix`                   |
+| Externally gated tunnel apps (`:8225` `share.prestonperanich.com` + Cloudflare Access allowlists)                     | `machines/pp-router1/tunnel-apps.nix`             |
 | Router `my.cloudflareTunnel.ingress`, `my.router.dns.extraLocalData`, WAN ports, `ip_nonlocal_bind`, Blackbox targets | `machines/pp-router1/configuration.nix`           |
 | NAS Caddy vhosts (`mkLocalProxy`), upload caps, loopback service config, firewall                                     | `machines/pp-nas1/configuration.nix`              |
 | DNS-01 Caddy, Cloudflare credentials/DNS/Tunnel modules                                                               | `modules/services/{caddy-dns01,cloudflare-*}.nix` |

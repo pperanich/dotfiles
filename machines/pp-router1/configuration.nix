@@ -15,6 +15,7 @@ in
   imports = [
     ./disko.nix
     ./caddy.nix
+    ./tunnel-apps.nix
     ./printing.nix
     ./homepage.nix
     inputs.nixos-facter-modules.nixosModules.facter
@@ -40,6 +41,9 @@ in
 
     # Cloudflare DNS sync
     cloudflareDns
+
+    # Cloudflare Access sync (allowlists for ./tunnel-apps.nix)
+    cloudflareAccess
 
     # Caddy + DNS-01 certificates (vhosts in ./caddy.nix)
     caddyDns01
@@ -576,11 +580,11 @@ in
       # AP connects via trunk port and is managed by the Unifi controller above
     };
 
-    # Shared Cloudflare API credentials: cf-dns, cf-tunnel and Caddy
+    # Shared Cloudflare API credentials: cf-dns, cf-tunnel, cf-access and Caddy
     # all read the env file this builds. Env var names live in the module.
     cloudflare = {
       enable = true;
-      accountIdSecret = "cloudflare-account-id"; # cf tunnel sync-dns needs it
+      accountIdSecret = "cloudflare-account-id"; # cf-tunnel-dns-sync and cf-access-sync need it
     };
 
     # Borg client to the NAS, plus the Google Drive tier

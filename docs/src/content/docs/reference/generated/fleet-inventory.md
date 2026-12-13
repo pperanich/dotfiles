@@ -42,6 +42,7 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | `paperless.prestonperanich.com` | Paperless (Document archive & OCR) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://paperless.prestonperanich.com` |
 | `prestonperanich.com` | Personal site | Public + LAN (Tunnel + Caddy) | - | Tunnel -&gt; `http://localhost:8224` | `https://prestonperanich.com` |
 | `scan.prestonperanich.com` | Scan (Network scanner (Canon TR4500)) | LAN + Tailnet (pp-nas1 split-horizon) | `10.0.0.105` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://scan.prestonperanich.com (auth)` |
+| `share.prestonperanich.com` | Git Pages (Cloudflare Access) | Public (Cloudflare Tunnel) | - | Tunnel -&gt; `http://localhost:8225` | - |
 | `sunshine.prestonperanich.com` | Sunshine (Game streaming host (pp-wd1)) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | - |
 | `unifi.prestonperanich.com` | Unifi (Network controller) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://unifi.prestonperanich.com` |
 | `vault-admin.prestonperanich.com` | Vaultwarden Admin (Admin panel (internal only)) | LAN + Tailnet (Router Caddy) | `10.0.0.1` | AAAA -&gt; `fd7a:115c:a1e0::1` | `https://vault-admin.prestonperanich.com` |

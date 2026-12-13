@@ -739,8 +739,8 @@ Whether to enable on-demand VPN verification service (systemctl start protonvpn-
 
 #### `my.cloudflare.accountIdSecret`
 
-sops key holding the account ID. The tunnel DNS sync (cf tunnel
-sync-dns) needs it; leave null when only DNS or Caddy consume these
+sops key holding the account ID. Required by cf-tunnel-dns-sync and
+cf-access-sync; leave null when only DNS or Caddy consume these
 credentials.
 
 - **Type**: `null or string`
@@ -2310,6 +2310,44 @@ Port for Audiobookshelf web interface.
 - **Default**: `8000`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/audiobookshelf.nix`
+
+### `my.cloudflareAccess`
+
+#### `my.cloudflareAccess.configFile`
+
+Path to the sync config JSON (`{ "apps": [ ... ] }`), loaded via LoadCredential.
+
+- **Type**: `absolute path`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/cloudflare-access.nix`
+
+#### `my.cloudflareAccess.enable`
+
+Whether to enable Declarative Cloudflare Access sync.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/cloudflare-access.nix`
+
+#### `my.cloudflareAccess.environmentFile`
+
+Env file with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. Defaults to my.cloudflare.envFile.
+
+- **Type**: `null or absolute path`
+- **Default**: `config.my.cloudflare.envFile`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/cloudflare-access.nix`
+
+#### `my.cloudflareAccess.interval`
+
+How often to reconcile Access apps (systemd timer interval).
+
+- **Type**: `string`
+- **Default**: `"12h"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/cloudflare-access.nix`
 
 ### `my.docuseal`
 

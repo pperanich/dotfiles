@@ -5,7 +5,7 @@ description: Self-hosted Gitea on pp-router1, multi-OS Actions runners across pp
 
 Code hosting, CI runners, and static documentation hosting span the fleet: `pp-router1` runs Gitea (`modules/services/gitea.nix`) and `git-pages` (`modules/services/git-pages.nix`), while `pp-wsl1` (Linux/Docker/KVM), `pp-ms1` (macOS Apple Silicon), and `pp-wd1` (Windows) execute Gitea Actions jobs.
 
-Both Gitea and `git-pages` are private to LAN and Tailnet (`pp-ts`); neither is exposed through the Cloudflare Tunnel. See [Service and System Options](/reference/generated/options-services/) for all module options.
+Both Gitea and `pages.prestonperanich.com` stay private to LAN and Tailnet (`pp-ts`). Read-only external browsing of `git-pages` is exposed separately at `https://share.prestonperanich.com` via Cloudflare Tunnel + declarative Cloudflare Access (`machines/pp-router1/tunnel-apps.nix`). See [Service and System Options](/reference/generated/options-services/) for all module options.
 
 ## Gitea (`gitea.prestonperanich.com`)
 
@@ -102,6 +102,11 @@ Self-hosted static documentation and project sites powered by `git-pages` on `pp
 | Root index   | `https://pages.prestonperanich.com/`        | `https://gitea.prestonperanich.com/pperanich/pages.git`  |
 
 Adding a new repository's docs requires no NixOS, Caddy, or DNS changes — just publish from Gitea Actions. Setting `my.gitPages.owner = null` switches the module back to multi-owner wildcard routing (`https://<owner>.pages.prestonperanich.com/<repo>/`).
+
+#### Root Landing Page (`pperanich/pages`) and External Access (`share.prestonperanich.com`)
+
+- **Automatic overview (`pperanich/pages`)**: A dedicated Gitea repository owns `https://pages.prestonperanich.com/`. Its scheduled `sync-sites` Action discovers every active site via Gitea's API + `/.git-pages/health`, opens a PR updating `sites.json` whenever active sites or metadata change, and queues CI-gated squash auto-merge into `main`; pushes to `main` rebuild and publish the root index page.
+- **External family/guest access (`https://share.prestonperanich.com`)**: Declared in `machines/pp-router1/tunnel-apps.nix` on loopback `:8225`. Caddy enforces `GET`/`HEAD` only (`405` on write methods), blocks `/.git-pages/*`, rewrites `Host` to `pages.prestonperanich.com`, and sits behind Cloudflare Access managed by `cf-access-sync.service` (`modules/services/cloudflare-access.nix`) using the `pages-share-allowlist` JSON email array in `sops/machines/pp-router1.yaml`.
 
 ### Static Site Generator Base Paths
 

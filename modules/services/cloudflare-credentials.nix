@@ -1,5 +1,5 @@
-# Single owner of the Cloudflare API credentials shared by cf-dns, cf-tunnel
-# and Caddy's DNS-01 solver.
+# Single owner of the Cloudflare API credentials shared by cf-dns, cf-tunnel,
+# cf-access and Caddy's DNS-01 solver.
 #
 # The env var names live here and nowhere else: machines name the sops keys,
 # consumers read my.cloudflare.envFile. Nothing outside this file spells
@@ -34,8 +34,8 @@ let
         type = lib.types.nullOr lib.types.str;
         default = null;
         description = ''
-          sops key holding the account ID. The tunnel DNS sync (cf tunnel
-          sync-dns) needs it; leave null when only DNS or Caddy consume these
+          sops key holding the account ID. Required by cf-tunnel-dns-sync and
+          cf-access-sync; leave null when only DNS or Caddy consume these
           credentials.
         '';
       };

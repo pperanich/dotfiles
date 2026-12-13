@@ -11,6 +11,8 @@ hermes:
     webhook-glitchtip-secret: ENC[AES256_GCM,data:v5m+aJUsaRBUO5YKwCeqPuU2z89LZ/BaH5+WJ6k4s6TpL8i449or87UEdu9AHw+5OPLfO4WcDBwiC9qB1qle1Q==,iv:0N7UBR68l27/wv1KmN4TzV5mvdwSsW5rSi11MmTOym0=,tag:bDTASRv/jJ987nWWTzYLvA==,type:str]
     webhook-backup-audit-secret: ENC[AES256_GCM,data:iIw99mud3TeoF4uFgWn8GXOYuR0q5kVuke1vTTvCdI8ZjQk3B6hntxQmram05Y15rGSCqxiwYiZ7OPx2UiRfLw==,iv:km44MPok5p8wpzbvxlxHyx0QZzEWmyY8lMAcY9LAzDw=,tag:av62GZMZ0o4e7TPgipAGkw==,type:str]
     gitea-token: ENC[AES256_GCM,data:f+DtIJvRHn5nvvIXIG57M3D+ncQRXLOvjOm646GAVBk6KfX3Pole5g==,iv:OcGu2+7QwTYdTe/0T8wiH9Kp+1K3iVCW+QgGxShu3Q8=,tag:Vqq7awwOoOBTXYPHYw3hmg==,type:str]
+    github-token-pperanich: ENC[AES256_GCM,data:lZ2cfA4AeHhcVQALxW17cqWr0uZNJgUth8UfYgzoM7zZlkhTzFA3rr3P34IyiV38GYiICLB2WTk50FPtXhG3SbWsMTxLGEMGMtYdYCO+xQzoJ1Wo/0CZ/3KKakX1,iv:UZRUp2QZjrA3Il9LZ71pTR8xa5tf3aayDPXrOYWlBcA=,tag:QuSfU31b3GeCQ7GNnona8A==,type:str]
+    github-token-zerovdd: ENC[AES256_GCM,data:31rVvy35gW0Af/fsTbiE0m+GfsQWFA/Tu/e8703GNYfcgIufCY63DCOhAfGx9UlDLBVbWwvz8AP9BVt5ZyNU+KUefL3ILCZpwoQI4JKfyXnEr7HUdrqLYeI7SeHj,iv:1/UEHEqQ5PpgsHloikb2l8GozbDO3a2DbF6kROJi/7E=,tag:bZaQVE9yvkcm3KgtuRwBSA==,type:str]
 honcho:
     openai-api-key: ENC[AES256_GCM,data:o3He1naE/PBzdc45mG3ZdfT5X9iltytNk/HjUOiV5xvllXGCpJr9zwdn5S3+gTsIXBGjL4fG04wFNPY3TabkgR3L8qRjXS+R6lHojco5sveg3q0xmupuYlSIyavkYcQdZtLr/Z4Yv3afehuWl/CF3bv/gjCGK/JzYv6ZyZfWlGi1jdu0295hZ0yY8FeuVTgk3u7csW/4nADbxR+CA67Ovh1kOOcB1P4=,iv:WB1ICGfSOo0FSwgkTmheQeAkOpvNLI3iWD8/p2AVDQs=,tag:gvedpkvk9c3Qp15q7YcpzQ==,type:str]
     postgres-password: ENC[AES256_GCM,data:Yqh9Wxh2SWeWs90oGhtHICrMwmbnE56FqTeFx3+GqsJ5FRR6+f/CbXlwtnXK534xfJH5I9Brt28Bhs628va3xw==,iv:9wed/6PMb8OT2EGpyyqBZUfXokWjwuKX0+BJZfGoyRc=,tag:yOPvy+hDONuYcqHIzbQYMg==,type:str]
@@ -60,7 +62,7 @@ sops:
             2yrICTZdaiuJrXGf99XF4pR5QtmOP5j2cfACS5BQ7lT1BO4BaTyrEg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1v9ykxe8vjhvd6mhl882h25m66etq8jyn6uzj39ya77fyfrxnxa6quw2c89
-    lastmodified: "2026-12-12T23:52:36Z"
-    mac: ENC[AES256_GCM,data:ERKOjQMQMgcjOV4T/El2VHuptNbNOFvrVwDWpcVf2HOL4Dmr091NW3XKonVhsVHkPrAnVpVyuSo6DnlKsggDtwyKo/5qq6SAu4ghz+Hb7RaPmf7JhFftM69tiVDgGQu7SG61UrzKSmiLEM0i5y7BUs9tySyo3nBbDEiJWKixXAQ=,iv:JMeluVcFkxEreLnBmS+emtB+z8Hv2TCTKSbAySnQcaI=,tag:VwmUtA9A7EQ7QnArYxtNWA==,type:str]
+    lastmodified: "2026-12-13T00:48:43Z"
+    mac: ENC[AES256_GCM,data:qSeicb1H/Iwi2FaVcVNtBCQ3hxAcu5DrKwi0hqY1YBiOBLiXhl1VmFGEzvAzHN9C+nSYAucISSp38yrIFBcZM6fIOQZCKRTs72o0065qGG1OsrHSfEF2mGbL5M8qFSjulVFUUlQhOKvnpaVovuCaNG+3lBelP5kWAgYCefZlhnk=,iv:bCvwXrnKqCRV3xP+nABnyjQuWD5x2PYAtbXEvaD2NZc=,tag:qSqjtGtMUIr+787EbKUCyg==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

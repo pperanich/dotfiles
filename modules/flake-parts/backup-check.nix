@@ -112,39 +112,51 @@ let
       darwinEnabledEval.config.my.caddyDns01.placeholders."example/basic-auth"
       == "{$CADDY_SECRET_EXAMPLE_BASIC_AUTH}"
     ) "darwin caddyDns01 placeholder mismatch"
-    && lib.assertMsg (
-      ms1Eval.config.my.hermesCoordinator.gitea.enable
-      &&
-        ms1Eval.config.launchd.daemons.hermes-agent.serviceConfig.EnvironmentVariables.HERMES_GITEA_URL
-        == "https://gitea.prestonperanich.com:8444"
-      && builtins.elem {
-        address = "10.0.0.1";
-        port = 8444;
-      } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
-      && builtins.elem {
-        address = "100.64.0.1";
-        port = 8444;
-      } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
-      && builtins.elem {
-        address = "fd7a:115c:a1e0::1";
-        port = 8444;
-      } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
-    ) "pp-ms1 hermesCoordinator must wire direct Gitea :8444 auth and pf egress endpoints"
-    && lib.assertMsg (
-      wslEval.config.my.hermesWorker.gitea.enable
-      && builtins.elem {
-        address = "10.0.0.1";
-        port = 8444;
-      } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
-      && builtins.elem {
-        address = "100.64.0.1";
-        port = 8444;
-      } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
-      && builtins.elem {
-        address = "fd7a:115c:a1e0::1";
-        port = 8444;
-      } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
-    ) "pp-wsl1 hermesWorker must wire direct Gitea :8444 auth and nftables egress endpoints"
+    &&
+      lib.assertMsg
+        (
+          ms1Eval.config.my.hermesCoordinator.gitea.enable
+          && ms1Eval.config.my.hermesCoordinator.github.enable
+          && (ms1Eval.config.my.hermesCoordinator.github.owners ? pperanich)
+          && (ms1Eval.config.my.hermesCoordinator.github.owners ? zerovdd)
+          &&
+            ms1Eval.config.launchd.daemons.hermes-agent.serviceConfig.EnvironmentVariables.HERMES_GITEA_URL
+            == "https://gitea.prestonperanich.com:8444"
+          && builtins.elem {
+            address = "10.0.0.1";
+            port = 8444;
+          } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
+          && builtins.elem {
+            address = "100.64.0.1";
+            port = 8444;
+          } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
+          && builtins.elem {
+            address = "fd7a:115c:a1e0::1";
+            port = 8444;
+          } ms1Eval.config.my.hermesCoordinator.pf.allowedTcpEndpoints
+        )
+        "pp-ms1 hermesCoordinator must wire direct Gitea :8444 + GitHub owner auth and pf egress endpoints"
+    &&
+      lib.assertMsg
+        (
+          wslEval.config.my.hermesWorker.gitea.enable
+          && wslEval.config.my.hermesWorker.github.enable
+          && (wslEval.config.my.hermesWorker.github.owners ? pperanich)
+          && (wslEval.config.my.hermesWorker.github.owners ? zerovdd)
+          && builtins.elem {
+            address = "10.0.0.1";
+            port = 8444;
+          } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
+          && builtins.elem {
+            address = "100.64.0.1";
+            port = 8444;
+          } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
+          && builtins.elem {
+            address = "fd7a:115c:a1e0::1";
+            port = 8444;
+          } wslEval.config.my.hermesWorker.egressFirewall.allowedTcpEndpoints
+        )
+        "pp-wsl1 hermesWorker must wire direct Gitea :8444 + GitHub owner auth and nftables egress endpoints"
     && lib.assertMsg (
       routerBackupEval.config.services.caddy.virtualHosts."https://gitea.prestonperanich.com:8444".listenAddresses
       == [

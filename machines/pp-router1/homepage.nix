@@ -142,6 +142,12 @@ in
             description = "Self-hosted git";
           }
           {
+            name = "Pages";
+            icon = "https://${mkSub "pages"}/favicon.svg";
+            sub = "pages";
+            description = "Published docs & project sites";
+          }
+          {
             name = "Hermes";
             icon = "sh-hermes-agent";
             sub = "hermes";

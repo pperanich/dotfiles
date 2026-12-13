@@ -5,19 +5,44 @@
   lib,
   ...
 }:
+let
+  sccacheDir = "${config.home.homeDirectory}/.cache/sccache";
+in
 {
-  imports = with homeManager; [
-    base
-    nvim
-    tools
-    rex
-    aiCliTools
-  ];
+  imports =
+    (with homeManager; [
+      base
+      nvim
+      tools
+      rex
+      aiCliTools
+    ])
+    ++ [
+      (
+        { pkgs, ... }:
+        {
+          home = {
+            packages = [ pkgs.sccache ];
+            # Share compiled Rust dependency artifacts across concurrent Kanban/Rex worktrees.
+            file.".cargo/config.toml".text = ''
+              [build]
+              rustc-wrapper = "${pkgs.sccache}/bin/sccache"
+
+              [env]
+              SCCACHE_DIR = { value = "${sccacheDir}", force = false }
+              SCCACHE_CACHE_SIZE = { value = "25G", force = false }
+            '';
+          };
+        }
+      )
+    ];
 
   home = {
     username = lib.mkDefault "hermes";
     sessionVariables = {
       OPENCODE_CONFIG_DIR = "${config.home.homeDirectory}/.config/opencode/profiles/default/";
+      SCCACHE_DIR = sccacheDir;
+      SCCACHE_CACHE_SIZE = "25G";
     };
   };
 

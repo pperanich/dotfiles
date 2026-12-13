@@ -179,11 +179,20 @@ for repo in "${REPOS[@]}"; do
 		ensure_branch_protection "$repo" "master" "$master_payload"
 	fi
 
-	if [ "$repo" = "ferro" ]; then
+	dev_status_context=""
+	case "$repo" in
+	ferro) dev_status_context="Spec & Rust Conformance / conformance (pull_request)" ;;
+	feed-me) dev_status_context="CI / Presubmit (pull_request)" ;;
+	fuji-recipe-lab) dev_status_context="CI / Rust Workspace, Lint & Codegen (pull_request)" ;;
+	passage) dev_status_context="CI / check (pull_request)" ;;
+	esac
+
+	if [ -n "$dev_status_context" ]; then
 		dev_payload="$(jq -nc \
 			--arg branch "dev" \
 			--arg admin "$ADMIN_USER" \
 			--arg bot "$BOT_USER" \
+			--arg ctx "$dev_status_context" \
 			'{
         branch_name: $branch,
         rule_name: $branch,
@@ -193,6 +202,9 @@ for repo in "${REPOS[@]}"; do
         enable_force_push: false,
         enable_merge_whitelist: true,
         merge_whitelist_usernames: [$admin, $bot],
+        enable_status_check: true,
+        status_check_contexts: [$ctx],
+        block_on_outdated_branch: false,
         block_on_rejected_reviews: true,
         dismiss_stale_approvals: true
       }')"

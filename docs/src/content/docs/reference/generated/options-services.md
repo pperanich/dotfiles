@@ -3202,6 +3202,51 @@ Gitea username paired with the scoped personal access token.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.github.defaultOwner`
+
+Optional owner key used by gh when invoked outside a matching GitHub repository.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.github.enable`
+
+Whether to enable direct owner-scoped GitHub HTTPS authentication (git and gh).
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.github.owners`
+
+Per-owner GitHub fine-grained PAT mapping (keyed by GitHub owner/org name).
+
+- **Type**: `attribute set of (submodule)`
+- **Default**: `{ }`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.github.owners.<name>.tokenSecret`
+
+SOPS key holding the fine-grained GitHub PAT for this owner or org.
+
+- **Type**: `string`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.github.username`
+
+GitHub username paired with fine-grained personal access tokens.
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Default**: `"pperanich"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.group`
 
 Dedicated macOS group for the Hermes coordinator (isolated from staff).
@@ -3880,6 +3925,51 @@ Gitea username paired with the scoped personal access token.
 
 - **Type**: `string matching the pattern [A-Za-z0-9._-]+`
 - **Default**: `"hermes-bot"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.github.defaultOwner`
+
+Optional owner key used by gh when invoked outside a matching GitHub repository.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.github.enable`
+
+Whether to enable direct owner-scoped GitHub HTTPS authentication (git and gh).
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.github.owners`
+
+Per-owner GitHub fine-grained PAT mapping (keyed by GitHub owner/org name).
+
+- **Type**: `attribute set of (submodule)`
+- **Default**: `{ }`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.github.owners.<name>.tokenSecret`
+
+SOPS key holding the fine-grained GitHub PAT for this owner or org.
+
+- **Type**: `string`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.github.username`
+
+GitHub username paired with fine-grained personal access tokens.
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Default**: `"pperanich"`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-worker.nix`
 

@@ -115,6 +115,15 @@ my.hermesCoordinator = {
     enable = true;
     tokenSecret = "hermes/gitea-token";
   };
+  github = {
+    enable = true;
+    username = "pperanich";
+    defaultOwner = "pperanich";
+    owners = {
+      pperanich.tokenSecret = "hermes/github-token-pperanich";
+      zerovdd.tokenSecret = "hermes/github-token-zerovdd";
+    };
+  };
   colima = {
     enable = true;
     profile = "hermes";
@@ -261,10 +270,11 @@ sudo hermes-ctl codex login status
 sudo hermes-ctl claude auth login
 ```
 
-### Step 8: Enroll Scoped Gitea Token and Offsite Backups
+### Step 8: Enroll Scoped Forge Tokens and Offsite Backups
 
 1. **Direct Gitea authentication ([decision 0011](/decisions/0011-retire-git-token-broker/))**: Create the non-admin `hermes-bot` user in Gitea, run `GITEA_ADMIN_TOKEN=... bin/sync-gitea-protection.sh --apply` to configure Write collaborator access, `main`/`master` branch protection, `ferro/dev` CI-gated merge protection, and `*` tag protection, mint a scoped PAT (`read:user`, `write:repository`, `write:issue`) for `hermes-bot`, enroll it as `hermes/gitea-token` in `sops/machines/<host>.yaml`, set `my.hermesCoordinator.gitea.enable = true`, and switch.
-2. **Offsite Restic backup**: Enroll `restic-gdrive-password` and `rclone-gdrive-conf` in `sops/machines/<host>.yaml`, run a one-time manual `restic init` against the Google Drive repository, set `my.backup.googleDrive.enable = true`, and switch. See [Backups & Recovery](/guides/backups-and-recovery/).
+2. **Owner-scoped GitHub fine-grained PATs (optional)**: On each selected GitHub repository, enforce strict Repository Rulesets without Admin bypass (`bypass_actors: []`) on `main` and all tags (`*`). Mint one fine-grained PAT per resource owner (limited to the selected repositories with `Contents: Read and write`, `Pull requests: Read and write`, `Issues: Read and write`, `Actions: Read-only`, `Checks: Read-only`), enroll them as `hermes/github-token-<owner>` in `sops/machines/<host>.yaml`, enable `my.hermesCoordinator.github` (or `my.hermesWorker.github`), and switch.
+3. **Offsite Restic backup**: Enroll `restic-gdrive-password` and `rclone-gdrive-conf` in `sops/machines/<host>.yaml`, run a one-time manual `restic init` against the Google Drive repository, set `my.backup.googleDrive.enable = true`, and switch. See [Backups & Recovery](/guides/backups-and-recovery/).
 
 ### Step 9: Verify Isolation and Shell Experience
 

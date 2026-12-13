@@ -69,6 +69,15 @@ in
       enable = true;
       tokenSecret = "hermes/gitea-token";
     };
+    github = {
+      enable = true;
+      username = "pperanich";
+      defaultOwner = "pperanich";
+      owners = {
+        pperanich.tokenSecret = "hermes/github-token-pperanich";
+        zerovdd.tokenSecret = "hermes/github-token-zerovdd";
+      };
+    };
     egressFirewall = {
       enable = true;
       allowedDnsServers = [

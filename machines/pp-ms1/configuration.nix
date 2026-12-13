@@ -122,13 +122,23 @@ in
         enable = true;
         tokenSecret = "hermes/gitea-token";
       };
+      github = {
+        enable = true;
+        username = "pperanich";
+        defaultOwner = "pperanich";
+        owners = {
+          pperanich.tokenSecret = "hermes/github-token-pperanich";
+          zerovdd.tokenSecret = "hermes/github-token-zerovdd";
+        };
+      };
       extraAgentsMd = lib.optionalString config.my.hermesCoordinator.gitea.enable ''
         You hold a scoped `hermes-bot` Gitea token (`$HERMES_GITEA_URL`, `$HERMES_GITEA_TOKEN_FILE`)
-        wired into `git` and `tea` over the dedicated Gitea HTTPS listener (`:8444`). Always fetch
-        latest `origin/main` before branching. Push feature branches and open/update/review PRs
-        directly with `git` and `tea`; Gitea enforces branch protection on `main`/`master` and
-        protected tags (`*`). You hold no GitHub write credentials; GitHub (`pperanich/dotfiles`)
-        is human-only.
+        wired into `git` and `tea` over the dedicated Gitea HTTPS listener (`:8444`), plus repo-scoped
+        fine-grained GitHub PATs wired into `git` and `gh` for `pperanich/dotfiles`, `pperanich/tmux-agents`,
+        `zerovdd/zerovdd`, and `zerovdd/scoop-bucket`. Always fetch latest `origin/main` before branching.
+        Push feature branches and open/update/review PRs directly with `git`, `tea`, and `gh`. Both Gitea
+        and GitHub enforce strict `main` branch protection and `*` tag protection server-side; never merge
+        `main` PRs without explicit human approval.
       '';
       colima = {
         enable = true;

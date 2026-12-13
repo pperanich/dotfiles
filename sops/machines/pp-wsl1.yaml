@@ -6,6 +6,8 @@ healthchecks-gdrive-ping-url: ENC[AES256_GCM,data:Cuqb5sQ7C/IE5KP49VUknWGzZ8O6O2
 restic-gdrive-password: ENC[AES256_GCM,data:gbjN4JiXp41eXW5y6X5YTB54xND0jTEJSKzUoKybDFQhgJJaWvGXIizTyWQ=,iv:ejr+8/Vg3cqvK9Biw+O5S4qy1/b6pIB3lksc2hnn4qI=,tag:oozv0zD1wLoOdGUqlKEQXw==,type:str]
 hermes:
     gitea-token: ENC[AES256_GCM,data:twCMnv+j5iRbJxd/RGPWVXbNq2egGiRvspb6G8jG1kAHC/caIq9iiA==,iv:b9yP6QeyDakBW3IoJxrfWZjVre43gZrNIs70qb6sN8E=,tag:8F2XQTQM+PBpepE9PIpRJA==,type:str]
+    github-token-pperanich: ENC[AES256_GCM,data:ye4OPUl0Pdmu8qkhT+mA64eEW/6znCw1z0dPpEeB9udAwSERODA9dWB/sLdmT2VIaqUBXjC4RKl6pdD+3mOglTTmiXiQLCIT/EcfhMszleZ1CGV+vOMTtm7AoaNI,iv:wBoM9BFFwDTHIKKaXJrzNtlqYlj54Z9IuCm+iXT7kqs=,tag:9ya8tc6JCijpoLBr2CYWWg==,type:str]
+    github-token-zerovdd: ENC[AES256_GCM,data:v8MZBKmvoiUk8q766NWZKZJXEtrkan1LwU9WXWEop8bApTU7Hg5RmVuTgUf5f2r0l5pbY3QEq0nKs9V1lxVqLsUgK0KbBFwRoBljTQIXH8qxKDbvNontosCqgrxm,iv:gsERw0P15vtcVKj7SwPjadYjKtujIIHTh1uUZe05JP8=,tag:4velhX7TbIARLg3wN9AFzg==,type:str]
 sops:
     age:
         - enc: |
@@ -46,7 +48,7 @@ sops:
             J8scjmAtO/nDz/kM1osC14vgjDOkMS6zbQ970MKFfXhRtk/kh9x5Ng==
             -----END AGE ENCRYPTED FILE-----
           recipient: age10fkqfduhmmg4z0evm6rery5eggsamtyjkgtsrmrz63d8jycrzqnssnxyv7
-    lastmodified: "2026-12-12T23:52:36Z"
-    mac: ENC[AES256_GCM,data:Q+RtVpOv5aa6naUjZ2evW+x7zfHCuhLkwLvrf5MwmI87s8zDfe9yJRCploNfn9FNzY/Nbz9XlmWahb5RDjWlaiRWzR9af4Y+58m/jm5sM9/3nfvurzSrcZt7cO1K1++5TPnx2qG8dUvTAqURXHWYrcjFG6ccBMS6A3GObBdjpqQ=,iv:Kt33kDAjdvIcbnLJPIf378UYP++HRUaWmdCoJUbEAPc=,tag:UUgDagaGAe57bn3ZH9Y/CQ==,type:str]
+    lastmodified: "2026-12-13T00:48:43Z"
+    mac: ENC[AES256_GCM,data:ZYUcmqC129+ezvb/GYBGbO0Ne8hlCVbqCsUJOvrFIgPyJ90t5ngcBo3r3vArEdqPGjdLeKA3zWU25g09L4Xu5XFSwQV0o9OJiOQ8It5GQDjJVy3S8JbR0Vuj8Q+aRshLCZd0Ah/fvCPE6kDW5YBsIgn2zIhzzIJbuR/fTViffLM=,iv:GAwkRnaupFtMUDXvDEMs2jyYdSg9JdLRX24UAieZ4DE=,tag:FMsa9REG/El4Fv8x48Baig==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

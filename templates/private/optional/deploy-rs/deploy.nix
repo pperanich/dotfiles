@@ -42,6 +42,8 @@ in
       };
       example-darwin = {
         hostname = "example-darwin.local";
+        # Remove once nixpkgs packages deploy-rs > 1.0.0 with macOS temp_path canonicalization.
+        tempPath = "/private/tmp";
         profiles.system.path = (deployPkgsFor darwin.pkgs.stdenv.hostPlatform.system).deploy-rs.lib.activate.darwin darwin;
       };
     };

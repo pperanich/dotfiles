@@ -20,7 +20,7 @@ from hermes_automation.hermes_store import (
 )
 from hermes_automation.state import load_json_state, save_json_state
 
-BAD_STATUSES = frozenset({"failure", "cancelled", "timed_out"})
+BAD_STATUSES = frozenset({"failure", "timed_out"})
 FAILED_CI_STATES = frozenset({"failure", "error"})
 QUEUED_MERGE_PREFIX = "<!-- hermes-queued-merge:"
 RED_MAIN_PAUSE_PREFIX = "<!-- hermes-red-main-pause:"
@@ -107,31 +107,53 @@ def fetch_repo(repo: str, client: GiteaClient | None = None) -> dict[str, Any]:
             else ""
         )
         main_health["sha"] = main_sha
-        main_runs_raw = api.get_json(f"/api/v1/repos/{repo}/actions/runs?limit=8&branch=main", timeout=15.0)
-        main_runs = (
-            main_runs_raw.get("workflow_runs", []) if isinstance(main_runs_raw, dict) else main_runs_raw
-        )
-        if isinstance(main_runs, list):
-            for mr in main_runs:
-                if not isinstance(mr, dict):
-                    continue
-                if str(mr.get("event") or "").lower() not in {"push", ""}:
-                    continue
-                concl = run_conclusion(mr)
-                if concl in {"success", "failure", "cancelled", "timed_out"}:
-                    main_health["state"] = "green" if concl == "success" else "red"
-                    main_health["run_id"] = mr.get("id")
-                    main_health["run_url"] = str(mr.get("html_url") or "")
-                    if not main_health["sha"]:
-                        main_health["sha"] = str(mr.get("head_sha") or "")
-                    break
-                if (
-                    concl in {"queued", "in_progress", "pending", "running"}
-                    and main_health["state"] == "unknown"
-                ):
-                    main_health["state"] = "pending"
-                    main_health["run_id"] = mr.get("id")
-                    main_health["run_url"] = str(mr.get("html_url") or "")
+        if main_sha:
+            try:
+                st = api.get_json(f"/api/v1/repos/{repo}/commits/{main_sha}/status", timeout=15.0)
+                if isinstance(st, dict):
+                    combined = str(st.get("state") or "").strip().lower()
+                    statuses = [s for s in (st.get("statuses") or []) if isinstance(s, dict)]
+                    any_failed = any(
+                        str(s.get("status") or "").strip().lower() in FAILED_CI_STATES for s in statuses
+                    )
+                    if combined in FAILED_CI_STATES or any_failed:
+                        main_health["state"] = "red"
+                    elif combined == "success":
+                        main_health["state"] = "green"
+                    elif combined == "pending":
+                        main_health["state"] = "pending"
+            except Exception:
+                pass
+        if main_health["state"] == "unknown":
+            main_runs_raw = api.get_json(
+                f"/api/v1/repos/{repo}/actions/runs?limit=8&branch=main", timeout=15.0
+            )
+            main_runs = (
+                main_runs_raw.get("workflow_runs", []) if isinstance(main_runs_raw, dict) else main_runs_raw
+            )
+            if isinstance(main_runs, list):
+                for mr in main_runs:
+                    if not isinstance(mr, dict):
+                        continue
+                    if str(mr.get("event") or "").lower() not in {"push", ""}:
+                        continue
+                    concl = run_conclusion(mr)
+                    if concl == "cancelled":
+                        continue
+                    if concl in {"success", "failure", "timed_out"}:
+                        main_health["state"] = "green" if concl == "success" else "red"
+                        main_health["run_id"] = mr.get("id")
+                        main_health["run_url"] = str(mr.get("html_url") or "")
+                        if not main_health["sha"]:
+                            main_health["sha"] = str(mr.get("head_sha") or "")
+                        break
+                    if (
+                        concl in {"queued", "in_progress", "pending", "running"}
+                        and main_health["state"] == "unknown"
+                    ):
+                        main_health["state"] = "pending"
+                        main_health["run_id"] = mr.get("id")
+                        main_health["run_url"] = str(mr.get("html_url") or "")
     except Exception:
         pass
 

@@ -104,6 +104,51 @@ def test_gitea_ci_watch_detects_completed_failure_conclusion(tmp_path: Path) -> 
     assert "run #1444" in out
     assert "`failure`" in out
 
+    # Superseded cancelled runs (from cancel-in-progress) must not alert as failures.
+    cancelled = {
+        "runs": [
+            {
+                "id": 1502,
+                "status": "completed",
+                "conclusion": "cancelled",
+                "display_title": "Docs",
+                "head_branch": "main",
+                "head_sha": "9f4a2c8",
+            }
+        ],
+        "pulls": [],
+    }
+    assert ci.run_watch(["pperanich/passage"], state_path, fetcher=lambda _r: cancelled) == ""
+
+
+def test_fetch_repo_prefers_main_commit_status_over_cancelled_run() -> None:
+    class FakeClient:
+        def get_json(self, path: str, timeout: float = 15.0) -> Any:
+            if path.endswith("/branches/main"):
+                return {"commit": {"id": "e7a254f0"}}
+            if path.endswith("/commits/e7a254f0/status"):
+                return {
+                    "state": "pending",
+                    "statuses": [{"context": "CI / Rust", "status": "pending"}],
+                }
+            if "/actions/runs" in path:
+                return {
+                    "workflow_runs": [
+                        {
+                            "id": 1502,
+                            "status": "completed",
+                            "conclusion": "cancelled",
+                            "event": "push",
+                            "head_sha": "9f4a2c8",
+                        }
+                    ]
+                }
+            return []
+
+    data = ci.fetch_repo("pperanich/fuji-recipe-lab", client=FakeClient())  # type: ignore[arg-type]
+    assert data["main_health"]["state"] == "pending"
+    assert data["main_health"]["sha"] == "e7a254f0"
+
 
 def _init_board_db(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)

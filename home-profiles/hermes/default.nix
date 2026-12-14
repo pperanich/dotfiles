@@ -27,8 +27,10 @@ in
             file.".cargo/config.toml".text = ''
               [build]
               rustc-wrapper = "${pkgs.sccache}/bin/sccache"
+              rustflags = ["--remap-path-prefix=${config.home.homeDirectory}/.cargo/registry/src=/cargo-registry"]
 
               [env]
+              CARGO_INCREMENTAL = { value = "0", force = false }
               SCCACHE_DIR = { value = "${sccacheDir}", force = false }
               SCCACHE_CACHE_SIZE = { value = "25G", force = false }
             '';
@@ -40,6 +42,7 @@ in
   home = {
     username = lib.mkDefault "hermes";
     sessionVariables = {
+      CARGO_INCREMENTAL = "0";
       OPENCODE_CONFIG_DIR = "${config.home.homeDirectory}/.config/opencode/profiles/default/";
       SCCACHE_DIR = sccacheDir;
       SCCACHE_CACHE_SIZE = "25G";

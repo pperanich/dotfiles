@@ -161,21 +161,27 @@ for repo in "${REPOS[@]}"; do
 		echo "  [ok] ensured collaborator ${BOT_USER} (write)"
 	fi
 
-	main_status_context=""
+	main_status_contexts=()
 	case "$repo" in
-	ferro) main_status_context="Spec & Rust Conformance / conformance (pull_request)" ;;
-	feed-me) main_status_context="CI / Presubmit (pull_request)" ;;
-	fuji-recipe-lab) main_status_context="CI / Rust Workspace, Lint & Codegen (pull_request)" ;;
-	pages) main_status_context="CI / check (pull_request)" ;;
-	passage) main_status_context="CI / check (pull_request)" ;;
+	ferro) main_status_contexts=("Spec & Rust Conformance / conformance (pull_request)") ;;
+	feed-me) main_status_contexts=("CI / Presubmit (pull_request)") ;;
+	fuji-recipe-lab) main_status_contexts=("CI / Rust Workspace, Lint & Codegen (pull_request)") ;;
+	pages) main_status_contexts=("CI / check (pull_request)") ;;
+	passage)
+		main_status_contexts=(
+			"CI / Static checks, web tests, privacy, and spike (pull_request)"
+			"CI / Tests (domain, integrations, evals, scripts, spikes) (pull_request)"
+			"CI / Tests (runtime) (pull_request)"
+			"CI / Tests (server) (pull_request)"
+		)
+		;;
 	esac
 
-	if [ -n "$main_status_context" ]; then
+	if [ "${#main_status_contexts[@]}" -gt 0 ]; then
 		main_payload="$(jq -nc \
 			--arg branch "main" \
 			--arg admin "$ADMIN_USER" \
 			--arg bot "$BOT_USER" \
-			--arg ctx "$main_status_context" \
 			'{
         branch_name: $branch,
         rule_name: $branch,
@@ -186,11 +192,11 @@ for repo in "${REPOS[@]}"; do
         enable_merge_whitelist: true,
         merge_whitelist_usernames: [$admin, $bot],
         enable_status_check: true,
-        status_check_contexts: [$ctx],
+        status_check_contexts: $ARGS.positional,
         block_on_outdated_branch: false,
         block_on_rejected_reviews: true,
         dismiss_stale_approvals: true
-      }')"
+      }' --args "${main_status_contexts[@]}")"
 		ensure_branch_protection "$repo" "main" "$main_payload"
 		remove_branch_protection "$repo" "dev"
 	else

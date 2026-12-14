@@ -312,3 +312,101 @@ def test_prune_merged_worktrees_prunes_ancestor_and_squash_and_preserves_dirty_a
     assert wt_rex.is_dir()
     assert wt_fresh.is_dir()
     assert wt_unmerged.is_dir()
+
+
+def test_clean_idle_worktree_targets_cleans_nested_and_apple_artifacts(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    old = now - 30 * 3600.0  # > 24h
+
+    wt = tmp_path / "wt-fuji"
+    wt.mkdir()
+    (wt / "Cargo.toml").write_text('[package]\nname = "fuji"\n', encoding="utf-8")
+    (wt / "target" / "debug").mkdir(parents=True)
+    (wt / "rust" / "target" / "release").mkdir(parents=True)
+    (wt / "apple" / "Build").mkdir(parents=True)
+    (wt / "apple" / "Frameworks" / "FujiCore.xcframework").mkdir(parents=True)
+    (wt / "apple" / "Sources").mkdir(parents=True)
+    (wt / "apple" / "Sources" / "App.swift").write_text("struct App {}", encoding="utf-8")
+    for p in (wt, wt / "Cargo.toml", wt / "rust", wt / "apple"):
+        os.utime(p, (old, old))
+
+    cleaned = disk_watch.clean_idle_worktree_targets(
+        tmp_path,
+        auto_clean_days=1.0,
+        active_rex_blob="",
+        active_ps_blob="",
+        now_ts=now,
+    )
+    cleaned_paths = {Path(c["path"]).relative_to(wt).as_posix() for c in cleaned}
+    assert cleaned_paths == {
+        "target",
+        "rust/target",
+        "apple/Build",
+        "apple/Frameworks/FujiCore.xcframework",
+    }
+    assert (wt / "apple" / "Sources" / "App.swift").is_file()
+
+
+def test_remote_disk_probe_cleans_nested_target_and_prunes_merged_worktree(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    old = now - 48 * 3600.0
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "README.md").write_text("hi\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "init")
+    sha = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "update-ref", "refs/remotes/origin/main", sha)
+
+    wt_root = tmp_path / "worktrees"
+    wt_root.mkdir()
+    wt_merged = wt_root / "wt-merged"
+    _git(repo, "worktree", "add", "-b", "fix/merged", str(wt_merged), "main")
+    os.utime(wt_merged, (old, old))
+    os.utime(wt_merged / "README.md", (old, old))
+
+    wt_nested = wt_root / "wt-nested"
+    (wt_nested / "core" / "target" / "debug").mkdir(parents=True)
+    os.utime(wt_nested, (old, old))
+    os.utime(wt_nested / "core", (old, old))
+
+    res = _remote_disk_probe.run_probe(
+        host_id="pp-wsl1",
+        worktree_root=str(wt_root),
+        auto_clean_days=1.0,
+        active_rex_blob="",
+        active_ps_blob="",
+        disk_path=str(tmp_path),
+        extra_dirs={},
+        prune_merged_hours=2.0,
+        fetch_origin=False,
+        now_ts=now,
+    )
+    assert [p["worktree"] for p in res["pruned_worktrees"]] == ["wt-merged"]
+    assert not wt_merged.exists()
+    assert [c["worktree"] for c in res["cleaned_targets"]] == ["wt-nested"]
+    assert not (wt_nested / "core" / "target").exists()
+
+
+def test_hermes_hygiene_watch_flags_policy_budget_violations(tmp_path: Path) -> None:
+    wiki = tmp_path / "wiki"
+    pdir = wiki / "policies"
+    pdir.mkdir(parents=True)
+    (pdir / "roles.yaml").write_text(
+        "common_file: all-bots.md\nroles:\n  orchestrator:\n    file: orchestrator.md\n",
+        encoding="utf-8",
+    )
+    (pdir / "all-bots.md").write_text("ok", encoding="utf-8")
+    (pdir / "orchestrator.md").write_text("x" * 4250, encoding="utf-8")
+
+    out = hygiene.run_hygiene(
+        tmp_path,
+        wiki_dir=wiki,
+        rex_lister=lambda: [],
+    )
+    assert "Policy section budget violations" in out
+    assert "`orchestrator.md`: 4250/4000 chars" in out

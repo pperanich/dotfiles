@@ -12,7 +12,7 @@ from typing import Any
 
 GIB = 1024**3
 MARKER = "__DISK_JSON__"
-_IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build"})
+_IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build", "DerivedData"})
 
 
 def _du_bytes(path: Path) -> int:
@@ -55,6 +55,128 @@ def _is_cargo_target(target_dir: Path) -> bool:
     )
 
 
+def _find_cargo_targets(wt: Path) -> list[Path]:
+    found: list[Path] = []
+    top = wt / "target"
+    if _is_cargo_target(top):
+        found.append(top)
+    try:
+        children = sorted(wt.iterdir())
+    except OSError:
+        children = []
+    for child in children:
+        if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
+            nested = child / "target"
+            if _is_cargo_target(nested):
+                found.append(nested)
+    return found
+
+
+def _worktree_parent(wt: Path) -> Path | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(wt), "rev-parse", "--git-dir", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return None
+    gdir = (wt / lines[0]).resolve() if not Path(lines[0]).is_absolute() else Path(lines[0]).resolve()
+    cdir = (wt / lines[1]).resolve() if not Path(lines[1]).is_absolute() else Path(lines[1]).resolve()
+    return None if gdir == cdir else cdir.parent
+
+
+def _try_prune_merged(wt: Path, fetched_parents: set[Path], *, fetch_origin: bool) -> dict[str, Any] | None:
+    parent = _worktree_parent(wt)
+    if parent is None or wt.resolve() == parent.resolve():
+        return None
+    try:
+        st = subprocess.run(
+            ["git", "-C", str(wt), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if st.returncode != 0 or st.stdout.strip():
+            return None
+        br_p = subprocess.run(
+            ["git", "-C", str(wt), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        branch = br_p.stdout.strip() if br_p.returncode == 0 else "?"
+        if branch in {"main", "master"}:
+            return None
+        sha_p = subprocess.run(
+            ["git", "-C", str(wt), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        head_sha = sha_p.stdout.strip() if sha_p.returncode == 0 else ""
+        if len(head_sha) < 7:
+            return None
+        if fetch_origin and parent not in fetched_parents:
+            fetched_parents.add(parent)
+            subprocess.run(
+                ["git", "-C", str(parent), "fetch", "--prune", "origin", "main"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        anc = subprocess.run(
+            ["git", "-C", str(parent), "merge-base", "--is-ancestor", head_sha, "origin/main"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if anc.returncode != 0:
+            return None
+        size_b = _du_bytes(wt)
+        rm = subprocess.run(
+            ["git", "-C", str(parent), "worktree", "remove", str(wt)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if rm.returncode != 0:
+            return None
+        subprocess.run(
+            ["git", "-C", str(parent), "worktree", "prune"], capture_output=True, timeout=15, check=False
+        )
+        if branch not in {"HEAD", "main", "master", "?"}:
+            subprocess.run(
+                ["git", "-C", str(parent), "branch", "-D", branch],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        return {
+            "worktree": wt.name,
+            "repo": parent.name,
+            "branch": branch,
+            "head_sha": head_sha[:12],
+            "reason": "ancestor-of-origin/main",
+            "reclaimed_gib": round(size_b / GIB, 2),
+        }
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def run_probe(
     *,
     host_id: str,
@@ -64,12 +186,15 @@ def run_probe(
     active_ps_blob: str | None = None,
     disk_path: str = "/",
     extra_dirs: dict[str, str] | None = None,
+    prune_merged_hours: float = 2.0,
+    fetch_origin: bool = True,
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     wt_root = Path(worktree_root)
     now = time.time() if now_ts is None else now_ts
     cleaned: list[dict[str, Any]] = []
-    if auto_clean_days > 0 and wt_root.is_dir():
+    pruned: list[dict[str, Any]] = []
+    if wt_root.is_dir():
         ps_ok = active_ps_blob is not None
         if active_ps_blob is None:
             try:
@@ -82,19 +207,34 @@ def run_probe(
 
         if ps_ok and active_ps_blob is not None:
             cutoff = now - auto_clean_days * 86400.0
+            prune_cutoff = now - prune_merged_hours * 3600.0
+            fetched_parents: set[Path] = set()
             for wt in sorted(wt_root.iterdir()):
-                if not wt.is_dir():
+                if not wt.is_dir() or wt.is_symlink():
                     continue
                 if wt.name in active_rex_blob or str(wt) in active_rex_blob:
                     continue
                 if wt.name in active_ps_blob or str(wt) in active_ps_blob:
                     continue
                 mtime = _worktree_latest_mtime(wt)
-                target_dir = wt / "target"
-                if mtime > 0 and mtime <= cutoff and _is_cargo_target(target_dir):
-                    size_b = _du_bytes(target_dir)
-                    shutil.rmtree(target_dir, ignore_errors=True)
-                    cleaned.append({"worktree": wt.name, "reclaimed_gib": round(size_b / GIB, 2)})
+                if prune_merged_hours >= 0 and (
+                    prune_merged_hours == 0 or (mtime > 0 and mtime <= prune_cutoff)
+                ):
+                    pruned_entry = _try_prune_merged(wt, fetched_parents, fetch_origin=fetch_origin)
+                    if pruned_entry is not None:
+                        pruned.append(pruned_entry)
+                        continue
+                if auto_clean_days > 0 and mtime > 0 and mtime <= cutoff:
+                    for target_dir in _find_cargo_targets(wt):
+                        size_b = _du_bytes(target_dir)
+                        shutil.rmtree(target_dir, ignore_errors=True)
+                        cleaned.append(
+                            {
+                                "worktree": wt.name,
+                                "path": str(target_dir),
+                                "reclaimed_gib": round(size_b / GIB, 2),
+                            }
+                        )
 
     usage = shutil.disk_usage(disk_path)
     worktrees: list[dict[str, Any]] = []
@@ -134,6 +274,7 @@ def run_probe(
         "worktrees": worktrees[:10],
         "extras_gib": extras,
         "cleaned_targets": cleaned,
+        "pruned_worktrees": pruned,
     }
 
 
@@ -143,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     result = run_probe(
         host_id=str(cfg["host_id"]),
         worktree_root=str(cfg["worktree_root"]),
-        auto_clean_days=float(cfg.get("auto_clean_days", 7.0)),
+        auto_clean_days=float(cfg.get("auto_clean_days", 1.0)),
         active_rex_blob=str(cfg.get("active_rex_blob", "")),
     )
     print(MARKER + json.dumps(result))

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from hermes_automation.disk import repo_origin_slug
 from hermes_automation.timeutil import parse_timestamp
 
 
@@ -24,6 +25,17 @@ class KanbanCard:
     status: str
     assignee: str
     updated_ts: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class MarkedKanbanTask:
+    board: str
+    card_id: str
+    title: str
+    status: str
+    assignee: str
+    marker_text: str
+    implementer: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +124,189 @@ def query_waiting_kanban_cards(
                 )
             )
     return cards
+
+
+def load_board_repos(state_root: Path) -> dict[str, str]:
+    """Map Gitea repo slugs (owner/name) to non-archived Kanban board slugs via board.json workdirs."""
+    boards_dir = state_root / "kanban" / "boards"
+    if not boards_dir.is_dir():
+        return {}
+    mapping: dict[str, str] = {}
+    for board in sorted(boards_dir.iterdir()):
+        cfg_path = board / "board.json"
+        if not cfg_path.is_file():
+            continue
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict) or data.get("archived"):
+            continue
+        raw_wd = str(data.get("default_workdir") or "").strip()
+        if not raw_wd:
+            continue
+        slug = repo_origin_slug(Path(raw_wd))
+        if slug:
+            mapping[slug] = board.name
+    return mapping
+
+
+def query_board_tasks(
+    state_root: Path,
+    board: str,
+    *,
+    statuses: Sequence[str],
+) -> list[KanbanCard]:
+    """Return tasks in *statuses* on a single Kanban board."""
+    if not statuses:
+        return []
+    db_path = (
+        state_root / "kanban.db"
+        if board == "default"
+        else state_root / "kanban" / "boards" / board / "kanban.db"
+    )
+    if not db_path.is_file():
+        return []
+    placeholders = ", ".join("?" for _ in statuses)
+    cards: list[KanbanCard] = []
+    try:
+        with open_sqlite_ro(db_path) as conn:
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+            if "status" not in cols:
+                return []
+            time_expr = (
+                "updated_at" if "updated_at" in cols else ("created_at" if "created_at" in cols else "NULL")
+            )
+            assignee_expr = "assignee" if "assignee" in cols else "''"
+            rows = conn.execute(
+                f"SELECT id, title, status, {assignee_expr}, {time_expr} "
+                f"FROM tasks WHERE status IN ({placeholders}) ORDER BY id ASC",
+                tuple(statuses),
+            ).fetchall()
+    except sqlite3.Error:
+        return []
+    for tid, title, status, assignee, ts_raw in rows:
+        cards.append(
+            KanbanCard(
+                board=board,
+                card_id=str(tid),
+                title=str(title or ""),
+                status=str(status),
+                assignee=str(assignee or "unassigned"),
+                updated_ts=parse_timestamp(ts_raw),
+            )
+        )
+    return cards
+
+
+def _resolve_implementer_from_events(
+    conn: sqlite3.Connection, task_id: str, current_assignee: str
+) -> str | None:
+    if current_assignee and current_assignee not in {"critic", "unassigned"}:
+        return current_assignee
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "task_events" not in tables:
+        return None
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(task_events)")}
+    kind_col = "event_type" if "event_type" in cols else ("kind" if "kind" in cols else None)
+    payload_col = "payload" if "payload" in cols else ("data" if "data" in cols else None)
+    if not kind_col or not payload_col:
+        return None
+    rows = conn.execute(
+        f"SELECT {kind_col}, {payload_col} FROM task_events WHERE task_id = ? ORDER BY rowid DESC LIMIT 20",
+        (task_id,),
+    ).fetchall()
+    for _kind, raw_payload in rows:
+        if not raw_payload:
+            continue
+        try:
+            payload = json.loads(raw_payload) if isinstance(raw_payload, str) else {}
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        for key in ("previous_assignee", "from_assignee", "implementer", "original_assignee", "assignee"):
+            cand = str(payload.get(key) or "").strip()
+            if cand and cand not in {"critic", "unassigned"}:
+                return cand
+    return None
+
+
+def query_marked_kanban_tasks(
+    state_root: Path,
+    *,
+    statuses: Sequence[str],
+    marker_prefix: str,
+) -> list[MarkedKanbanTask]:
+    """Find tasks in *statuses* carrying *marker_prefix* in comments, events, body, or result."""
+    if not statuses or not marker_prefix:
+        return []
+    placeholders = ", ".join("?" for _ in statuses)
+    found: list[MarkedKanbanTask] = []
+    for board, db_path in find_kanban_dbs(state_root):
+        try:
+            with open_sqlite_ro(db_path) as conn:
+                tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "tasks" not in tables:
+                    continue
+                tcols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+                if "status" not in tcols:
+                    continue
+                assignee_expr = "assignee" if "assignee" in tcols else "''"
+                body_expr = "body" if "body" in tcols else "''"
+                result_expr = "result" if "result" in tcols else "''"
+                rows = conn.execute(
+                    f"SELECT id, title, status, {assignee_expr}, {body_expr}, {result_expr} "
+                    f"FROM tasks WHERE status IN ({placeholders}) ORDER BY id ASC",
+                    tuple(statuses),
+                ).fetchall()
+                has_comments = "task_comments" in tables
+                comment_col = ""
+                if has_comments:
+                    ccols = {row[1] for row in conn.execute("PRAGMA table_info(task_comments)")}
+                    comment_col = "body" if "body" in ccols else ("content" if "content" in ccols else "")
+                has_events = "task_events" in tables
+                event_col = ""
+                if has_events:
+                    ecols = {row[1] for row in conn.execute("PRAGMA table_info(task_events)")}
+                    event_col = "payload" if "payload" in ecols else ("data" if "data" in ecols else "")
+
+                for tid, title, status, assignee, body, result in rows:
+                    texts: list[str] = []
+                    if has_comments and comment_col:
+                        crows = conn.execute(
+                            f"SELECT {comment_col} FROM task_comments WHERE task_id = ? ORDER BY rowid DESC LIMIT 20",
+                            (tid,),
+                        ).fetchall()
+                        texts.extend(str(r[0] or "") for r in crows)
+                    if has_events and event_col:
+                        erows = conn.execute(
+                            f"SELECT {event_col} FROM task_events WHERE task_id = ? ORDER BY rowid DESC LIMIT 20",
+                            (tid,),
+                        ).fetchall()
+                        texts.extend(str(r[0] or "") for r in erows)
+                    texts.append(str(result or ""))
+                    texts.append(str(body or ""))
+
+                    matched = next((t for t in texts if marker_prefix in t), None)
+                    if matched is None:
+                        continue
+                    assignee_str = str(assignee or "unassigned")
+                    implementer = _resolve_implementer_from_events(conn, str(tid), assignee_str)
+                    found.append(
+                        MarkedKanbanTask(
+                            board=board,
+                            card_id=str(tid),
+                            title=str(title or ""),
+                            status=str(status),
+                            assignee=assignee_str,
+                            marker_text=matched,
+                            implementer=implementer,
+                        )
+                    )
+        except sqlite3.Error:
+            continue
+    return found
 
 
 def count_recent_sessions(state_root: Path, since_ts: float) -> list[dict[str, Any]]:

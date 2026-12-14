@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +79,247 @@ def test_gitea_ci_watch_surfaces_fetcher_error(tmp_path: Path) -> None:
     out = ci.run_watch(["pperanich/dotfiles"], state_path, fetcher=boom)
     assert "Gitea Watch Errors" in out
     assert "gitea unreachable" in out
+
+
+def test_gitea_ci_watch_detects_completed_failure_conclusion(tmp_path: Path) -> None:
+    state_path = tmp_path / "gitea-ci-watch.json"
+    initial = {"runs": [], "pulls": []}
+    assert ci.run_watch(["pperanich/passage"], state_path, fetcher=lambda _r: initial) == ""
+
+    failed = {
+        "runs": [
+            {
+                "id": 1444,
+                "status": "completed",
+                "conclusion": "failure",
+                "display_title": "CI",
+                "head_branch": "main",
+                "head_sha": "8377211c5370",
+                "html_url": "https://gitea.example/runs/1444",
+            }
+        ],
+        "pulls": [],
+    }
+    out = ci.run_watch(["pperanich/passage"], state_path, fetcher=lambda _r: failed)
+    assert "run #1444" in out
+    assert "`failure`" in out
+
+
+def _init_board_db(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE tasks (id TEXT, title TEXT, body TEXT, result TEXT, status TEXT, assignee TEXT, created_at REAL)"
+    )
+    conn.execute("CREATE TABLE task_comments (task_id TEXT, body TEXT)")
+    conn.execute("CREATE TABLE task_events (task_id TEXT, event_type TEXT, payload TEXT)")
+    conn.commit()
+    return conn
+
+
+def test_gitea_ci_watch_reconciles_queued_merges(tmp_path: Path) -> None:
+    state_root = tmp_path / "hermes"
+    db = state_root / "kanban" / "boards" / "passage" / "kanban.db"
+    conn = _init_board_db(db)
+    try:
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("t_merged", "Merged PR", "", "", "scheduled", "critic", 100.0),
+        )
+        conn.execute(
+            "INSERT INTO task_comments VALUES (?, ?)",
+            ("t_merged", "Waiting <!-- hermes-queued-merge: repo=pperanich/passage pr=1 sha=aaaa1111 -->"),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("t_failed", "Failed PR", "", "", "scheduled", "critic", 100.0),
+        )
+        conn.execute(
+            "INSERT INTO task_comments VALUES (?, ?)",
+            ("t_failed", "Waiting <!-- hermes-queued-merge: repo=pperanich/passage pr=2 sha=bbbb2222 -->"),
+        )
+        conn.execute(
+            "INSERT INTO task_events VALUES (?, ?, ?)",
+            ("t_failed", "review_requested", json.dumps({"previous_assignee": "passage"})),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("t_pending", "Pending PR", "", "", "blocked", "critic", 100.0),
+        )
+        conn.execute(
+            "INSERT INTO task_comments VALUES (?, ?)",
+            ("t_pending", "Queued <!-- hermes-queued-merge: repo=pperanich/passage pr=3 sha=cccc3333 -->"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    pr_map = {
+        ("pperanich/passage", 1): {
+            "state": "closed",
+            "merged": True,
+            "mergeable": True,
+            "head_sha": "aaaa1111deadbeef",
+            "ci_state": "success",
+            "failed_contexts": [],
+        },
+        ("pperanich/passage", 2): {
+            "state": "open",
+            "merged": False,
+            "mergeable": True,
+            "head_sha": "bbbb2222deadbeef",
+            "ci_state": "failure",
+            "failed_contexts": ["CI / Tests (server) (pull_request)"],
+        },
+        ("pperanich/passage", 3): {
+            "state": "open",
+            "merged": False,
+            "mergeable": True,
+            "head_sha": "cccc3333deadbeef",
+            "ci_state": "pending",
+            "failed_contexts": [],
+        },
+    }
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_runner(board: str, args: list[str] | tuple[str, ...]) -> tuple[bool, str]:
+        calls.append((board, list(args)))
+        return True, "ok"
+
+    actions = ci.reconcile_queued_merges(
+        state_root,
+        pr_fetcher=lambda r, n: pr_map[(r, n)],
+        kanban_runner=fake_runner,
+    )
+    assert any("Completed `[passage]` #t_merged" in a for a in actions)
+    assert any("Reopened `[passage]` #t_failed -> `passage`" in a for a in actions)
+    assert any("Parked `[passage]` #t_pending in `scheduled`" in a for a in actions)
+
+    assert ("passage", ["unblock", "t_merged", "--reason", "Merged pperanich/passage#1"]) in calls
+    assert (
+        "passage",
+        ["complete", "--force", "t_merged", "--result", "Merged PR #1 (aaaa111) on pperanich/passage"],
+    ) in calls
+    assert ("passage", ["assign", "t_failed", "passage"]) in calls
+    assert any(b == "passage" and a[:2] == ["unblock", "t_failed"] for b, a in calls)
+    assert any(b == "passage" and a[:2] == ["schedule", "t_pending"] for b, a in calls)
+
+
+def test_gitea_ci_watch_red_main_circuit_breaker_and_serialized_recovery(tmp_path: Path) -> None:
+    state_root = tmp_path / "hermes"
+    state_path = tmp_path / "gitea-ci-watch.json"
+    health_path = state_root / "state" / "gitea-main-health.json"
+    db = state_root / "kanban" / "boards" / "passage" / "kanban.db"
+    conn = _init_board_db(db)
+    try:
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("t_feat", "feat: add desk streaming", "", "", "todo", "passage", 100.0),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("t_ci", "fix(ci): increase docker /dev/shm size", "", "", "todo", "passage", 100.0),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_runner(board: str, args: list[str] | tuple[str, ...]) -> tuple[bool, str]:
+        calls.append((board, list(args)))
+        return True, "ok"
+
+    red_data = {
+        "runs": [
+            {
+                "id": 1444,
+                "status": "completed",
+                "conclusion": "failure",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "8377211",
+                "html_url": "https://gitea.example/runs/1444",
+            }
+        ],
+        "pulls": [],
+        "main_health": {
+            "state": "red",
+            "sha": "8377211c5370",
+            "run_id": 1444,
+            "run_url": "https://gitea.example/runs/1444",
+        },
+    }
+    out_red = ci.run_watch(
+        ["pperanich/passage"],
+        state_path,
+        fetcher=lambda _r: red_data,
+        state_root=state_root,
+        health_path=health_path,
+        kanban_runner=fake_runner,
+        board_repos={"pperanich/passage": "passage"},
+        now_ts=1_700_000_000.0,
+    )
+    assert "Red-`main` circuit breaker paused 1 feature card(s)" in out_red
+    # Feature card paused; CI fix card spared.
+    assert any(b == "passage" and a[:2] == ["schedule", "t_feat"] for b, a in calls)
+    assert not any(b == "passage" and len(a) >= 2 and a[1] == "t_ci" for b, a in calls)
+    persisted = json.loads(health_path.read_text(encoding="utf-8"))
+    assert persisted["repos"]["pperanich/passage"]["state"] == "red"
+
+    # Simulate t_feat now being scheduled with red-main marker, then main turning green with 2 stale PRs.
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("UPDATE tasks SET status = 'scheduled' WHERE id = 't_feat'")
+        conn.execute(
+            "INSERT INTO task_comments VALUES (?, ?)",
+            ("t_feat", "Paused <!-- hermes-red-main-pause: repo=pperanich/passage sha=8377211c5370 -->"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    calls.clear()
+    green_data = {
+        "runs": [],
+        "pulls": [
+            {
+                "number": 2,
+                "draft": False,
+                "title": "Second PR",
+                "base": {"sha": "8377211c5370"},
+                "updated_at": "2026-12-13T20:00:00Z",
+            },
+            {
+                "number": 1,
+                "draft": False,
+                "title": "Oldest PR",
+                "base": {"sha": "8377211c5370"},
+                "updated_at": "2026-12-13T19:00:00Z",
+            },
+        ],
+        "main_health": {
+            "state": "green",
+            "sha": "9999999aaaaa",
+            "run_id": 1466,
+            "run_url": "https://gitea.example/runs/1466",
+        },
+    }
+    out_green = ci.run_watch(
+        ["pperanich/passage"],
+        state_path,
+        fetcher=lambda _r: green_data,
+        state_root=state_root,
+        health_path=health_path,
+        kanban_runner=fake_runner,
+        board_repos={"pperanich/passage": "passage"},
+        now_ts=1_700_001_000.0,
+    )
+    assert "Green-`main` recovery unblocked 1 paused card(s)" in out_green
+    assert "[POST-RECOVERY DRAIN]" in out_green
+    assert "PR #1 first" in out_green
+    assert "PR #2 first" not in out_green
+    assert any(b == "passage" and a[:2] == ["unblock", "t_feat"] for b, a in calls)
 
 
 def test_gitea_weekly_digest_filters_merged_and_stale(tmp_path: Path) -> None:

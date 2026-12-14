@@ -16,7 +16,14 @@ _PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
-from fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section  # noqa: E402
+from fleet_policy.loader import (  # noqa: E402
+    MAX_SECTION_CHARS,
+    PolicyBudgetError,
+    main as loader_main,
+    render_common_section,
+    render_role_section,
+    validate_policies_dir,
+)
 from fleet_policy.merge_runner import inspect_pr, run_merge  # noqa: E402
 from fleet_policy.merge_tool import (  # noqa: E402
     handle_gitea_inspect_pr,
@@ -40,7 +47,7 @@ def _load_plugin_module() -> Any:
 
 def _write_policies(tmp_path: Path) -> Path:
     pdir = tmp_path / "policies"
-    pdir.mkdir()
+    pdir.mkdir(parents=True)
     (pdir / "all-bots.md").write_text("# Common Rules\nZero em dashes.", encoding="utf-8")
     (pdir / "orchestrator.md").write_text("# Orchestrator Rules\nRebase onto origin/main.", encoding="utf-8")
     (pdir / "critic-review.md").write_text("# Critic Rules\nRequire RED/GREEN proof.", encoding="utf-8")
@@ -85,7 +92,51 @@ def test_path_traversal_refused_and_budget_enforced(tmp_path: Path) -> None:
     (pdir / "roles.yaml").write_text("common_file: huge.md\nroles: {}\n", encoding="utf-8")
     (pdir / "huge.md").write_text("x" * (MAX_SECTION_CHARS + 500), encoding="utf-8")
     out = render_common_section({"profile_name": "ferro"}, policies_dir=pdir)
-    assert out is not None and len(out) == MAX_SECTION_CHARS
+    assert out is not None and len(out) <= MAX_SECTION_CHARS
+    assert "[POLICY TRUNCATED: huge.md" in out
+
+    with pytest.raises(PolicyBudgetError, match="huge.md"):
+        validate_policies_dir(pdir)
+    assert loader_main(["--check", str(pdir)]) == 1
+
+    # Valid manifest passes both validate_policies_dir and CLI --check.
+    good_dir = _write_policies(tmp_path / "good")
+    checked = validate_policies_dir(good_dir)
+    assert [c["file"] for c in checked] == ["all-bots.md", "orchestrator.md", "critic-review.md"]
+    assert loader_main(["--check", str(good_dir)]) == 0
+
+
+def test_red_main_circuit_breaker_banner(tmp_path: Path) -> None:
+    pdir = _write_policies(tmp_path)
+    health_path = tmp_path / "gitea-main-health.json"
+    health_path.write_text(
+        json.dumps(
+            {
+                "repos": {
+                    "pperanich/passage": {
+                        "state": "red",
+                        "sha": "8377211c53708820",
+                        "run_url": "https://gitea.example/pperanich/passage/actions/runs/1444",
+                    },
+                    "pperanich/ferro": {"state": "green", "sha": "a14c3689"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pdir / "roles.yaml").write_text(
+        "common_file: all-bots.md\nroles:\n  orchestrator:\n    file: orchestrator.md\n"
+        "    profiles: [ferro, passage]\n",
+        encoding="utf-8",
+    )
+    passage_role = render_role_section({"profile_name": "passage"}, policies_dir=pdir, health_path=health_path)
+    assert passage_role is not None
+    assert "[RED MAIN CIRCUIT BREAKER]" in passage_role
+    assert "8377211" in passage_role
+
+    ferro_role = render_role_section({"profile_name": "ferro"}, policies_dir=pdir, health_path=health_path)
+    assert ferro_role is not None
+    assert "[RED MAIN CIRCUIT BREAKER]" not in ferro_role
 
 
 def test_multiplex_idempotent_registration(tmp_path: Path) -> None:
@@ -282,9 +333,20 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
         "merged": False,
         "mergeable": True,
         "user": {"login": "hermes-bot"},
-        "base": {"ref": "main"},
+        "base": {"ref": "main", "sha": "1111111111111111111111111111111111111111"},
         "head": {"ref": "fix/clean", "sha": full_sha},
         "html_url": "https://gitea.example/pperanich/ferro/pulls/2",
+    }
+    branch_head = {"id": "2222222222222222222222222222222222222222"}
+    status_payload: dict[str, Any] = {
+        "state": "success",
+        "statuses": [
+            {
+                "context": "Spec & Rust Conformance / conformance (pull_request)",
+                "status": "success",
+                "description": "ok",
+            }
+        ],
     }
     posts: list[tuple[str, str, dict[str, Any]]] = []
     next_post_code = {"status": 201}
@@ -303,10 +365,9 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
             if self.path.endswith("/files"):
                 payload: Any = [{"filename": "a.rs", "status": "modified", "additions": 1, "deletions": 0}]
             elif self.path.endswith("/status"):
-                payload = {
-                    "state": "success",
-                    "statuses": [{"context": "Spec & Rust Conformance / conformance (pull_request)", "status": "success", "description": "ok"}],
-                }
+                payload = status_payload
+            elif "/branches/" in self.path:
+                payload = {"name": "main", "commit": branch_head}
             else:
                 payload = pr_payload
             self.send_response(200)
@@ -336,20 +397,26 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
         monkeypatch.setenv("HERMES_GITEA_TOKEN_FILE", str(tok_file))
         monkeypatch.delenv("HERMES_GITEA_TOKEN", raising=False)
 
-        # Read-only inspect_pr returns metadata, files, bounded diff, and CI status.
+        # Read-only inspect_pr returns metadata, base drift, status_counts, files, bounded diff, and CI status.
         insp = inspect_pr("pperanich/ferro", 2)
         assert insp["ok"] is True
         assert insp["base_branch"] == "main"
+        assert insp["base_sha"] == "1111111111111111111111111111111111111111"
+        assert insp["base_head_sha"] == "2222222222222222222222222222222222222222"
+        assert insp["behind_base"] is True
+        assert insp["status_counts"] == {"success": 1, "pending": 0, "failure": 0, "skipped": 0, "other": 0}
         assert insp["head_branch"] == "fix/clean"
         assert insp["head_sha"] == full_sha
         assert insp["ci_state"] == "success"
         assert insp["files"][0]["filename"] == "a.rs"
         assert "+fn ok()" in insp["diff"]
 
-        # Open non-draft main PR matching short SHA queues merge with full head_commit_id.
+        # Open non-draft main PR matching short SHA queues merge with full head_commit_id and kanban_marker.
         r201 = run_merge("pperanich/ferro", 2, "41afecf", title="fix(visuals): clean")
         assert r201["ok"] is True and r201["status"] == "queued_for_ci"
         assert r201["base_branch"] == "main"
+        assert f"repo=pperanich/ferro pr=2 sha={full_sha}" in r201["kanban_marker"]
+        assert "kanban_block" in r201["next_action"]
         assert posts[-1][0] == "/api/v1/repos/pperanich/ferro/pulls/2/merge"
         assert posts[-1][1] == "token pat_direct_test"
         assert posts[-1][2]["Do"] == "squash"
@@ -361,6 +428,20 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
         next_post_code["status"] = 200
         r200 = run_merge("pperanich/ferro", 2, full_sha)
         assert r200["ok"] is True and r200["status"] == "merged"
+        assert "kanban_marker" not in r200
+
+        # Legitimate path-filtered skips (feed-me style) are accepted when gate check passes.
+        status_payload["statuses"] = [
+            {"context": "CI / iOS tests (pull_request)", "status": "skipped", "description": "Skipped"},
+            {"context": "CI / Presubmit (pull_request)", "status": "success", "description": "ok"},
+        ]
+        r_partial = run_merge(
+            "pperanich/feed-me",
+            2,
+            full_sha,
+            required_status_contexts=("CI / Presubmit (pull_request)",),
+        )
+        assert r_partial["ok"] is True and r_partial["status"] == "merged"
 
         # Upstream 403 surfaces as rejected.
         next_post_code["status"] = 403
@@ -368,6 +449,48 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
         assert r403["ok"] is False and r403["status"] == "rejected" and r403["http_status"] == 403
 
         post_count = len(posts)
+
+        # Unmergeable PR is rejected before POST /merge.
+        pr_payload["mergeable"] = False
+        r_unm = run_merge("pperanich/ferro", 2, full_sha)
+        assert r_unm["ok"] is False and "not mergeable" in r_unm["error"]
+        assert len(posts) == post_count
+        pr_payload["mergeable"] = True
+
+        # Red CI state is rejected before POST /merge.
+        status_payload["state"] = "failure"
+        r_red = run_merge("pperanich/ferro", 2, full_sha)
+        assert r_red["ok"] is False and "failure" in r_red["error"]
+        assert len(posts) == post_count
+
+        # All-skipped CI (zero passed, zero pending) is rejected before POST /merge.
+        status_payload["state"] = "success"
+        status_payload["statuses"] = [
+            {"context": "CI / job1 (pull_request)", "status": "skipped", "description": "Skipped"},
+            {"context": "CI / job2 (pull_request)", "status": "skipped", "description": "Skipped"},
+        ]
+        r_all_skip = run_merge("pperanich/ferro", 2, full_sha)
+        assert r_all_skip["ok"] is False and "all completed CI checks skipped" in r_all_skip["error"]
+        assert len(posts) == post_count
+
+        # Skipped required check is rejected even when another check passed.
+        status_payload["statuses"] = [
+            {"context": "CI / Classify (pull_request)", "status": "success", "description": "ok"},
+            {"context": "CI / Presubmit (pull_request)", "status": "skipped", "description": "Skipped"},
+        ]
+        r_req_skip = run_merge(
+            "pperanich/feed-me",
+            2,
+            full_sha,
+            required_status_contexts=("CI / Presubmit (pull_request)",),
+        )
+        assert r_req_skip["ok"] is False and "Presubmit" in r_req_skip["error"]
+        assert len(posts) == post_count
+
+        # Restore healthy status for remaining guard checks.
+        status_payload["statuses"] = [
+            {"context": "Spec & Rust Conformance / conformance (pull_request)", "status": "success", "description": "ok"}
+        ]
 
         # Hard-denied pperanich/dotfiles is always rejected before POST /merge.
         rdot = run_merge("pperanich/dotfiles", 2, full_sha, allowed_branches=("main",))

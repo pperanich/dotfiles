@@ -141,17 +141,16 @@ in
     enable = true;
     url = "https://gitea.prestonperanich.com";
     tokenSecret = "gitea-runner-token";
-    # 12C/24T with 31 GiB RAM: cap concurrent jobs at 4 (with 6 Cargo jobs each)
-    # so parallel Rust/Android/Playwright builds stay within RAM and thermal budgets.
-    capacity = 4;
+    # 12C/24T with 31 GiB RAM: cap concurrent jobs at 2 (4 Cargo jobs each) alongside Rex workers.
+    capacity = 2;
     envs = {
-      CARGO_BUILD_JOBS = "6";
+      CARGO_BUILD_JOBS = "4";
+      CARGO_INCREMENTAL = "0";
       RUST_MIN_STACK = "16777216";
     };
-    # Expose host /dev/kvm (AMD-V via WSL2) for Android emulator tests; project
-    # cache mounts plug in via my.giteaRunner.containerMounts.
+    # Expose host /dev/kvm (AMD-V via WSL2) and 2 GiB /dev/shm for Playwright/Chromium CI jobs.
     containerPrivileged = true;
-    containerOptions = "--device /dev/kvm";
+    containerOptions = "--device /dev/kvm --shm-size=2g";
     sccacheWebdav.enable = true;
   };
 

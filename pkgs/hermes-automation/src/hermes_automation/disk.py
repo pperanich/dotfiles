@@ -12,7 +12,7 @@ GIB = 1024**3
 MIB = 1024**2
 KIB = 1024
 
-_IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build"})
+_IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build", "DerivedData"})
 _ORIGIN_SLUG_RE = re.compile(r"(?:://[^/]+/|[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
 
@@ -126,6 +126,49 @@ def is_cargo_target_dir(target_dir: Path) -> bool:
         or (target_dir / "debug").is_dir()
         or (target_dir / "release").is_dir()
     )
+
+
+def find_regenerable_build_dirs(wt: Path) -> list[Path]:
+    """Return safe-to-delete Cargo target/ and Apple build directories inside *wt*."""
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(cand: Path) -> None:
+        if not cand.is_dir() or cand.is_symlink():
+            return
+        resolved = cand.resolve()
+        if any(parent == resolved or parent in resolved.parents for parent in seen):
+            return
+        seen.add(resolved)
+        found.append(cand)
+
+    # Top-level and depth-1 Cargo target/ directories.
+    if is_cargo_target_dir(wt / "target"):
+        _add(wt / "target")
+    try:
+        children = sorted(wt.iterdir())
+    except OSError:
+        children = []
+    for child in children:
+        if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
+            nested = child / "target"
+            if is_cargo_target_dir(nested):
+                _add(nested)
+
+    # Regenerable SwiftPM / Xcode build directories.
+    for rel in (".build", "DerivedData", "apple/.build", "apple/Build", "apple/DerivedData"):
+        _add(wt / rel)
+
+    # Generated .xcframework bundles under apple build/framework output dirs when Cargo or XcodeGen builds them.
+    is_generated_apple = (wt / "Cargo.toml").is_file() or (wt / "apple" / "project.yml").is_file()
+    if is_generated_apple:
+        for parent_rel in ("apple/build", "apple/Frameworks", "apple/generated"):
+            parent_dir = wt / parent_rel
+            if parent_dir.is_dir() and not parent_dir.is_symlink():
+                for entry in sorted(parent_dir.glob("*.xcframework")):
+                    _add(entry)
+
+    return found
 
 
 def discover_local_worktree_dirs(repos_dir: Path, primary_worktrees_dir: Path) -> list[Path]:

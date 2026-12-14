@@ -20,7 +20,7 @@ from hermes_automation.disk import (
     dir_size_bytes,
     discover_local_worktree_dirs,
     disk_usage_snapshot,
-    is_cargo_target_dir,
+    find_regenerable_build_dirs,
     repo_origin_slug,
     worktree_git_info,
     worktree_head_sha,
@@ -75,21 +75,19 @@ def clean_idle_worktree_targets(
         mtime = worktree_latest_mtime(wt)
         if mtime <= 0 or mtime > cutoff:
             continue
-        target_dir = wt / "target"
-        if not is_cargo_target_dir(target_dir):
-            continue
-        size_b = dir_size_bytes(target_dir)
-        try:
-            shutil.rmtree(target_dir)
-            cleaned.append(
-                {
-                    "worktree": wt.name,
-                    "path": str(target_dir),
-                    "reclaimed_gib": round(size_b / GIB, 2),
-                }
-            )
-        except OSError:
-            continue
+        for build_dir in find_regenerable_build_dirs(wt):
+            size_b = dir_size_bytes(build_dir)
+            try:
+                shutil.rmtree(build_dir)
+                cleaned.append(
+                    {
+                        "worktree": wt.name,
+                        "path": str(build_dir),
+                        "reclaimed_gib": round(size_b / GIB, 2),
+                    }
+                )
+            except OSError:
+                continue
     return cleaned
 
 
@@ -258,7 +256,7 @@ def inspect_local_host(
     extra_dirs: dict[str, Path],
     *,
     extra_worktree_dirs: Sequence[Path] = (),
-    auto_clean_days: float = 7.0,
+    auto_clean_days: float = 1.0,
     prune_merged_hours: float = 2.0,
     now_ts: float | None = None,
     merged_shas_fetcher: Callable[[str], set[str]] | None = None,
@@ -353,7 +351,7 @@ def inspect_remote_rex_host(
     server: str,
     worktree_root: str,
     *,
-    auto_clean_days: float = 7.0,
+    auto_clean_days: float = 1.0,
 ) -> dict[str, Any]:
     """Probe a remote Rex worker via an ephemeral session (always destroyed in finally)."""
     remote_rex_blob = active_sessions_blob(server)
@@ -502,7 +500,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     _build_parser().parse_args(argv)
     paths = HermesPaths.from_env()
-    auto_clean_days = env_float("HERMES_AUTO_CLEAN_TARGET_DAYS", 7.0)
+    auto_clean_days = env_float("HERMES_AUTO_CLEAN_TARGET_DAYS", 1.0)
     prune_merged_hours = env_float("HERMES_PRUNE_MERGED_WORKTREE_HOURS", 2.0)
     local_wt_dirs = discover_local_worktree_dirs(paths.user_home / "repos", paths.worktrees_dir)
     extra_wt_dirs = [d for d in local_wt_dirs if d.resolve() != paths.worktrees_dir.resolve()]

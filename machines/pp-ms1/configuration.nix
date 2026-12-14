@@ -324,7 +324,9 @@ in
         rustup
       ];
       envs = {
-        CARGO_BUILD_JOBS = "6";
+        CARGO_BUILD_JOBS = "3";
+        CARGO_INCREMENTAL = "0";
+        CI_MACOS_SESSION_TYPE = "Background";
         RUST_MIN_STACK = "16777216";
       };
       sccacheWebdav.enable = true;

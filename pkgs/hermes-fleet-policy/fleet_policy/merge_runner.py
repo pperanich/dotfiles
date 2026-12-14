@@ -7,6 +7,7 @@ import json
 import os
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -15,6 +16,74 @@ from typing import Any
 DENIED_REPOS = frozenset({"pperanich/dotfiles"})
 DEFAULT_ALLOWED_BRANCHES: tuple[str, ...] = ("main",)
 DEFAULT_MAX_DIFF_CHARS = 32_000
+_FAILED_CI_STATES = frozenset({"failure", "error"})
+_SKIPPED_OR_FAILED = frozenset({"skipped", "failure", "error"})
+
+
+def _summarize_statuses(statuses: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    counts = {"success": 0, "pending": 0, "failure": 0, "skipped": 0, "other": 0}
+    for st in statuses:
+        val = str(st.get("status") or "").strip().lower()
+        if val == "success":
+            counts["success"] += 1
+        elif val in {"pending", "queued", "running", "in_progress"}:
+            counts["pending"] += 1
+        elif val in {"failure", "error", "warning"}:
+            counts["failure"] += 1
+        elif val == "skipped":
+            counts["skipped"] += 1
+        else:
+            counts["other"] += 1
+    return counts
+
+
+def _fetch_commit_status(
+    base_url: str,
+    repo: str,
+    sha: str,
+    token: str,
+    ctx: ssl.SSLContext,
+) -> tuple[str, list[dict[str, Any]]]:
+    if not sha:
+        return "unknown", []
+    try:
+        raw_status = _get_json(f"{base_url}/api/v1/repos/{repo}/commits/{sha}/status", token, ctx)
+    except Exception:
+        return "unknown", []
+    if not isinstance(raw_status, dict):
+        return "unknown", []
+    ci_state = str(raw_status.get("state") or "unknown").strip().lower() or "unknown"
+    statuses_out: list[dict[str, Any]] = []
+    for st in (raw_status.get("statuses") or [])[:50]:
+        if isinstance(st, dict):
+            statuses_out.append(
+                {
+                    "context": st.get("context"),
+                    "status": st.get("status"),
+                    "description": st.get("description"),
+                }
+            )
+    return ci_state, statuses_out
+
+
+def _fetch_branch_head_sha(
+    base_url: str,
+    repo: str,
+    branch: str,
+    token: str,
+    ctx: ssl.SSLContext,
+) -> str:
+    if not branch:
+        return ""
+    encoded = urllib.parse.quote(branch, safe="")
+    try:
+        data = _get_json(f"{base_url}/api/v1/repos/{repo}/branches/{encoded}", token, ctx)
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    commit = data.get("commit") if isinstance(data.get("commit"), dict) else {}
+    return str(commit.get("id") or "").strip()
 
 
 def _load_token(env: Mapping[str, str]) -> str:
@@ -113,6 +182,10 @@ def inspect_pr(
     base_info = pr_data.get("base") if isinstance(pr_data.get("base"), dict) else {}
     user_info = pr_data.get("user") if isinstance(pr_data.get("user"), dict) else {}
     head_sha = str(head_info.get("sha") or "").strip()
+    base_branch = str(base_info.get("ref") or "").strip()
+    base_sha = str(base_info.get("sha") or "").strip()
+    base_head_sha = _fetch_branch_head_sha(base_url, repo, base_branch, token, ctx)
+    behind_base = bool(base_sha and base_head_sha and base_sha.lower() != base_head_sha.lower())
 
     files_out: list[dict[str, Any]] = []
     try:
@@ -143,24 +216,8 @@ def inspect_pr(
     except Exception:
         diff_text = ""
 
-    ci_state = "unknown"
-    statuses_out: list[dict[str, Any]] = []
-    if head_sha:
-        try:
-            raw_status = _get_json(f"{base_url}/api/v1/repos/{repo}/commits/{head_sha}/status", token, ctx)
-            if isinstance(raw_status, dict):
-                ci_state = str(raw_status.get("state") or "unknown")
-                for st in (raw_status.get("statuses") or [])[:30]:
-                    if isinstance(st, dict):
-                        statuses_out.append(
-                            {
-                                "context": st.get("context"),
-                                "status": st.get("status"),
-                                "description": st.get("description"),
-                            }
-                        )
-        except Exception:
-            ci_state = "unknown"
+    ci_state, statuses_out = _fetch_commit_status(base_url, repo, head_sha, token, ctx)
+    status_counts = _summarize_statuses(statuses_out)
 
     return {
         "ok": True,
@@ -173,11 +230,15 @@ def inspect_pr(
         "merged": bool(pr_data.get("merged")),
         "mergeable": pr_data.get("mergeable"),
         "author": user_info.get("login"),
-        "base_branch": str(base_info.get("ref") or "").strip(),
+        "base_branch": base_branch,
+        "base_sha": base_sha,
+        "base_head_sha": base_head_sha,
+        "behind_base": behind_base,
         "head_branch": str(head_info.get("ref") or "").strip(),
         "head_sha": head_sha,
         "body": str(pr_data.get("body") or "")[:4000],
         "ci_state": ci_state,
+        "status_counts": status_counts,
         "statuses": statuses_out,
         "files": files_out,
         "diff": diff_text,
@@ -203,6 +264,7 @@ def run_merge(
     message: str | None = None,
     *,
     allowed_branches: Sequence[str] = DEFAULT_ALLOWED_BRANCHES,
+    required_status_contexts: Sequence[str] = (),
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     source = os.environ if env is None else env
@@ -316,6 +378,60 @@ def run_merge(
             "error": f"PR head SHA {actual_head_sha!r} does not match reviewed head_sha {head_sha!r}",
         }
 
+    if pr_data.get("mergeable") is False:
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": actual_head_sha,
+            "error": f"PR #{pr_number} is not mergeable (merge conflict or branch state)",
+        }
+
+    ci_state, statuses = _fetch_commit_status(base_url, repo, actual_head_sha, token, ctx)
+    status_counts = _summarize_statuses(statuses)
+    if ci_state in _FAILED_CI_STATES:
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": actual_head_sha,
+            "ci_state": ci_state,
+            "status_counts": status_counts,
+            "error": f"PR #{pr_number} commit status is {ci_state!r}; fix CI before queuing merge",
+        }
+    if statuses and status_counts["success"] == 0 and status_counts["pending"] == 0 and status_counts["skipped"] > 0:
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": actual_head_sha,
+            "ci_state": ci_state,
+            "status_counts": status_counts,
+            "error": f"PR #{pr_number} had all completed CI checks skipped ({status_counts['skipped']} skipped, 0 passed)",
+        }
+    required_set = {c.strip() for c in required_status_contexts if isinstance(c, str) and c.strip()}
+    if required_set:
+        bad_required = [
+            f"{st.get('context')}={st.get('status')}"
+            for st in statuses
+            if str(st.get("context") or "").strip() in required_set
+            and str(st.get("status") or "").strip().lower() in _SKIPPED_OR_FAILED
+        ]
+        if bad_required:
+            return {
+                "ok": False,
+                "status": "rejected",
+                "repo": repo,
+                "pr_number": pr_number,
+                "head_sha": actual_head_sha,
+                "ci_state": ci_state,
+                "status_counts": status_counts,
+                "error": f"PR #{pr_number} required check(s) did not pass: {', '.join(bad_required)}",
+            }
+
     merge_url = f"{base_url}/api/v1/repos/{repo}/pulls/{pr_number}/merge"
     payload: dict[str, object] = {
         "Do": "squash",
@@ -341,7 +457,7 @@ def run_merge(
             code = int(resp.status)
             raw = resp.read(8192).decode("utf-8", errors="replace").strip()
             status = "merged" if code == 200 else "queued_for_ci" if code == 201 else "accepted"
-            return {
+            out: dict[str, Any] = {
                 "ok": True,
                 "status": status,
                 "http_status": code,
@@ -349,8 +465,18 @@ def run_merge(
                 "pr_number": pr_number,
                 "head_sha": actual_head_sha,
                 "base_branch": base_ref,
+                "ci_state": ci_state,
+                "status_counts": status_counts,
                 "detail": raw[:400],
             }
+            if status == "queued_for_ci":
+                marker = f"<!-- hermes-queued-merge: repo={repo} pr={pr_number} sha={actual_head_sha} -->"
+                out["kanban_marker"] = marker
+                out["next_action"] = (
+                    "Do NOT call kanban_complete yet. Call kanban_block with kind='transient' and include "
+                    f"kanban_marker ({marker}) so gitea-ci-watch completes on merge or reopens on CI failure."
+                )
+            return out
     except urllib.error.HTTPError as exc:
         err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
         return {

@@ -165,12 +165,25 @@ def handle_gitea_queue_integration_merge(
         else DEFAULT_ALLOWED_BRANCHES
     )
 
+    raw_req_map = settings.get("required_status_contexts")
+    required_contexts: tuple[str, ...] = ()
+    if isinstance(raw_req_map, dict):
+        repo_ctxs = raw_req_map.get(repo)
+        if isinstance(repo_ctxs, list):
+            required_contexts = tuple(str(c).strip() for c in repo_ctxs if str(c).strip())
+
+    kwargs: dict[str, Any] = {
+        "title": title,
+        "message": message,
+        "allowed_branches": allowed_branches,
+    }
+    if required_contexts:
+        kwargs["required_status_contexts"] = required_contexts
+
     result = merge_fn(
         repo,
         raw_pr,
         head_sha,
-        title=title,
-        message=message,
-        allowed_branches=allowed_branches,
+        **kwargs,
     )
     return json.dumps(result)

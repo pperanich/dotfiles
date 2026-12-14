@@ -1374,10 +1374,25 @@ in
                 };
               };
 
-              # Run after sops-install-secrets (mkAfter=1500) so rotated webapp secrets take effect on switch.
+              # Run after sops-install-secrets (mkAfter=1500); restart only when secret templates changed.
               system.activationScripts.postActivation.text = lib.mkOrder 2000 ''
-                if /bin/launchctl print system/ai.hermes.gateway >/dev/null 2>&1; then
-                  /bin/launchctl kickstart -k system/ai.hermes.gateway >/dev/null 2>&1 || true
+                secrets_hash=$(
+                  {
+                    [ -r ${
+                      lib.escapeShellArg config.sops.templates."hermes-web.env".path
+                    } ] && /usr/bin/shasum -a 256 ${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
+                    ${lib.optionalString cfg.honcho.enable "[ -r ${lib.escapeShellArg honchoEnvPath} ] && /usr/bin/shasum -a 256 ${lib.escapeShellArg honchoEnvPath}"}
+                  } | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'
+                )
+                stamp=${lib.escapeShellArg "${hermesHome}/.gateway-secrets-hash"}
+                old_hash=$(/bin/cat "$stamp" 2>/dev/null || true)
+                if [ "$secrets_hash" != "$old_hash" ]; then
+                  printf '%s\n' "$secrets_hash" > "$stamp"
+                  /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} "$stamp"
+                  /bin/chmod 0600 "$stamp"
+                  if [ -n "$old_hash" ] && /bin/launchctl print system/ai.hermes.gateway >/dev/null 2>&1; then
+                    /bin/launchctl kickstart -k system/ai.hermes.gateway >/dev/null 2>&1 || true
+                  fi
                 fi
               '';
             }

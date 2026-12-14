@@ -5,6 +5,7 @@ import re
 _TOOLS = r"(claude|codex|chatgpt|gpt|copilot|gemini|cursor|an? (ai|llm|agent))"
 _PATTERNS = [
     re.compile(rf"generated (with|by) \[?{_TOOLS}", re.I),
+    re.compile(rf"\b(authored|written) (with|by) \[?{_TOOLS}\b", re.I),
     re.compile(r"co-authored-by:[^\n]*(claude|anthropic|codex|openai|chatgpt|copilot|gemini|cursor)", re.I),
     re.compile("\N{ROBOT FACE}"),
     re.compile(r"\bmachine[- ]written\b", re.I),

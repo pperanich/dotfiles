@@ -399,6 +399,7 @@ in
 
   services.feedme.proxy = {
     enable = true;
+    nonprodPrimer.enable = true;
     argocd = {
       domain = "argocd.feedme.kitchen";
       listenAddresses = [ "10.0.0.50" ];

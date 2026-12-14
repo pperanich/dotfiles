@@ -200,11 +200,11 @@
     },
     "feed-me": {
       "locked": {
-        "lastModified": 1797123450,
-        "narHash": "sha256-2FnkoUL3LJoLDfQE5isymxIHkkeIVEyhpK2BWCihbE4=",
+        "lastModified": 1797207241,
+        "narHash": "sha256-OZdfViN4kFQ5WQVkjpszEqp5qmxN8wEYzHQYzgsAX40=",
         "ref": "main",
-        "rev": "8124df0655ebb0e42835d174683abc46d734d8b2",
-        "revCount": 7195,
+        "rev": "6284d5cf5736ecfd5cf2891f3a32105fe83cb4ef",
+        "revCount": 7203,
         "type": "git",
         "url": "ssh://git@gitea.prestonperanich.com/pperanich/feed-me.git"
       },

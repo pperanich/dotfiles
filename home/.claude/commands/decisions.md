@@ -59,6 +59,10 @@ Do not ask:
 If there are more than eight decisions, say how many there are and ask whether
 to take them in batches before you start.
 
+If the evidence behind a decision will not fit in the question (a table, a
+diagram, several findings), put it on a page first: the docshare page or
+document the work already uses, or a new one. Then ask, naming the page.
+
 If the ask tool is unavailable in this harness, print the same questions as a
 numbered list with the recommendation marked, and stop until I answer.
 

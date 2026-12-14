@@ -12,12 +12,13 @@ Do these without asking:
 
 - Read-only lookups the task needs: Slack, logs, CLIs, other repos.
 - Commit your own work on any branch except the default one.
+- In aurora-agentic-workflow, push a fix I asked for to my own open PR. Its `review-before-push` check blocks the push until the fix commits have a recorded review.
 - Once a fix I asked for on my own open PR is pushed: edit the PR body to match, resolve the review threads that push fixed, and watch CI.
 - Remove the worktrees, branches and containers you created once their PR merged or the review ended.
 
 Ask first:
 
-- Any push, including to my own open PR, and opening a PR.
+- Opening a PR, and any other push.
 - A commit on the default branch.
 - Building a container, or editing outside the named repo or issue.
 - Anything on another person's PR, issue or page, and any other post to Slack or GitHub.

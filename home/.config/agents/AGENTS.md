@@ -12,7 +12,6 @@ Do these without asking:
 
 - Read-only lookups the task needs: Slack, logs, CLIs, other repos.
 - Commit your own work on any branch except the default one.
-- In aurora-agentic-workflow, push a fix I asked for to my own open PR. Its `review-before-push` check blocks the push until the fix commits have a recorded review.
 - Once a fix I asked for on my own open PR is pushed: edit the PR body to match, resolve the review threads that push fixed, and watch CI.
 - Remove the worktrees, branches and containers you created once their PR merged or the review ended.
 
@@ -130,6 +129,8 @@ These rules shape chat replies to me. An explicit format in my request wins. Ref
 - Match detail to the task. A one-line question gets a one-line answer.
 - When presenting three or more findings, decisions, options, risks, questions, or actions, give each a short code: `F1`, `D1`, `O1`, `R1`, `Q1`, `A1`. Order the list most important first. Keep the same codes for the rest of the conversation so I can reply "drop R2, expand O3". Invent new prefixes for categories not listed. Skip codes entirely for short answers.
 - Restate what a code means when it was not defined in your previous message, in a new session, or in a different list. Never make me scroll back to decode it.
+- When I ask where a PR stands, give for each one its number, whether its current head is approved, its required checks (passing, failing, pending) and whether it can merge, then say "ready to merge" or name what blocks it.
+- Explain a term I may not know (a project's internal name, a tool's jargon, a name you coined) in plain words the first time you use it, and say how a proposal differs from what exists now.
 
 ## Compact Instructions
 

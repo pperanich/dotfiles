@@ -6,6 +6,7 @@ the fault. Project kits use the same Kit API from agent_kit.api.
 
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from . import attribution
@@ -515,6 +516,138 @@ def _hook_bypass(cmd: Command) -> str | None:
     )
 
 
+# commit-identity
+
+_CONFIG_IDENTITY_KEYS = r"^(user\.(name|email)|include(if\..*)?\.path)$"
+_IDENT = re.compile(r"^(.*) <([^>]*)>")
+_PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+
+
+def _git_out(args: list[str], cwd: str | None) -> str | None:
+    try:
+        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _user_identities() -> tuple[set[str], set[str]]:
+    """Every user.name and user.email in the user-level git config, the files it includes among them.
+
+    Repos may set a work email locally on purpose, so the test is "one of the user's identities",
+    not "the global one".
+    """
+    home = Path(os.path.expanduser("~"))
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    explicit = os.environ.get("GIT_CONFIG_GLOBAL")
+    queue = [Path(explicit)] if explicit else [home / ".gitconfig", xdg / "git" / "config"]
+    names: set[str] = set()
+    emails: set[str] = set()
+    seen: set[Path] = set()
+    while queue:
+        path = queue.pop()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        out = _git_out(["config", "--file", str(path), "--get-regexp", _CONFIG_IDENTITY_KEYS], None) or ""
+        for line in out.splitlines():
+            key, _, value = line.partition(" ")
+            if key == "user.name":
+                names.add(value)
+            elif key == "user.email":
+                emails.add(value)
+            elif value:
+                included = Path(os.path.expanduser(value))
+                queue.append(included if included.is_absolute() else path.parent / included)
+    return names, emails
+
+
+def _unknown(idents: list[tuple[str, str]], names: set[str], emails: set[str]) -> list[str]:
+    return [
+        f"{name} <{email}>"
+        for name, email in idents
+        if (names and name not in names) or (emails and email not in emails)
+    ]
+
+
+def _commit_idents(options: list[str], args: list[str], cwd: str | None) -> list[tuple[str, str]]:
+    """The author and committer this commit would record."""
+    idents = []
+    for var in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        out = _git_out([*options, "var", var], cwd)
+        if out and (m := _IDENT.match(out.strip())):
+            idents.append((m.group(1), m.group(2)))
+    for i, arg in enumerate(args):
+        value = arg.removeprefix("--author=") if arg.startswith("--author=") else None
+        if arg == "--author" and i + 1 < len(args):
+            value = args[i + 1]
+        if value and (m := _IDENT.match(value + " ")):
+            idents.append((m.group(1), m.group(2)))
+    return idents
+
+
+def _push_committers(options: list[str], args: list[str], cwd: str | None) -> list[tuple[str, str]]:
+    """The committer of every commit this push would send that no remote-tracking ref holds yet."""
+    if {"--delete", "-d"} & set(args):
+        return []
+    positionals: list[str] = []
+    value_next = False
+    for arg in _before_dashes(args):
+        if value_next:
+            value_next = False
+        elif arg in _PUSH_VALUE_FLAGS:
+            value_next = True
+        elif not arg.startswith("-"):
+            positionals.append(arg)
+    if {"--all", "--branches", "--mirror"} & set(args):
+        sources = ["--branches"]
+    else:
+        sources = [src for spec in positionals[1:] if (src := spec.lstrip("+").split(":")[0])] or ["HEAD"]
+    out = _git_out([*options, "log", "--format=%cn%x00%ce", *sources, "--not", "--remotes"], cwd)
+    return [tuple(line.split("\0", 1)) for line in (out or "").splitlines() if "\0" in line]
+
+
+def _commit_identity(commands: list[Command], cwd: str) -> str | None:
+    identities: tuple[set[str], set[str]] | None = None
+    for cmd in commands:
+        if cmd.argv and cmd.argv[0] == "cd" and len(cmd.argv) > 1:
+            target = resolve_path(cmd.argv[1], cwd)
+            cwd = str(target) if target else cwd
+            continue
+        parts = _git_split(cmd.argv)
+        if parts is None or parts[1] not in ("commit", "push"):
+            continue
+        options, sub, args = parts
+        identities = identities or _user_identities()
+        names, emails = identities
+        if not names and not emails:
+            return None
+        run_in = cwd or None
+        if sub == "commit":
+            if not (_git_out([*options, "remote"], run_in) or "").strip():
+                continue
+            bad = _unknown(_commit_idents(options, args, run_in), names, emails)
+            if bad:
+                return (
+                    f"This commit would be recorded as `{bad[0]}`, which is none of the user's git identities "
+                    f"(names {sorted(names)}, emails {sorted(emails)}). A repo-local `user.name`/`user.email`, "
+                    "a `-c user.*` option or `--author` is overriding them. Remove the override "
+                    "(`git config --local --unset user.name`, or drop the option) and commit again. If this repo "
+                    "should use another identity, stop and ask the user."
+                )
+        else:
+            bad = _unknown(_push_committers(options, args, run_in), names, emails)
+            if bad:
+                return (
+                    f"{len(bad)} outgoing commit(s) carry committer `{bad[0]}`, which is none of the user's git "
+                    f"identities (names {sorted(names)}, emails {sorted(emails)}). Do not push them. Fix the "
+                    "repo's identity (`git config --local --unset user.name` / `user.email`), rewrite the "
+                    "unpushed commits with `git rebase --exec 'git commit --amend --no-edit --reset-author' "
+                    "<base>`, then push again. If the identity looks intended, stop and ask the user."
+                )
+    return None
+
+
 # destructive-git
 
 
@@ -626,6 +759,11 @@ def hook_bypass(event: Event) -> str | None:
 @kit.check("destructive-git")
 def destructive_git(event: Event) -> str | None:
     return next((m for cmd in event.commands if (m := _destructive_git(cmd))), None)
+
+
+@kit.check("commit-identity")
+def commit_identity(event: Event) -> str | None:
+    return _commit_identity(event.commands, event.cwd)
 
 
 def check(event: Event) -> list[Violation]:

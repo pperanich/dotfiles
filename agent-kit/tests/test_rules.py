@@ -1,3 +1,6 @@
+import os
+import subprocess
+
 import pytest
 
 from agent_kit.events import Event
@@ -279,3 +282,78 @@ def test_test_cheat_allows_comments_non_tests_and_unchanged_lines(tmp_path):
         )
         == []
     )
+
+
+def _git(repo, *args, identity=("Pat Example", "pat@home.example")):
+    name, email = identity
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": name,
+        "GIT_AUTHOR_EMAIL": email,
+        "GIT_COMMITTER_NAME": name,
+        "GIT_COMMITTER_EMAIL": email,
+    }
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, env=env
+    )
+
+
+@pytest.fixture
+def repos(home, monkeypatch):
+    """A user with a home and a work identity, a repo pushed to a remote, and a scratch repo with none."""
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    gitdir = home / ".config" / "git"
+    gitdir.mkdir(parents=True)
+    (gitdir / "work.gitconfig").write_text("[user]\n\temail = pat@work.example\n")
+    (gitdir / "config").write_text(
+        "[user]\n\tname = Pat Example\n\temail = pat@home.example\n"
+        f'[includeIf "gitdir:{home}/work/"]\n\tpath = ./work.gitconfig\n'
+    )
+    remote = home / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    repo = home / "work" / "repo"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    scratch = home / "scratch"
+    scratch.mkdir()
+    _git(scratch, "init", "-q")
+    return repo, scratch
+
+
+def test_commit_identity_blocks_an_overridden_identity_in_a_repo_with_a_remote(repos):
+    repo, _ = repos
+    _git(repo, "config", "user.name", "tmp")
+    assert rules(shell("git commit -m 'fix: x'", cwd=str(repo))) == ["commit-identity"]
+    _git(repo, "config", "--unset", "user.name")
+    assert rules(shell("git -c user.email=bot@example.invalid commit -m 'fix: x'", cwd=str(repo))) == [
+        "commit-identity"
+    ]
+    assert rules(shell("git commit --author 'tmp <t@example.invalid>' -m 'fix: x'", cwd=str(repo))) == [
+        "commit-identity"
+    ]
+
+
+def test_commit_identity_allows_the_users_own_identities_and_scratch_repos(repos):
+    repo, scratch = repos
+    assert rules(shell("git commit -m 'fix: x'", cwd=str(repo))) == []
+    _git(repo, "config", "user.email", "pat@work.example")  # a work email set locally on purpose
+    assert rules(shell("git commit -m 'fix: x'", cwd=str(repo))) == []
+    assert rules(shell("git -c user.name=t -c user.email=t@example.invalid commit -m x", cwd=str(scratch))) == []
+
+
+def test_commit_identity_blocks_pushing_commits_with_a_foreign_committer(repos, home):
+    repo, _ = repos
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "fix: x", identity=("tmp", "pat@home.example"))
+    assert rules(shell("git push", cwd=str(repo))) == ["commit-identity"]
+    assert rules(shell(f"cd {repo} && git push origin HEAD:main", cwd=str(home))) == ["commit-identity"]
+    assert rules(shell("git push origin --delete old-branch", cwd=str(repo))) == []
+
+
+def test_commit_identity_allows_pushing_a_teammates_commit_the_user_rebased(repos):
+    repo, _ = repos
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "feat: x")
+    _git(repo, "commit", "-q", "--allow-empty", "--author", "Teammate <mate@work.example>", "-m", "feat: y")
+    assert rules(shell("git push", cwd=str(repo))) == []

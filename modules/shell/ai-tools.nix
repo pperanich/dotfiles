@@ -3,7 +3,7 @@
 { inputs, ... }:
 let
   aiCliTools =
-    { pkgs, ... }:
+    { pkgs, lib, ... }:
     let
       agents = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system};
     in
@@ -18,7 +18,9 @@ let
         agents.pi
         agents.antigravity-cli
         agents.qmd
-      ];
+      ]
+      ++ lib.optional (agents ? claude-agent-acp) agents.claude-agent-acp
+      ++ lib.optional (agents ? codex-acp) agents.codex-acp;
     };
 in
 {

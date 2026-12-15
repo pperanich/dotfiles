@@ -171,7 +171,7 @@ my.hermesCoordinator = {
 };
 ```
 
-Also add a Rex host shortcut (for example `pp-ms1-hermes` -> `http://<host>.pp-ts:7298`) in `home/.config/rex/init.lua` so you can attach directly with `rex -S <host>-hermes`.
+Also add a Rex host shortcut (for example `pp-ms1-hermes` -> `http://<host>.pp-ts:7298`) in `home-profiles/pperanich/rex-hosts.lua` so you can attach directly with `rex -S <host>-hermes`.
 
 ### Step 4: Switch Darwin and Verify Home Manager Activation
 
@@ -320,7 +320,7 @@ Enabling `my.hermesWorker` automatically provisions:
 - Unprivileged account(s) (`hermes`) with `homeMode = "0700"`, `linger = true`, and `shell = pkgs.zsh`.
 - The shared `home-profiles/hermes` Home Manager environment (`base` + stowed dotfiles, `nvim`, `tools`, `rex`, `aiCliTools`, Atuin daemon off).
 - `/home/<user>/repos` (`0700`) and `/home/<user>/.gitconfig`.
-- Rex login server admission for `tailscale:tag:agent-host`, `tailscale:tag:admin`, and `tailscale:tag:mobile` (`pp-wsl1-hermes` in `home/.config/rex/init.lua`).
+- Rex login server admission for `tailscale:tag:agent-host`, `tailscale:tag:admin`, and `tailscale:tag:mobile` (`pp-wsl1-hermes` in `home-profiles/pperanich/rex-hosts.lua`).
 - When `wslConfinement = true`, `systemd.tmpfiles.rules` POSIX ACLs denying `u:<user>:---` on `/run/WSL` and `/mnt`.
 
 ### Step 2: Wire Headscale and Coordinator Routing

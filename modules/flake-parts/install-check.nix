@@ -22,7 +22,7 @@ _: {
           ../../lib/default.nix
           ../../lib/ssh-host-keys.nix
           ../../machines/pp-router1/configuration.nix
-          ../../home/.config/rex/init.lua
+          ../../home-profiles/pperanich/rex-hosts.lua
         ];
       };
     in

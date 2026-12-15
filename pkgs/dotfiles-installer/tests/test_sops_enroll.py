@@ -12,7 +12,8 @@ from dotfiles_installer.sops_enroll import (
     sops_file_recipients,
     update_lib_default_ssh_keys,
     update_personal_sops_yaml,
-    update_rex_init_lua,
+    REX_HOSTS,
+    update_rex_hosts,
     update_router_dhcp_reservation,
     update_ssh_host_keys,
     write_yubikey_identities,
@@ -191,21 +192,21 @@ class SopsEnrollTest(unittest.TestCase):
             self.assertTrue(changed3)
             self.assertEqual(ip3, 52)
 
-    def test_update_rex_init_lua(self) -> None:
+    def test_update_rex_hosts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            dst = root / "home" / ".config" / "rex" / "init.lua"
+            dst = root / REX_HOSTS
             dst.parent.mkdir(parents=True)
-            copy_writable_file(REPO_ROOT / "home" / ".config" / "rex" / "init.lua", dst)
+            copy_writable_file(REPO_ROOT / REX_HOSTS, dst)
 
-            self.assertTrue(update_rex_init_lua(root, "pp-md1"))
+            self.assertTrue(update_rex_hosts(root, "pp-md1"))
             text = dst.read_text(encoding="utf-8")
-            self.assertIn('label = "pp-md1"', text)
-            self.assertIn("ssh://pp-md1.pp-ts", text)
-            self.assertLess(text.index('label = "pp-md1"'), text.index("rex.bind("))
+            self.assertIn('{ label = "pp-md1", endpoints = { "ssh://pp-md1.pp-ts" } }', text)
+            self.assertLess(text.index('label = "pp-md1"'), text.index("return hosts"))
 
-            # Idempotent
-            self.assertFalse(update_rex_init_lua(root, "pp-md1"))
+            # Idempotent, and a host the loop already lists counts as present
+            self.assertFalse(update_rex_hosts(root, "pp-md1"))
+            self.assertFalse(update_rex_hosts(root, "pp-nas1"))
 
 
 if __name__ == "__main__":

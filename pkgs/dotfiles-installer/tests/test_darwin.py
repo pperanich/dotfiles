@@ -44,8 +44,8 @@ def _stage_personal_flake(flake_dir: Path, host: str = "pp-md1") -> None:
     copy_writable_file(REPO_ROOT / "lib" / "ssh-host-keys.nix", flake_dir / "lib" / "ssh-host-keys.nix")
     copy_writable_file(REPO_ROOT / "lib" / "default.nix", flake_dir / "lib" / "default.nix")
     copy_writable_file(
-        REPO_ROOT / "home" / ".config" / "rex" / "init.lua",
-        flake_dir / "home" / ".config" / "rex" / "init.lua",
+        REPO_ROOT / "home-profiles" / "pperanich" / "rex-hosts.lua",
+        flake_dir / "home-profiles" / "pperanich" / "rex-hosts.lua",
     )
 
 
@@ -277,7 +277,7 @@ class DarwinInstallTest(unittest.TestCase):
             #   3. lib/default.nix sshKeys -> "y"
             #   4. lib/default.nix deploySshKeys -> "y"
             #   5. pp-router1 DHCP reservation -> "y"
-            #   6. home/.config/rex/init.lua -> "y"
+            #   6. home-profiles/pperanich/rex-hosts.lua -> "y"
             #   7. /etc backup confirm -> "y"
             ui, out, err, _ = make_ui(inputs="1\nn\ny\ny\ny\ny\ny\n")
 
@@ -315,7 +315,7 @@ class DarwinInstallTest(unittest.TestCase):
             self.assertIn("pp-md1 = ppmd1Key;", (flake_dir / "lib" / "default.nix").read_text(encoding="utf-8"))
             self.assertIn("ppmd1Key", (flake_dir / "lib" / "default.nix").read_text(encoding="utf-8").split("deploySshKeys = [", 1)[1].split("];", 1)[0])
             self.assertIn('hostname = "pp-md1";', (flake_dir / "machines" / "pp-router1" / "configuration.nix").read_text(encoding="utf-8"))
-            self.assertIn('label = "pp-md1"', (flake_dir / "home" / ".config" / "rex" / "init.lua").read_text(encoding="utf-8"))
+            self.assertIn('label = "pp-md1"', (flake_dir / "home-profiles" / "pperanich" / "rex-hosts.lua").read_text(encoding="utf-8"))
 
             # Substituter flags and sudo -H passed to root nix build
             self.assertIn("sudo -H ", calls)

@@ -496,26 +496,22 @@ def update_router_dhcp_reservation(
     return True, ip
 
 
-def update_rex_init_lua(flake_dir: Path, host: str) -> bool:
-    """Idempotently register ssh://<host>.pp-ts in home/.config/rex/init.lua."""
-    path = flake_dir / "home" / ".config" / "rex" / "init.lua"
+REX_HOSTS = Path("home-profiles") / "pperanich" / "rex-hosts.lua"
+
+
+def update_rex_hosts(flake_dir: Path, host: str) -> bool:
+    """Idempotently add ssh://<host>.pp-ts to the personal profile's Rex hosts."""
+    path = flake_dir / REX_HOSTS
     if not path.is_file():
         return False
     text = path.read_text(encoding="utf-8")
-    if f'label = "{host}"' in text or f'"{host}"' in text:
+    if f'"{host}"' in text:
         return False
-    snippet = (
-        "rex.host({\n"
-        f'\tlabel = "{host}",\n'
-        f'\tendpoints = {{ "ssh://{host}.pp-ts" }},\n'
-        "})\n\n"
-    )
-    bind_pos = text.find('rex.bind(')
-    if bind_pos != -1:
-        updated = text[:bind_pos] + snippet + text[bind_pos:]
-    else:
-        updated = text.rstrip() + "\n\n" + snippet
-    path.write_text(updated, encoding="utf-8")
+    entry = f'hosts[#hosts + 1] = {{ label = "{host}", endpoints = {{ "ssh://{host}.pp-ts" }} }}\n'
+    return_pos = text.rfind("return hosts")
+    if return_pos == -1:
+        raise ValueError(f"{path} has no `return hosts`")
+    path.write_text(text[:return_pos].rstrip("\n") + "\n" + entry + "\n" + text[return_pos:], encoding="utf-8")
     return True
 
 

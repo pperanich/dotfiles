@@ -39,30 +39,17 @@ end
 
 picker.setup(settings)
 
--- Hosts that run the Rex login server (my.rex.loginServer). It admits admin
--- workstations only; ssh reaches the same account when the tailnet port is shut.
-for _, host in ipairs({ "pp-nas1", "pp-router1", "pp-wsl1" }) do
-	rex.host({
-		label = host,
-		endpoints = { "http://" .. host .. ".pp-ts:7297", "ssh://" .. host .. ".pp-ts" },
-	})
+-- Hosts come from ~/.config/rex/hosts.lua, a list of rex.host tables. Only the
+-- personal home profile links it (home-profiles/pperanich/rex-hosts.lua).
+local hosts_file = config_home .. "/rex/hosts.lua"
+local hosts_probe = io.open(hosts_file, "r")
+if hosts_probe then
+	hosts_probe:close()
+	local hosts = dofile(hosts_file)
+	assert(type(hosts) == "table", hosts_file .. " must return a list of hosts")
+	for _, host in ipairs(hosts) do
+		rex.host(host)
+	end
 end
--- pp-wd1 shares mirrored networking with pp-wsl1 (:7297), so Windows Rex uses :7298.
-rex.host({
-	label = "pp-wd1",
-	endpoints = { "http://pp-wd1.pp-ts:7298" },
-})
-rex.host({
-	label = "pp-ms1",
-	endpoints = { "ssh://pp-ms1.pp-ts" },
-})
-rex.host({
-	label = "pp-ms1-hermes",
-	endpoints = { "http://pp-ms1.pp-ts:7298" },
-})
-rex.host({
-	label = "pp-wsl1-hermes",
-	endpoints = { "http://hermes@pp-wsl1.pp-ts:7297" },
-})
 
 rex.bind("cmd+shift+k", "rex_project_picker")

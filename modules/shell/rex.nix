@@ -130,6 +130,9 @@
         rex-project-picker-config = pkgs.callPackage ../../pkgs/rex-project-picker/tests/config.nix {
           inherit (inputs.rex.packages.${system}) rex;
         };
+        rex-config-hosts = pkgs.callPackage ../../pkgs/rex-project-picker/tests/hosts.nix {
+          inherit (inputs.rex.packages.${system}) rex;
+        };
       };
     };
 }

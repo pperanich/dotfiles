@@ -105,7 +105,7 @@ Each host's SOPS recipient is derived from `/etc/ssh/ssh_host_ed25519_key`.
 
   _(For a brand-new LAN-only host not yet on the tailnet, substitute `<hostname>.home.arpa` from an interactive shell.)_
 
-- **Darwin**: Run the installer on the new Mac with an admin YubiKey plugged in (`./bin/install.sh --host <hostname>` or via `curl | bash`). It sets macOS hostnames, generates the host SSH, user SSH, and per-workstation user age keys idempotently, writes `~/.config/sops/age/yubikey-identity.txt`, updates `sops/.sops.yaml` and runs `sops updatekeys`, pins `lib/ssh-host-keys.nix` (when `sshd` is enabled), and optionally prompts to add `lib/default.nix`, `pp-router1` DHCP, and `home/.config/rex/init.lua` entries before switching. Without a YubiKey, run `--prepare-darwin` to generate the 3 local keys and print the 5 public facts to enroll from an existing admin Mac.
+- **Darwin**: Run the installer on the new Mac with an admin YubiKey plugged in (`./bin/install.sh --host <hostname>` or via `curl | bash`). It sets macOS hostnames, generates the host SSH, user SSH, and per-workstation user age keys idempotently, writes `~/.config/sops/age/yubikey-identity.txt`, updates `sops/.sops.yaml` and runs `sops updatekeys`, pins `lib/ssh-host-keys.nix` (when `sshd` is enabled), and optionally prompts to add `lib/default.nix`, `pp-router1` DHCP, and `home-profiles/pperanich/rex-hosts.lua` entries before switching. Without a YubiKey, run `--prepare-darwin` to generate the 3 local keys and print the 5 public facts to enroll from an existing admin Mac.
 
 ### Pin in `lib/ssh-host-keys.nix`
 

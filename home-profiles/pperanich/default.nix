@@ -37,6 +37,9 @@
 
   # User identity
   home.username = "pperanich";
+
+  # The personal fleet's Rex hosts; home/.config/rex/init.lua loads them.
+  xdg.configFile."rex/hosts.lua".source = ./rex-hosts.lua;
   home.sessionVariables = lib.mkIf desktop {
     OPENCODE_CONFIG_DIR = "${config.home.homeDirectory}/.config/opencode/profiles/default/";
   };

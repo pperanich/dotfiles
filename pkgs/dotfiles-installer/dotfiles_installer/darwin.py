@@ -16,7 +16,8 @@ from .sops_enroll import (
     sops_file_recipients,
     update_lib_default_ssh_keys,
     update_personal_sops_yaml,
-    update_rex_init_lua,
+    REX_HOSTS,
+    update_rex_hosts,
     update_router_dhcp_reservation,
     update_ssh_host_keys,
 )
@@ -216,15 +217,15 @@ def enroll_personal_darwin_if_needed(
                 edited_files.append("machines/pp-router1/configuration.nix")
                 ui.info(f"reserved 10.0.0.{assigned_ip} for {host} on pp-router1")
 
-    if sshd_enabled is True and (flake_dir / "home" / ".config" / "rex" / "init.lua").is_file():
+    if sshd_enabled is True and (flake_dir / REX_HOSTS).is_file():
         if ui.ask_yes_no(
-            f"Add ssh://{host}.pp-ts to home/.config/rex/init.lua?",
+            f"Add ssh://{host}.pp-ts to {REX_HOSTS}?",
             default=True,
             assume_yes_value=False,
         ):
-            if update_rex_init_lua(flake_dir, host):
-                edited_files.append("home/.config/rex/init.lua")
-                ui.info(f"added {host} to home/.config/rex/init.lua")
+            if update_rex_hosts(flake_dir, host):
+                edited_files.append(str(REX_HOSTS))
+                ui.info(f"added {host} to {REX_HOSTS}")
 
     reminders.append(f"Review local repo changes ({', '.join(edited_files)}), run `nix fmt`, commit, and push.")
     reminders.append(

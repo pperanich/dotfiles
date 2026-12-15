@@ -141,10 +141,10 @@ in
     enable = true;
     url = "https://gitea.prestonperanich.com";
     tokenSecret = "gitea-runner-token";
-    # 12C/24T with 31 GiB RAM: cap concurrent jobs at 2 (4 Cargo jobs each) alongside Rex workers.
-    capacity = 2;
+    # 12C/24T with 31 GiB RAM: allow 8 concurrent jobs (3 Cargo jobs each) to drain stacked CI queues fast.
+    capacity = 8;
     envs = {
-      CARGO_BUILD_JOBS = "4";
+      CARGO_BUILD_JOBS = "3";
       CARGO_INCREMENTAL = "0";
       RUST_MIN_STACK = "16777216";
     };

@@ -21,7 +21,7 @@ Configured on `pp-router1` via `my.gitea`:
 
 | Host      | OS / Arch            | Isolation & Service Model                                                                         | Labels                                                      | Capacity |
 | --------- | -------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------- |
-| `pp-wsl1` | NixOS `x86_64-linux` | `gitea-runner` (`DynamicUser`, `/var/lib/private/gitea-runner/pp-wsl1`, systemd)                  | `ubuntu-latest`, `ubuntu-24.04` (Docker+KVM), `native:host` | `4`      |
+| `pp-wsl1` | NixOS `x86_64-linux` | `gitea-runner` (`DynamicUser`, `/var/lib/private/gitea-runner/pp-wsl1`, systemd)                  | `ubuntu-latest`, `ubuntu-24.04` (Docker+KVM), `native:host` | `8`      |
 | `pp-ms1`  | macOS `aarch64`      | `_gitea-runner` (UID/GID `503`, hidden, `_developer`, `0700 /var/lib/gitea-runner`, `user/503`)   | `macos-arm64:host`, `macos-latest:host`, `darwin:host`      | `1`      |
 | `pp-wd1`  | Windows `x86_64`     | `.\gitea-runner` (non-admin local user, exclusive ACL on `C:\gitea-runner`, NSSM Windows Service) | `windows-x64:host`, `windows-latest:host`                   | `1`      |
 
@@ -29,15 +29,15 @@ Configured on `pp-router1` via `my.gitea`:
 
 `pp-wsl1` configures `my.giteaRunner` (`modules/services/gitea-runner.nix`, wrapping `services.gitea-actions-runner`) against `https://gitea.prestonperanich.com` via `tokenSecret = "gitea-runner-token"`:
 
-| Setting                   | Value on `pp-wsl1`                                                                                             | Purpose                                                                         |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `capacity`                | `4`                                                                                                            | Max concurrent jobs                                                             |
-| Default labels            | `ubuntu-latest`, `ubuntu-24.04` (Docker), `native:host`                                                        | Docker uses `docker.gitea.com/runner-images:*`; `native` runs directly on NixOS |
-| `hostPackages` (`native`) | `bash`, `coreutils`, `curl`, `gawk`, `git-pages-cli`, `gitMinimal`, `gnused`, `nix`, `nodejs`, `wget`          | Enables `nix build` and `git-pages-cli` without containers                      |
-| `envs`                    | `CARGO_BUILD_JOBS = "6"`, `RUST_MIN_STACK = "16777216"`, `SCCACHE_WEBDAV_ENDPOINT = "http://172.17.0.1:4227/"` | Caps Rust build parallelism per job and points `sccache` at host WebDAV         |
-| `containerPrivileged`     | `true`                                                                                                         | Required by `gitea-runner` before `--device /dev/kvm` takes effect              |
-| `containerOptions`        | `--device /dev/kvm --volume /var/cache/feedme-seed-corpus:/cache/feedme-seed-corpus`                           | Passes KVM and pre-seeded corpus (~740 MB) into job containers                  |
-| `validVolumes`            | `[ "/var/cache/feedme-seed-corpus" ]`                                                                          | Whitelists host mount (`0777` via `systemd.tmpfiles.rules`)                     |
+| Setting                   | Value on `pp-wsl1`                                                                                                                        | Purpose                                                                                                   |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `capacity`                | `8`                                                                                                                                       | Max concurrent jobs                                                                                       |
+| Default labels            | `ubuntu-latest`, `ubuntu-24.04` (Docker), `native:host`                                                                                   | Docker uses `docker.gitea.com/runner-images:*`; `native` runs directly on NixOS                           |
+| `hostPackages` (`native`) | `bash`, `coreutils`, `curl`, `gawk`, `git-pages-cli`, `gitMinimal`, `gnused`, `nix`, `nodejs`, `wget`                                     | Enables `nix build` and `git-pages-cli` without containers                                                |
+| `envs`                    | `CARGO_BUILD_JOBS = "3"`, `CARGO_INCREMENTAL = "0"`, `RUST_MIN_STACK = "16777216"`, `SCCACHE_WEBDAV_ENDPOINT = "http://172.17.0.1:4227/"` | Caps Rust build parallelism per job and points `sccache` at host WebDAV                                   |
+| `containerPrivileged`     | `true`                                                                                                                                    | Required by `gitea-runner` before `--device /dev/kvm` takes effect                                        |
+| `containerOptions`        | `--device /dev/kvm --shm-size=2g --volume /var/cache/feedme-seed-corpus:/cache/feedme-seed-corpus`                                        | Passes KVM, 2 GiB `/dev/shm` for Playwright/Chromium, and pre-seeded corpus (~740 MB) into job containers |
+| `validVolumes`            | `[ "/var/cache/feedme-seed-corpus" ]`                                                                                                     | Whitelists host mount (`0777` via `systemd.tmpfiles.rules`)                                               |
 
 ### macOS Runner (`pp-ms1`)
 

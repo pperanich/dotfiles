@@ -25,8 +25,8 @@ Configured via `modules/services/gitea-runner.nix`:
 
 - **Registration**: Connects to `https://gitea.prestonperanich.com` using SOPS secret `gitea-runner-token`.
 - **Labels**: `ubuntu-latest` and `ubuntu-24.04` (Docker) plus `native:host` (`bash`, `coreutils`, `curl`, `gawk`, `git-pages-cli`, `gitMinimal`, `gnused`, `nix`, `nodejs`, `wget`).
-- **Concurrency & env**: `capacity = 4`, `CARGO_BUILD_JOBS = "6"`, `RUST_MIN_STACK = "16777216"`, `SCCACHE_WEBDAV_ENDPOINT = "http://172.17.0.1:4227/"`.
-- **KVM & seed corpus**: `containerPrivileged = true` (required for device passthrough) with `--device /dev/kvm` and `--volume /var/cache/feedme-seed-corpus:/cache/feedme-seed-corpus` (`0777` tmpfiles directory on the host for the ~740 MB Google Drive seed corpus).
+- **Concurrency & env**: `capacity = 8`, `CARGO_BUILD_JOBS = "3"`, `CARGO_INCREMENTAL = "0"`, `RUST_MIN_STACK = "16777216"`, `SCCACHE_WEBDAV_ENDPOINT = "http://172.17.0.1:4227/"`.
+- **KVM, `/dev/shm`, & seed corpus**: `containerPrivileged = true` (required for device passthrough) with `--device /dev/kvm --shm-size=2g` (2 GiB `/dev/shm` for Playwright/Chromium) and `--volume /var/cache/feedme-seed-corpus:/cache/feedme-seed-corpus` (`0777` tmpfiles directory on the host for the ~740 MB Google Drive seed corpus).
 
 See [Gitea, CI, and Git Pages](/services/gitea-ci-and-pages/) for workflow recipes and runner usage.
 

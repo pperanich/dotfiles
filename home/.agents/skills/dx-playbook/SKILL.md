@@ -1,17 +1,17 @@
 ---
 name: dx-playbook
 description: >-
-  Authoritative developer-velocity playbook distilled from feed-me covering mise task layout,
+  Authoritative cross-platform developer-velocity playbook covering mise task layout,
   local dev and Cargo speedups, BoltFFI/WASM packaging and receipts, path-filtered CI/Presubmit,
   zero-dep static lint crates, App Store Connect and Google Play Fastlane, dev->staging->prod
   GitOps and Terraform gates, SOPS/secretspec secrets, observability/FinOps, and autonomous AI
   diagnostics. Activate when setting up, auditing, or modifying build, CI, mobile store, release,
-  deploy, secrets, or guardrail workflows in ferro, fuji-recipe-lab, or any repository.
+  deploy, secrets, or guardrail workflows in any multi-platform repository.
 ---
 
 # Developer Velocity and DX Playbook
 
-Use this playbook whenever designing, bootstrapping, auditing, or modifying developer tooling, CI/CD, FFI packaging, mobile store releases, GitOps promotion gates, secrets management, or observability in `ferro`, `fuji-recipe-lab`, or any multi-platform repository.
+Use this playbook whenever designing, bootstrapping, auditing, or modifying developer tooling, CI/CD, FFI packaging, mobile store releases, GitOps promotion gates, secrets management, or observability in any multi-platform repository.
 
 ## 1. Locating the Playbook
 
@@ -20,7 +20,7 @@ Resolve the live `hermes-wiki` directory in this order and read **only** the 1-2
 1. `$HERMES_WIKI_DIR/workflows/dx-playbook` (when set)
 2. `~/Documents/repos/personal/hermes-wiki/workflows/dx-playbook` (workstations such as `pp-ml1`)
 3. `/Users/hermes/wiki/workflows/dx-playbook` (`pp-ms1` Hermes host and local Rex workers)
-4. Fallback (remote Linux workers such as `pp-wsl1` without a local wiki checkout): query the `qmd` MCP server if available, inspect `pperanich/hermes-wiki` read-only via Gitea (`tea` / `git`), or inspect `feed-me` directly as the reference implementation.
+4. Fallback (remote Linux workers such as `pp-wsl1` without a local wiki checkout): query the `qmd` MCP server if available, or inspect `pperanich/hermes-wiki` read-only via Gitea (`tea` / `git`).
 
 ## 2. Progressive Read Routing Table
 

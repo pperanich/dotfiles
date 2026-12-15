@@ -217,7 +217,17 @@ fi
 # ------------------------------------------------------------------------------
 # 7. Local Customizations
 # ------------------------------------------------------------------------------
-# For settings specific to this machine.
+# Drop-ins from another stow package (a private repo's work-only shell
+# functions), the way ~/.ssh/config includes config.d/*: each package adds its
+# own file, so two packages never claim the same one. Drop-ins are symlinks
+# (stow, home-manager), so (N-.) follows them: plain (.) would skip them all,
+# and a dangling one is skipped instead of failing to source.
+for _f in "$HOME"/.zshrc.d/*.zsh(N-.); do
+  source "$_f"
+done
+unset _f
+
+# For settings specific to this machine, written by hand and never stowed.
 if [[ -f "$HOME/.zshrc.local" ]]; then
   source "$HOME/.zshrc.local"
 fi

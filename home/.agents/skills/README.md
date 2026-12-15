@@ -22,10 +22,6 @@ New personal handoffs use `~/.agents/plans/`. Existing handoffs in
 `ai-tells` is the catalog of generic AI prose and code patterns that the global
 `AGENTS.md` points to for a last pass over a document or diff.
 
-`dx-playbook` routes coding agents to the reusable developer-velocity
-playbook in `hermes-wiki` (`workflows/dx-playbook/`) for `mise`, CI, FFI,
-Fastlane, GitOps, secrets, and static-lint setup.
-
 The [planning examples](dev-plan/evals/evals.json) and [review examples](dev-wrap/evals/evals.json)
 are replayable. Give a fresh agent the `prompt` and compare its answer with
 `expected_output` afterward.

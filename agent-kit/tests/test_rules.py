@@ -83,6 +83,19 @@ BLOCKED = [
     ("sops decrypt sops/machines/pp-ms1.yaml", "secret-read"),
     ('git commit -m "feat: x \u2014 y"', "forge-em-dash"),
     ('gh pr create --title x --body "one \u2014 two"', "forge-em-dash"),
+    ("env", "env-dump"),
+    ("env | sort", "env-dump"),
+    ("cd /work && env | grep -i proxy", "env-dump"),
+    ("env -0", "env-dump"),
+    ("env FOO=1", "env-dump"),
+    ("FOO=1 env", "env-dump"),
+    ("env > /tmp/e.txt", "env-dump"),
+    ("printenv", "env-dump"),
+    ("printenv | rg -c KEY", "env-dump"),
+    ("export -p", "env-dump"),
+    ("export", "env-dump"),
+    ("set", "env-dump"),
+    ("set | grep PATH", "env-dump"),
 ]
 
 ALLOWED = [
@@ -141,6 +154,18 @@ ALLOWED = [
     'echo "never read ~/.config/sops/age/keys.txt"',
     'git commit -m "feat: x -- y"',
     'gh pr create --title x --body "Use commas, not em dashes."',
+    "env FOO=1 ls",
+    "env -u FOO ls",
+    "env -i PATH=/bin ls",
+    "env --version",
+    "printenv HOME",
+    "export FOO=1",
+    "export -p FOO",
+    "set -euo pipefail",
+    "set -- a b",
+    "echo 'run env to list the variables'",
+    "rg -n printenv README.md",
+    "cat <<'EOF'\nenv\nprintenv\nEOF",
 ]
 
 

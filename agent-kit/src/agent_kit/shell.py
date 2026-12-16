@@ -68,9 +68,12 @@ def _unwrap(argv: list[str]) -> list[str]:
         if word in _KEYWORDS or _ASSIGNMENT.match(word) or word in _WRAPPERS:
             i += 1
         elif word == "env":
+            start = i
             i += 1
             while i < len(argv) and (argv[i].startswith("-") or _ASSIGNMENT.match(argv[i])):
                 i += 2 if argv[i] in ("-u", "-C", "-S") else 1
+            if i >= len(argv):
+                return argv[start:]  # with no command to run, env is the command: it prints the environment
         elif word in ("sudo", "doas", "nice"):
             i += 1
             while i < len(argv) and argv[i].startswith("-"):

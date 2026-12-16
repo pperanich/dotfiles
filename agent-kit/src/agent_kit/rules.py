@@ -131,6 +131,31 @@ def _uv_python(cmd: Command) -> str | None:
     return None
 
 
+# env-dump
+
+_ENV_DUMP_FIX = (
+    "This prints every environment variable, and the environment holds API keys and tokens that would land in the "
+    "transcript. For one variable that is not a secret: `printenv NAME`. To test whether one is set: "
+    '`[ -n "${NAME+x}" ] && echo set`. For the names without their values: '
+    "`uv run python -I -c 'import os; print(*sorted(os.environ), sep=\"\\n\")'`. "
+    "`env NAME=value command` still runs a command with a changed environment."
+)
+
+
+def _env_dump(cmd: Command) -> str | None:
+    args = cmd.argv[1:]
+    asks_about_itself = args in (["--help"], ["--version"])
+    if cmd.name == "env":  # shell._unwrap leaves `env` as the command only when it has none to run
+        dumps = not asks_about_itself
+    elif cmd.name == "printenv":
+        dumps = all(a.startswith("-") for a in args) and not asks_about_itself
+    elif cmd.name == "export":
+        dumps = args in ([], ["-p"])
+    else:
+        dumps = cmd.name == "set" and not args
+    return _ENV_DUMP_FIX if dumps else None
+
+
 # machine-config
 
 
@@ -713,6 +738,11 @@ def gnu_tools(event: Event) -> str | None:
 @kit.check("uv-python")
 def uv_python(event: Event) -> str | None:
     return next((m for cmd in event.commands if (m := _uv_python(cmd))), None)
+
+
+@kit.check("env-dump")
+def env_dump(event: Event) -> str | None:
+    return next((m for cmd in event.commands if (m := _env_dump(cmd))), None)
 
 
 @kit.check("machine-config")

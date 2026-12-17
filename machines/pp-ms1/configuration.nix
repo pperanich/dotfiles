@@ -67,6 +67,12 @@ in
       autoUpdate = false;
       upgrade = false;
     };
+    taps = [
+      {
+        name = "openai/tools";
+        trusted = true;
+      }
+    ];
     brews = [
       "mise"
       "xcodegen"
@@ -75,11 +81,19 @@ in
       "wabt"
       "swiftformat"
       "swiftlint"
+      "openai/tools/tart"
     ];
     casks = [
       "android-commandlinetools"
       "android-ndk"
     ];
+  };
+
+  # Unlocks login.keychain-db via Security.framework ctypes so headless Tart macOS VMs can mint HostKey.
+  sops.secrets."pperanich-keychain-password" = {
+    owner = "pperanich";
+    group = "staff";
+    mode = "0400";
   };
 
   my = {
@@ -399,7 +413,14 @@ in
 
   services.feedme.proxy = {
     enable = true;
-    nonprodPrimer.enable = true;
+    nonprodPrimer = {
+      enable = true;
+      agents = [
+        "com.feedme.colima"
+        "com.feedme.gitea-runner"
+        "com.feedme.tart-ios-gui"
+      ];
+    };
     argocd = {
       domain = "argocd.feedme.kitchen";
       listenAddresses = [ "10.0.0.50" ];

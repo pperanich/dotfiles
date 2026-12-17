@@ -19,11 +19,12 @@ Configured on `pp-router1` via `my.gitea`:
 
 ## Gitea Actions Runners
 
-| Host      | OS / Arch            | Isolation & Service Model                                                                         | Labels                                                      | Capacity |
-| --------- | -------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------- |
-| `pp-wsl1` | NixOS `x86_64-linux` | `gitea-runner` (`DynamicUser`, `/var/lib/private/gitea-runner/pp-wsl1`, systemd)                  | `ubuntu-latest`, `ubuntu-24.04` (Docker+KVM), `native:host` | `8`      |
-| `pp-ms1`  | macOS `aarch64`      | `_gitea-runner` (UID/GID `503`, hidden, `_developer`, `0700 /var/lib/gitea-runner`, `user/503`)   | `macos-arm64:host`, `macos-latest:host`, `darwin:host`      | `1`      |
-| `pp-wd1`  | Windows `x86_64`     | `.\gitea-runner` (non-admin local user, exclusive ACL on `C:\gitea-runner`, NSSM Windows Service) | `windows-x64:host`, `windows-latest:host`                   | `1`      |
+| Host            | OS / Arch            | Isolation & Service Model                                                                         | Labels                                                      | Capacity |
+| --------------- | -------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------- |
+| `pp-wsl1`       | NixOS `x86_64-linux` | `gitea-runner` (`DynamicUser`, `/var/lib/private/gitea-runner/pp-wsl1`, systemd)                  | `ubuntu-latest`, `ubuntu-24.04` (Docker+KVM), `native:host` | `8`      |
+| `pp-ms1`        | macOS `aarch64`      | `_gitea-runner` (UID/GID `503`, hidden, `_developer`, `0700 /var/lib/gitea-runner`, `user/503`)   | `macos-arm64:host`, `macos-latest:host`, `darwin:host`      | `1`      |
+| `pp-ms1` (Tart) | macOS `aarch64` VM   | `feedme-ios-gui` Tart VM (guest `Aqua` `gui/501`, key-only SSH, `com.feedme.tart-ios-gui`)        | `pp-ms1-ios-gui:host` (repo-scoped `pperanich/feed-me`)     | `1`      |
+| `pp-wd1`        | Windows `x86_64`     | `.\gitea-runner` (non-admin local user, exclusive ACL on `C:\gitea-runner`, NSSM Windows Service) | `windows-x64:host`, `windows-latest:host`                   | `1`      |
 
 ### Linux Runner (`pp-wsl1`)
 
@@ -47,6 +48,7 @@ Configured on `pp-router1` via `my.gitea`:
 - **`user/503` Background launchd domain**: Bootstrapped at boot by `org.nixos.gitea-runner-primer` into `user/503` (`LimitLoadToSessionType = "Background"`). Running in a per-user `Background` domain gives jobs access to headless `CoreSimulatorService` (`xcrun simctl`) without needing a second macOS auto-login session. `capacity` stays at `1` so concurrent Xcode jobs never collide on shared DerivedData or named simulator devices.
 - **Shared toolchains & local `sccache` WebDAV**: Shares read-only `/Applications/Xcode.app`, `/opt/homebrew/bin`, and `/Library/Android/sdk`, plus Nix packages (`bun`, `jq`, `mise`, `ripgrep`, `rustup`, `sccache`, `git-pages-cli`). `sccacheWebdav.enable = true` runs `dufs` on `127.0.0.1:4227` (`SCCACHE_WEBDAV_ENDPOINT = "http://127.0.0.1:4227/"`) with daily pruning (`20 GiB` -> `15 GiB`).
 - **Trust boundary**: Bare-metal UID `503` isolation fits trusted private repositories (no hypervisor boundary against kernel/XPC privilege escalation, and persistent host state between jobs). If `pp-ms1` ever runs untrusted PRs, wrap macOS CI jobs in ephemeral Tart VMs (especially with `--stacked` ASIF overlays on macOS 27+), since macOS jobs only need Xcode/iOS Simulator rather than nested Docker or Android HVF.
+- **iOS `XCUITest` Tart Aqua VM (`feedme-ios-gui`)**: Because `hermes` (`uid=502`) owns the host physical `Aqua` console on `pp-ms1`, `XCUITest`-dependent `feed-me` workflows (`ios-release` and `ios-nightly`) run inside a dedicated headless Tart macOS 27.2 VM (`feedme-ios-gui`, 6 CPUs / 10 GiB RAM) that auto-logs into its own guest `Aqua` session (`gui/501`). Host boot persistence uses `com.feedme.tart-ios-gui` (primed by `services.feedme.proxy.nonprodPrimer`), which unlocks `pperanich`'s `login.keychain-db` from `/run/secrets/pperanich-keychain-password` via `Security.framework` `ctypes` (never exposing the password in `ps` argv) before launching `tart run --no-graphics feedme-ios-gui`.
 
 Enrollment on `pp-ms1`:
 

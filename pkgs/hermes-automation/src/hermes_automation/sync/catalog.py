@@ -14,6 +14,7 @@ VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high",
 
 KNOWN_CRON_SCRIPTS = frozenset(
     {
+        "approvals-digest.py",
         "dot-context.py",
         "gitea-ci-watch.py",
         "gitea-pr-critic.py",

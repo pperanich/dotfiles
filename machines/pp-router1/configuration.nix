@@ -131,6 +131,11 @@ in
         (mkSub "hermes")
         "10.0.0.50"
       ];
+      webhookBridge = {
+        enable = true;
+        targetUrl = "https://${mkSub "hermes"}/p/ops/webhooks/gitea";
+        secretSecret = "hermes-webhooks/gitea-secret";
+      };
       mail = {
         enable = true;
         from = "gitea@${publicDomain}";

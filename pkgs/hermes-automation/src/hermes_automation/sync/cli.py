@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shlex
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from hermes_automation.approvals_digest import build_approvals_digest, format_approvals_digest
 from hermes_automation.config import HermesPaths
 from hermes_automation.sync.catalog import CatalogValidationError, load_catalog
 from hermes_automation.sync.reconciler import SyncError, reconcile
@@ -69,6 +71,16 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show unchanged items and redacted commands.",
     )
+
+    ad = sub.add_parser(
+        "approvals-digest",
+        help="Show a deduplicated summary of pending memory/skill approvals and Silver wiki reviews.",
+    )
+    ad.add_argument("--profile", default=None, help="Filter pending approvals to one profile.")
+    ad.add_argument("--state-root", type=Path, default=None, help="Override Hermes root state dir.")
+    ad.add_argument("--wiki-dir", type=Path, default=None, help="Override Hermes wiki dir.")
+    ad.add_argument("--json", action="store_true", help="Emit JSON output instead of Markdown.")
+    ad.add_argument("--no-wiki", action="store_true", help="Skip scanning wiki/review/.")
     return parser
 
 
@@ -149,6 +161,23 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     return 1 if counts["error"] > 0 else 0
 
 
+def _cmd_approvals_digest(args: argparse.Namespace) -> int:
+    paths = HermesPaths.from_env()
+    state_root = args.state_root or paths.state_root
+    wiki_dir = None if args.no_wiki else (args.wiki_dir or paths.wiki_dir)
+    data = build_approvals_digest(
+        state_root,
+        wiki_dir,
+        profile=args.profile,
+        include_wiki=not args.no_wiki,
+    )
+    if args.json:
+        print(json.dumps(data, indent=2, sort_keys=True))
+    else:
+        print(format_approvals_digest(data, silent_when_empty=False))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
@@ -156,6 +185,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_validate(args.catalog)
         if args.command == "list":
             return _cmd_list(args.catalog, args.profile)
+        if args.command == "approvals-digest":
+            return _cmd_approvals_digest(args)
         return _cmd_sync(args)
     except (CatalogValidationError, SyncError, OSError) as exc:
         sys.stderr.write(f"error: {exc}\n")

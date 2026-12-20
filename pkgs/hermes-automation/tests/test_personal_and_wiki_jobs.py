@@ -7,53 +7,120 @@ import os
 import sqlite3
 from pathlib import Path
 
+from hermes_automation import approvals_digest
 from hermes_automation.jobs import dot_context as dot
 from hermes_automation.jobs import morning_context as morning
 from hermes_automation.jobs import wiki_garden_check as garden
+from hermes_automation.sync import cli as sync_cli
 
 
-def _create_sessions_db(path: Path, started_at: float, message_count: int = 2) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
-    try:
-        conn.execute(
-            """
-            CREATE TABLE sessions (
-                id TEXT PRIMARY KEY,
-                started_at REAL NOT NULL,
-                last_activity_at REAL,
-                hidden INTEGER DEFAULT 0,
-                message_count INTEGER DEFAULT 0
-            )
-            """
-        )
-        conn.execute(
-            "INSERT INTO sessions (id, started_at, last_activity_at, hidden, message_count) "
-            "VALUES (?, ?, ?, 0, ?)",
-            ("s1", started_at, started_at, message_count),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def test_wiki_garden_check_quiet_vs_actionable(tmp_path: Path) -> None:
+def test_wiki_garden_check_quiet_vs_digest_without_personal_leak(tmp_path: Path) -> None:
     wiki_dir = tmp_path / "wiki"
     (wiki_dir / "review").mkdir(parents=True)
     state_root = tmp_path / "hermes"
     state_path = state_root / "profiles" / "gardener" / "state" / "wiki-garden.json"
-    _create_sessions_db(state_root / "state.db", started_at=500.0)
-
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps({"last_check_ts": 1000.0}), encoding="utf-8")
 
     assert garden.run_check(wiki_dir, state_root, state_path, now_ts=1500.0) == "wakeAgent=false"
 
-    (wiki_dir / "review" / "candidate.md").write_text("# Draft\n", encoding="utf-8")
-    _create_sessions_db(state_root / "profiles" / "ops" / "state.db", started_at=1600.0)
+    # Populate Silver review, completed Kanban task, engineering cron output, personal cron output, and pending memory.
+    (wiki_dir / "review" / "candidate.md").write_text("# Draft Proposal\n", encoding="utf-8")
+    kdb = state_root / "kanban.db"
+    conn = sqlite3.connect(kdb)
+    try:
+        conn.execute(
+            "CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, result TEXT, completed_at REAL)"
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES ('t_done1', 'Ship watchdog fix', 'done', 'ops', 'All green', 1700.0)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    ops_cron_out = state_root / "profiles" / "ops" / "cron" / "output" / "job-ci"
+    ops_cron_out.mkdir(parents=True)
+    (state_root / "profiles" / "ops" / "cron" / "jobs.json").write_text(
+        json.dumps({"jobs": [{"id": "job-ci", "name": "gitea-ci-watch"}]}),
+        encoding="utf-8",
+    )
+    ops_md = ops_cron_out / "run.md"
+    ops_md.write_text("# Cron\n\n## Response\n\nCI failure triaged on ferro.\n", encoding="utf-8")
+    os.utime(ops_md, (1800.0, 1800.0))
+
+    per_cron_out = state_root / "profiles" / "personal" / "cron" / "output" / "job-mail"
+    per_cron_out.mkdir(parents=True)
+    per_md = per_cron_out / "run.md"
+    per_md.write_text("# Cron\n\n## Response\n\nPrivate dentist appointment.\n", encoding="utf-8")
+    os.utime(per_md, (1800.0, 1800.0))
+
+    ops_mem = state_root / "profiles" / "ops" / "pending" / "memory"
+    ops_mem.mkdir(parents=True)
+    (ops_mem / "m1.json").write_text(
+        json.dumps({"id": "m1", "summary": "Avoid bare cargo test without lock", "created_at": 1750.0}),
+        encoding="utf-8",
+    )
+    per_mem = state_root / "profiles" / "personal" / "pending" / "memory"
+    per_mem.mkdir(parents=True)
+    (per_mem / "p1.json").write_text(
+        json.dumps({"id": "p1", "summary": "Private personal secret note", "created_at": 1750.0}),
+        encoding="utf-8",
+    )
+
     out = garden.run_check(wiki_dir, state_root, state_path, now_ts=2000.0)
     assert "candidate.md" in out
-    assert "ops=1" in out
+    assert "Draft Proposal" in out
+    assert "Ship watchdog fix" in out
+    assert "CI failure triaged on ferro." in out
+    assert "Avoid bare cargo test without lock" in out
+    assert "Private dentist appointment" not in out
+    assert "Private personal secret note" not in out
+    assert "Profiles with new active sessions since last check" not in out
+    assert "Do not call session_search on other profiles" in out
+
+
+def test_approvals_digest_cli_and_silent_empty(tmp_path: Path, capsys: object) -> None:
+    empty_root = tmp_path / "empty"
+    empty_root.mkdir()
+    assert approvals_digest.main(["--state-root", str(empty_root), "--no-wiki"]) == 0
+    assert capsys.readouterr().out == ""  # type: ignore[union-attr]
+
+    ops_sk = tmp_path / "profiles" / "ops" / "pending" / "skills"
+    ops_sk.mkdir(parents=True)
+    for idx in (1, 2):
+        (ops_sk / f"s{idx}.json").write_text(
+            json.dumps(
+                {
+                    "id": f"s{idx}",
+                    "subsystem": "skills",
+                    "summary": "Improve sdlc-review checklist",
+                    "created_at": 1000 + idx,
+                    "payload": {"operations": [{"name": "sdlc-review", "action": "patch"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+    assert (
+        sync_cli.main(
+            ["approvals-digest", "--state-root", str(tmp_path), "--no-wiki"],
+        )
+        == 0
+    )
+    md_out = capsys.readouterr().out  # type: ignore[union-attr]
+    assert "sdlc-review" in md_out
+    assert "2 file(s)" in md_out
+    assert "\u2014" not in md_out
+
+    assert (
+        sync_cli.main(
+            ["approvals-digest", "--state-root", str(tmp_path), "--no-wiki", "--json"],
+        )
+        == 0
+    )
+    parsed = json.loads(capsys.readouterr().out)  # type: ignore[union-attr]
+    assert parsed["raw_skills"] == 2
+    assert parsed["group_count"] == 1
 
 
 def test_morning_context_collects_kanban_wiki_and_gitea(tmp_path: Path) -> None:

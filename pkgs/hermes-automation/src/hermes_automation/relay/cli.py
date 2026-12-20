@@ -7,6 +7,13 @@ from collections.abc import Sequence
 
 from hermes_automation.relay.alertmanager import run_alertmanager_bridge
 from hermes_automation.relay.backup_audit import run_backup_audit
+from hermes_automation.relay.gitea import (
+    DEFAULT_DEBOUNCE_SECONDS,
+    DEFAULT_MAX_COMMENT_CHARS,
+    DEFAULT_MAX_WAIT_SECONDS,
+    DEFAULT_MIN_INTERVAL_SECONDS,
+    run_gitea_bridge,
+)
 from hermes_automation.relay.glitchtip import run_glitchtip_watch
 from hermes_automation.relay.mail import run_mail_bridge
 from hermes_automation.relay.paperless import MAX_PAPERLESS_CONTENT_CHARS, run_paperless_digest
@@ -23,6 +30,18 @@ def build_parser() -> argparse.ArgumentParser:
     am.add_argument("--listen", default="127.0.0.1:9097")
     am.add_argument("--target-url", required=True)
     am.add_argument("--secret-file", required=True)
+
+    gb = sub.add_parser(
+        "gitea-bridge",
+        help="Run loopback Gitea HTTP webhook filter, coalescer, and HMAC-V2 bridge.",
+    )
+    gb.add_argument("--listen", default="127.0.0.1:9098")
+    gb.add_argument("--target-url", required=True)
+    gb.add_argument("--secret-file", required=True)
+    gb.add_argument("--debounce-seconds", type=float, default=DEFAULT_DEBOUNCE_SECONDS)
+    gb.add_argument("--max-wait-seconds", type=float, default=DEFAULT_MAX_WAIT_SECONDS)
+    gb.add_argument("--min-interval-seconds", type=float, default=DEFAULT_MIN_INTERVAL_SECONDS)
+    gb.add_argument("--max-comment-chars", type=int, default=DEFAULT_MAX_COMMENT_CHARS)
 
     mb = sub.add_parser("mail-bridge", help="Run SMTP ingress -> HMAC webhook bridge for Stalwart.")
     mb.add_argument("--listen", action="append", default=[])
@@ -65,6 +84,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "alertmanager-bridge":
         return run_alertmanager_bridge(args)
+    if args.command == "gitea-bridge":
+        return run_gitea_bridge(args)
     if args.command == "mail-bridge":
         return run_mail_bridge(args)
     if args.command == "paperless-digest":

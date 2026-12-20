@@ -2713,6 +2713,70 @@ Gitea egress policy when security.ALLOWED_HOST_LIST is set (lax restricts privat
 - **Platform**: NixOS
 - **Declared in**: `modules/services/gitea.nix`
 
+#### `my.gitea.webhookBridge.debounceSeconds`
+
+Seconds to wait for additional events before flushing a coalesced batch.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `8`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.webhookBridge.enable`
+
+Whether to enable loopback Gitea webhook filtering and coalescing bridge for Hermes.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.webhookBridge.listenPort`
+
+Loopback HTTP port where hermes-gitea-bridge listens.
+
+- **Type**: `16 bit unsigned integer; between 0 and 65535 (both inclusive)`
+- **Default**: `9098`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.webhookBridge.maxWaitSeconds`
+
+Maximum seconds to buffer events under continuous activity.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `20`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.webhookBridge.minIntervalSeconds`
+
+Minimum seconds between consecutive coalesced webhook dispatches.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `45`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.webhookBridge.secretSecret`
+
+SOPS secret name holding the shared Gitea webhook HMAC secret.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
+#### `my.gitea.webhookBridge.targetUrl`
+
+Hermes webhook URL receiving coalesced HMAC-V2 signed Gitea batches.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/gitea.nix`
+
 ### `my.giteaRunner`
 
 #### `my.giteaRunner.androidSdkDir`

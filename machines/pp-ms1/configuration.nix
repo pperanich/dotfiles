@@ -184,6 +184,7 @@ in
           "upstream-releases-check.py" =
             "${pkgs.hermes-automation}/share/hermes-scripts/upstream-releases-check.py";
           "public-tls-watch.py" = "${pkgs.hermes-automation}/share/hermes-scripts/public-tls-watch.py";
+          "approvals-digest.py" = "${pkgs.hermes-automation}/share/hermes-scripts/approvals-digest.py";
         };
         gardener."wiki-garden-check.py" =
           "${pkgs.hermes-automation}/share/hermes-scripts/wiki-garden-check.py";

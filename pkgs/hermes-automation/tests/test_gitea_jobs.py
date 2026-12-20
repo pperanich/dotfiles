@@ -243,7 +243,21 @@ def test_gitea_ci_watch_reconciles_queued_merges(tmp_path: Path) -> None:
     assert ("passage", ["unblock", "t_merged", "--reason", "Merged pperanich/passage#1"]) in calls
     assert (
         "passage",
-        ["complete", "--force", "t_merged", "--result", "Merged PR #1 (aaaa111) on pperanich/passage"],
+        [
+            "complete",
+            "--force",
+            "t_merged",
+            "--metadata",
+            json.dumps(
+                {
+                    "merged_sha": "aaaa1111deadbeef",
+                    "published_pr": "https://gitea.prestonperanich.com/pperanich/passage/pulls/1",
+                },
+                sort_keys=True,
+            ),
+            "--result",
+            "Merged PR #1 (aaaa111) on pperanich/passage",
+        ],
     ) in calls
     assert ("passage", ["assign", "t_failed", "passage"]) in calls
     assert any(b == "passage" and a[:2] == ["unblock", "t_failed"] for b, a in calls)
@@ -708,3 +722,201 @@ def test_gitea_pr_critic_lockfile_strip_and_green_ci_gate(tmp_path: Path) -> Non
         required_status_contexts={"pperanich/ferro": ["CI / check"]},
     )
     assert posted == [21]
+
+
+def test_gitea_ci_watch_metadata_and_contract_fail_closed(tmp_path: Path) -> None:
+    db_path = tmp_path / "kanban" / "boards" / "ferro" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, body TEXT, result TEXT, completion_contract TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, '', ?)",
+            (
+                "t_aa11bb22",
+                "Queued PR task",
+                "blocked",
+                "ferro",
+                "<!-- hermes-queued-merge: repo=pperanich/ferro pr=14 sha=b08b293aaa7bc1873607cc48e3a67aa59c26dbe0 -->",
+                "pr_merged",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    calls: list[tuple[str, list[str]]] = []
+
+    def rejecting_runner(board: str, args: list[str]) -> tuple[bool, str]:
+        calls.append((board, list(args)))
+        if args[0] == "complete":
+            return False, "PR acceptance missing: unsupported host"
+        return True, "ok"
+
+    state_path = tmp_path / "state" / "gitea-ci-watch.json"
+    out1 = ci.run_watch(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        fetcher=lambda _r: {"runs": [], "pulls": [], "main_health": {}, "main_commits": []},
+        state_root=tmp_path,
+        pr_status_fetcher=lambda _r, _n: {
+            "merged": True,
+            "state": "closed",
+            "head_sha": "b08b293aaa7bc1873607cc48e3a67aa59c26dbe0",
+            "merge_commit_sha": "a635ff9f2d6b240dda339446ae438b66d97a4282",
+        },
+        kanban_runner=rejecting_runner,
+        gitea_base_url="https://gitea.prestonperanich.com",
+        now_ts=1000.0,
+    )
+    assert "Contract-blocked" in out1
+    complete_call = next(args for _b, args in calls if args[0] == "complete")
+    assert "--metadata" in complete_call
+    meta_idx = complete_call.index("--metadata") + 1
+    meta = json.loads(complete_call[meta_idx])
+    assert meta["published_pr"] == "https://gitea.prestonperanich.com/pperanich/ferro/pulls/14"
+    assert meta["merged_sha"] == "a635ff9f2d6b240dda339446ae438b66d97a4282"
+    comment_calls = [args for _b, args in calls if args[0] == "comment"]
+    assert len(comment_calls) == 1
+    assert "t_89c4140d" in comment_calls[0][2]
+
+    # Second run stays silent and does not spam another comment.
+    calls.clear()
+    out2 = ci.run_watch(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        fetcher=lambda _r: {"runs": [], "pulls": [], "main_health": {}, "main_commits": []},
+        state_root=tmp_path,
+        pr_status_fetcher=lambda _r, _n: {
+            "merged": True,
+            "state": "closed",
+            "head_sha": "b08b293aaa7bc1873607cc48e3a67aa59c26dbe0",
+            "merge_commit_sha": "a635ff9f2d6b240dda339446ae438b66d97a4282",
+        },
+        kanban_runner=rejecting_runner,
+        gitea_base_url="https://gitea.prestonperanich.com",
+        now_ts=2000.0,
+    )
+    assert out2 == ""
+    assert not any(args[0] == "comment" for _b, args in calls)
+
+
+def test_gitea_ci_watch_reconciles_tracks_urls_and_commits_without_title_false_positives(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "kanban" / "boards" / "ferro" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, body TEXT, result TEXT, completion_contract TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, '', 'local-only')",
+            [
+                (
+                    "t_11111111",
+                    "Tracked PR flag only",
+                    "blocked",
+                    "ferro",
+                    "<!-- hermes-tracks: repo=pperanich/ferro pr=10 -->",
+                ),
+                (
+                    "t_22222222",
+                    "Tracked PR auto close",
+                    "blocked",
+                    "ferro",
+                    "<!-- hermes-tracks: repo=pperanich/ferro pr=11 auto_complete=true -->",
+                ),
+                (
+                    "t_33333333",
+                    "Passive URL reference",
+                    "blocked",
+                    "ferro",
+                    "Waiting on https://gitea.prestonperanich.com/pperanich/ferro/pulls/12",
+                ),
+                (
+                    "t_44444444",
+                    "Verify merged PR #13 on main",
+                    "blocked",
+                    "ferro",
+                    "Post-merge check only, bare #13 must not trigger PR lookup.",
+                ),
+                (
+                    "t_55555555",
+                    "Antigravity commit card",
+                    "blocked",
+                    "ferro",
+                    "Landed externally via Antigravity.",
+                ),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    calls: list[tuple[str, list[str]]] = []
+    fetched_prs: list[tuple[str, int]] = []
+
+    def fake_pr(repo: str, num: int) -> dict[str, object]:
+        fetched_prs.append((repo, num))
+        return {
+            "merged": True,
+            "state": "closed",
+            "head_sha": f"deadbe{num}",
+            "merge_commit_sha": f"abc123{num}",
+        }
+
+    def ok_runner(board: str, args: list[str]) -> tuple[bool, str]:
+        calls.append((board, list(args)))
+        return True, "ok"
+
+    state_path = tmp_path / "state" / "gitea-ci-watch.json"
+    out = ci.run_watch(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        fetcher=lambda _r: {
+            "runs": [],
+            "pulls": [],
+            "main_health": {},
+            "main_commits": [
+                {"sha": "f00dbabe123456", "message": "fix: resolve t_55555555 cleanly"},
+            ],
+        },
+        state_root=tmp_path,
+        pr_status_fetcher=fake_pr,
+        kanban_runner=ok_runner,
+        gitea_base_url="https://gitea.prestonperanich.com",
+        now_ts=1000.0,
+    )
+    assert ("pperanich/ferro", 13) not in fetched_prs
+    assert "Reconcile `[ferro]` #t_11111111" in out
+    assert "Completed `[ferro]` #t_22222222" in out
+    assert "Reconcile `[ferro]` #t_33333333" in out
+    assert "t_44444444" not in out
+    assert "Reconcile `[ferro]` #t_55555555" in out
+
+    # Repeat run deduplicates already-posted notices.
+    calls.clear()
+    out2 = ci.run_watch(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        fetcher=lambda _r: {
+            "runs": [],
+            "pulls": [],
+            "main_health": {},
+            "main_commits": [
+                {"sha": "f00dbabe123456", "message": "fix: resolve t_55555555 cleanly"},
+            ],
+        },
+        state_root=tmp_path,
+        pr_status_fetcher=fake_pr,
+        kanban_runner=ok_runner,
+        gitea_base_url="https://gitea.prestonperanich.com",
+        now_ts=2000.0,
+    )
+    assert "t_11111111" not in out2
+    assert "t_33333333" not in out2
+    assert "t_55555555" not in out2

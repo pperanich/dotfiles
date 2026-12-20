@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -480,3 +481,166 @@ def test_backup_audit_fresh_and_stale(tmp_path: Path) -> None:
     assert any("exit-code" in p for p in stale["problems"])
     assert timeutil.parse_systemd_timestamp("@1797050438") == 1797050438.0
     assert timeutil.parse_systemd_timestamp("") == 0.0
+
+
+def test_gitea_bridge_filters_preserves_comment_coalesces_and_spaces_bursts(tmp_path: Path) -> None:
+    import hashlib
+    import hmac
+
+    from hermes_automation.relay import gitea as gitea_relay
+
+    secret = "test-gitea-secret-value"
+    secret_path = tmp_path / "gitea-secret"
+    secret_path.write_text(secret, encoding="utf-8")
+
+    dispatched: list[tuple[float, str, dict[str, Any], int]] = []
+    dispatched_event = threading.Event()
+
+    def fake_sender(event_name: str, body: bytes) -> tuple[int, bytes]:
+        decoded = json.loads(body.decode("utf-8"))
+        dispatched.append((time.monotonic(), event_name, decoded, len(body.decode("utf-8"))))
+        if len(dispatched) >= 2:
+            dispatched_event.set()
+        return 202, b'{"status":"accepted"}'
+
+    coalescer = gitea_relay.GiteaWebhookCoalescer(
+        sender=fake_sender,
+        debounce_seconds=0.08,
+        max_wait_seconds=0.2,
+        min_interval_seconds=0.2,
+        retry_delays=(0.01,),
+    )
+    handler = gitea_relay.make_gitea_handler(str(secret_path), coalescer)
+    bridge = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=bridge.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{bridge.server_address[1]}"
+
+    def _post(event: str, payload: dict[str, Any], *, sig_override: str | None = None) -> int:
+        raw = json.dumps(payload).encode("utf-8")
+        sig = (
+            sig_override
+            if sig_override is not None
+            else "sha256=" + hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+        )
+        req = urllib.request.Request(
+            f"{base}/gitea",
+            data=raw,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "X-Gitea-Event": event,
+                "X-Hub-Signature-256": sig,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status
+        except urllib.error.HTTPError as err:
+            return err.code
+
+    try:
+        # Bad signature rejected.
+        assert _post("issues", {"action": "opened"}, sig_override="sha256=deadbeef") == 401
+        # Ignored synchronize action returns 200 without queueing.
+        assert (
+            _post(
+                "pull_request",
+                {"action": "synchronize", "repository": {"full_name": "pperanich/ferro"}, "number": 1},
+            )
+            == 200
+        )
+
+        # Burst of 4 events including huge 10KB PR body + short comment + duplicate comment.
+        huge_body = "Long PR description. " * 500
+        assert (
+            _post(
+                "pull_request",
+                {
+                    "action": "opened",
+                    "repository": {"full_name": "pperanich/feed-me"},
+                    "sender": {"login": "pperanich"},
+                    "pull_request": {
+                        "number": 106,
+                        "title": "Big PR",
+                        "state": "open",
+                        "merged": False,
+                        "body": huge_body,
+                        "head": {"sha": "abc123def456789"},
+                        "html_url": "https://gitea.prestonperanich.com/pperanich/feed-me/pulls/106",
+                    },
+                },
+            )
+            == 202
+        )
+        assert (
+            _post(
+                "pull_request_review",
+                {
+                    "action": "submitted",
+                    "repository": {"full_name": "pperanich/feed-me"},
+                    "sender": {"login": "critic"},
+                    "pull_request": {
+                        "number": 106,
+                        "title": "Big PR",
+                        "html_url": "https://gitea.prestonperanich.com/pperanich/feed-me/pulls/106",
+                    },
+                    "review": {"type": "APPROVED", "content": "Looks solid."},
+                },
+            )
+            == 202
+        )
+        comment_payload = {
+            "action": "created",
+            "repository": {"full_name": "pperanich/feed-me"},
+            "sender": {"login": "pperanich"},
+            "issue": {
+                "number": 106,
+                "title": "Big PR",
+                "body": huge_body,
+                "html_url": "https://gitea.prestonperanich.com/pperanich/feed-me/pulls/106",
+            },
+            "comment": {
+                "id": 431,
+                "body": "CRITICAL_SHORT_COMMENT_431",
+                "html_url": "https://gitea.prestonperanich.com/pperanich/feed-me/pulls/106#issuecomment-431",
+            },
+        }
+        assert _post("issue_comment", comment_payload) == 202
+        assert _post("issue_comment", comment_payload) == 202  # deduped in batch
+
+        # Wait for first batch dispatch, then immediately send another event inside min_interval cooldown.
+        deadline = time.monotonic() + 2.0
+        while len(dispatched) < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(dispatched) == 1
+        assert (
+            _post(
+                "issues",
+                {
+                    "action": "opened",
+                    "repository": {"full_name": "pperanich/ferro"},
+                    "sender": {"login": "pperanich"},
+                    "issue": {"number": 55, "title": "Follow-up issue", "state": "open", "body": "New"},
+                },
+            )
+            == 202
+        )
+        assert dispatched_event.wait(timeout=2.0)
+    finally:
+        bridge.shutdown()
+        bridge.server_close()
+        coalescer.close()
+
+    t1, ev1, batch1, size1 = dispatched[0]
+    t2, ev2, batch2, _size2 = dispatched[1]
+    assert ev1 == "gitea-batch"
+    assert batch1["count"] == 3  # opened + review + deduped comment
+    assert size1 <= gitea_relay.DEFAULT_MAX_BATCH_CHARS
+    comment_ev = next(e for e in batch1["events"] if e["event"] == "issue_comment")
+    assert comment_ev["comment_body"] == "CRITICAL_SHORT_COMMENT_431"
+    pr_ev = next(e for e in batch1["events"] if e["event"] == "pull_request")
+    assert "comment_body" not in pr_ev
+    assert "comment_id" not in pr_ev
+    assert ev2 == "issues"
+    assert batch2["count"] == 1
+    assert (t2 - t1) >= 0.16

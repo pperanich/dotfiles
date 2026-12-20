@@ -16,17 +16,22 @@ from hermes_automation.sync import reconciler
 
 def test_packaged_catalog_loads_and_validates() -> None:
     catalog = cat_mod.load_catalog()
-    assert len(catalog.jobs) == 18
+    assert len(catalog.jobs) == 19
     assert len(catalog.webhooks) == 6
     by_key = {j.key: j for j in catalog.jobs}
     assert by_key[("critic", "gitea-pr-critic")].enabled is False
     assert by_key[("critic", "gitea-pr-critic")].paused_reason is not None
+    assert by_key[("ops", "approvals-weekly-digest")].no_agent is True
+    assert by_key[("ops", "approvals-weekly-digest")].script == "approvals-digest.py"
+    assert "session_search" in by_key[("gardener", "wiki-garden")].prompt
     assert by_key[("personal", "gmail-hermes-triage")].reasoning_effort == "low"
     assert by_key[("personal", "gmail-hermes-triage")].schedule == "0 7-22 * * *"
     assert by_key[("personal", "dot-proactive-scan")].schedule == "15 9,14,19 * * *"
     assert by_key[("personal", "dot-proactive-scan")].script == "dot-context.py"
     assert by_key[("personal", "dot-proactive-scan")].reasoning_effort == "medium"
-    assert {w.name for w in catalog.webhooks} == {
+    hooks_by_name = {w.name: w for w in catalog.webhooks}
+    assert hooks_by_name["gitea"].signature == "generic"
+    assert set(hooks_by_name) == {
         "gitea",
         "alertmanager",
         "mail",
@@ -243,7 +248,7 @@ def test_new_webhook_requires_secret_and_redacts_display_command(tmp_path: Path)
 
 def test_sync_cli_validate_and_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert sync_cli.main(["validate"]) == 0
-    assert "18 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
+    assert "19 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
 
     assert sync_cli.main(["list", "--profile", "critic"]) == 0
     out = capsys.readouterr().out

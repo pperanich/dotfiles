@@ -563,3 +563,141 @@ def test_clean_kanban_workspaces_and_warning_threshold(tmp_path: Path) -> None:
     assert "WARN" in out
     assert "kanban_workspaces=20.0 GiB" in out
     assert "Auto-pruned Kanban workspaces: `demo/t_done_clean` (2.5 GiB, done)" in out
+
+
+def test_hermes_hygiene_watch_state_diffing_milestones_and_full_flag(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    state_path = tmp_path / "state" / "hermes-hygiene-watch.json"
+    conn = sqlite3.connect(tmp_path / "kanban.db")
+    try:
+        conn.execute("CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, created_at REAL)")
+        conn.execute(
+            "CREATE TABLE task_events (id INTEGER PRIMARY KEY, task_id TEXT, kind TEXT, payload TEXT, created_at REAL)"
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?)",
+            ("t1", "Aged card", "blocked", "ops", now - 200 * 3600),
+        )
+        conn.execute(
+            "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'blocked', '{}', ?)",
+            ("t1", now - 25 * 3600),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?)",
+            ("t2", "Legacy card", "blocked", "ops", now - 500 * 3600),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    pdir = tmp_path / "profiles" / "ops" / "pending" / "memory"
+    pdir.mkdir(parents=True)
+    for i in range(6):
+        (pdir / f"{i}.json").write_text("{}", encoding="utf-8")
+
+    # Initial run emits both cards (t1 at 25h, t2 age unknown) and pending count 6.
+    out1 = hygiene.run_hygiene(tmp_path, state_path=state_path, now_ts=now, rex_lister=lambda: [])
+    assert "25.0h" in out1
+    assert "age unknown" in out1
+    assert "6 pending" in out1
+
+    # At +5h (30h), same bucket and same pending count -> completely silent.
+    out2 = hygiene.run_hygiene(tmp_path, state_path=state_path, now_ts=now + 5 * 3600, rex_lister=lambda: [])
+    assert out2 == ""
+
+    # At +50h (75h), t1 escalates past 72h milestone; t2 stays suppressed.
+    out3 = hygiene.run_hygiene(tmp_path, state_path=state_path, now_ts=now + 50 * 3600, rex_lister=lambda: [])
+    assert "t1" in out3
+    assert "t2" not in out3
+
+    # Pending queue growing by +10 (6 -> 16) re-alerts.
+    for i in range(6, 16):
+        (pdir / f"{i}.json").write_text("{}", encoding="utf-8")
+    out4 = hygiene.run_hygiene(tmp_path, state_path=state_path, now_ts=now + 51 * 3600, rex_lister=lambda: [])
+    assert "16 pending" in out4
+
+    # --full bypasses diffing without hiding active items.
+    out_full = hygiene.run_hygiene(
+        tmp_path,
+        state_path=state_path,
+        full=True,
+        now_ts=now + 51 * 3600,
+        rex_lister=lambda: [],
+    )
+    assert "t1" in out_full
+    assert "t2" in out_full
+    assert "16 pending" in out_full
+
+    # Resolving t1 clears it from persisted state so a new block alerts immediately.
+    conn = sqlite3.connect(tmp_path / "kanban.db")
+    try:
+        conn.execute("UPDATE tasks SET status = 'done' WHERE id = 't1'")
+        conn.commit()
+    finally:
+        conn.close()
+    hygiene.run_hygiene(tmp_path, state_path=state_path, now_ts=now + 52 * 3600, rex_lister=lambda: [])
+    saved = json.loads(state_path.read_text(encoding="utf-8"))
+    assert "default:t1" not in saved["stuck_cards"]
+
+
+def test_hermes_hygiene_watch_doctor_checks(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    user_home = tmp_path / "home"
+    state_root = user_home / ".hermes"
+    prof_dir = state_root / "profiles" / "ops"
+    prof_dir.mkdir(parents=True)
+    logs_dir = user_home / "logs"
+    logs_dir.mkdir(parents=True)
+    (user_home / "workspace").mkdir(parents=True)
+    (state_root / "kanban" / "boards" / "demo").mkdir(parents=True)
+
+    # 1) Missing terminal.cwd.
+    (prof_dir / "config.yaml").write_text("terminal:\n  cwd: /nonexistent/path/for/test\n", encoding="utf-8")
+    # 2) Oversized log (> 0.001 MiB threshold in test).
+    (logs_dir / "rex.stderr.log").write_bytes(b"x" * 4096)
+    # 3) AGENTS.md over budget.
+    (prof_dir / "AGENTS.md").write_text("a" * 200, encoding="utf-8")
+    # 4) kanban/boards disk over tiny test threshold.
+    (state_root / "kanban" / "boards" / "demo" / "blob.bin").write_bytes(b"b" * 4096)
+    # 5) Bloated active session (archived/ended ignored).
+    sdb = sqlite3.connect(prof_dir / "state.db")
+    try:
+        sdb.execute(
+            "CREATE TABLE sessions (id TEXT, title TEXT, api_call_count INT, message_count INT, "
+            "input_tokens INT, cache_read_tokens INT, ended_at REAL, archived INT)"
+        )
+        sdb.execute("INSERT INTO sessions VALUES ('s_hot', 'Bot Chat', 10, 10, 1000000, 2000000, NULL, 0)")
+        sdb.execute("INSERT INTO sessions VALUES ('s_done', 'Old', 1, 1, 9000000, 0, 12345.0, 0)")
+        sdb.commit()
+    finally:
+        sdb.close()
+    # 6) Stuck vs delivered cron deliveries.
+    (prof_dir / "cron").mkdir(parents=True)
+    ddb = sqlite3.connect(prof_dir / "cron" / "deliveries.db")
+    try:
+        ddb.execute("CREATE TABLE deliveries (execution_id TEXT, status TEXT, created_at REAL)")
+        ddb.execute("INSERT INTO deliveries VALUES ('d_ok', 'delivered', ?)", (now - 3600,))
+        ddb.execute("INSERT INTO deliveries VALUES ('d_stuck', 'queued', ?)", (now - 3600,))
+        ddb.commit()
+    finally:
+        ddb.close()
+
+    out = hygiene.run_hygiene(
+        state_root,
+        user_home=user_home,
+        agents_max_chars=100,
+        kanban_max_gb=0.000001,
+        log_max_mb=0.001,
+        max_tokens_per_turn=250_000,
+        now_ts=now,
+        rex_lister=lambda: [],
+    )
+    assert "Missing `terminal.cwd`" in out
+    assert "/nonexistent/path/for/test" in out
+    assert "rex.stderr.log" in out
+    assert "AGENTS.md budget violations" in out
+    assert "Kanban boards disk footprint" in out
+    assert "Bot Chat" in out
+    assert "s_done" not in out
+    assert "Stuck cron deliveries" in out
+    assert "1 undelivered row(s)" in out

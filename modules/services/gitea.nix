@@ -8,6 +8,9 @@ _: {
     }:
     let
       cfg = config.my.gitea;
+      effectiveAllowedHosts = lib.unique (
+        cfg.webhook.allowedHostList ++ lib.optional cfg.webhookBridge.enable "127.0.0.1"
+      );
     in
     {
       options.my.gitea = {
@@ -101,6 +104,39 @@ _: {
             description = "Gitea egress policy when security.ALLOWED_HOST_LIST is set (lax restricts private hosts to the allowlist; strict restricts all hosts).";
           };
         };
+        webhookBridge = {
+          enable = lib.mkEnableOption "loopback Gitea webhook filtering and coalescing bridge for Hermes";
+          listenPort = lib.mkOption {
+            type = lib.types.port;
+            default = 9098;
+            description = "Loopback HTTP port where hermes-gitea-bridge listens.";
+          };
+          targetUrl = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Hermes webhook URL receiving coalesced HMAC-V2 signed Gitea batches.";
+          };
+          secretSecret = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "SOPS secret name holding the shared Gitea webhook HMAC secret.";
+          };
+          debounceSeconds = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 8;
+            description = "Seconds to wait for additional events before flushing a coalesced batch.";
+          };
+          maxWaitSeconds = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 20;
+            description = "Maximum seconds to buffer events under continuous activity.";
+          };
+          minIntervalSeconds = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 45;
+            description = "Minimum seconds between consecutive coalesced webhook dispatches.";
+          };
+        };
         actions = {
           artifactRetentionDays = lib.mkOption {
             type = lib.types.ints.positive;
@@ -121,6 +157,21 @@ _: {
       };
 
       config = lib.mkIf cfg.enable {
+        assertions = lib.optionals cfg.webhookBridge.enable [
+          {
+            assertion = cfg.webhookBridge.targetUrl != null;
+            message = "my.gitea.webhookBridge.targetUrl must be set when the webhook bridge is enabled.";
+          }
+          {
+            assertion = cfg.webhookBridge.secretSecret != null;
+            message = "my.gitea.webhookBridge.secretSecret must be set when the webhook bridge is enabled.";
+          }
+        ];
+
+        sops.secrets = lib.mkIf cfg.webhookBridge.enable {
+          ${cfg.webhookBridge.secretSecret}.restartUnits = [ "hermes-gitea-bridge.service" ];
+        };
+
         services.gitea = {
           enable = true;
           inherit (cfg) user;
@@ -154,8 +205,8 @@ _: {
             security = {
               DISABLE_GIT_HOOKS = lib.mkDefault true;
             }
-            // lib.optionalAttrs (cfg.webhook.allowedHostList != [ ]) {
-              ALLOWED_HOST_LIST = lib.concatStringsSep "," (lib.unique cfg.webhook.allowedHostList);
+            // lib.optionalAttrs (effectiveAllowedHosts != [ ]) {
+              ALLOWED_HOST_LIST = lib.concatStringsSep "," effectiveAllowedHosts;
               EGRESS_MODE = cfg.webhook.egressMode;
             };
             # Bare `uses: actions/checkout@v4` resolves against github.com.
@@ -243,6 +294,20 @@ _: {
             fi
           '';
           path = [ pkgs.gawk ];
+        };
+
+        systemd.services.hermes-gitea-bridge = lib.mkIf cfg.webhookBridge.enable {
+          description = "Filtering and coalescing Gitea webhook bridge for Hermes";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            DynamicUser = true;
+            Restart = "on-failure";
+            RestartSec = "5s";
+            LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.webhookBridge.secretSecret}.path}";
+            ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay gitea-bridge --listen 127.0.0.1:${toString cfg.webhookBridge.listenPort} --target-url ${lib.escapeShellArg cfg.webhookBridge.targetUrl} --secret-file %d/webhook-secret --debounce-seconds ${toString cfg.webhookBridge.debounceSeconds} --max-wait-seconds ${toString cfg.webhookBridge.maxWaitSeconds} --min-interval-seconds ${toString cfg.webhookBridge.minIntervalSeconds}";
+          };
         };
       };
     };

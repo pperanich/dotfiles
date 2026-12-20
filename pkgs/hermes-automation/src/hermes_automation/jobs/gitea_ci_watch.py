@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -10,11 +11,13 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from hermes_automation.config import HermesPaths, env_csv, env_flag
 from hermes_automation.gitea import GiteaClient
 from hermes_automation.hermes_store import (
     load_board_repos,
+    query_active_kanban_tasks,
     query_board_tasks,
     query_marked_kanban_tasks,
 )
@@ -23,11 +26,18 @@ from hermes_automation.state import load_json_state, save_json_state
 BAD_STATUSES = frozenset({"failure", "timed_out"})
 FAILED_CI_STATES = frozenset({"failure", "error"})
 QUEUED_MERGE_PREFIX = "<!-- hermes-queued-merge:"
+TRACKS_MARKER_PREFIX = "<!-- hermes-tracks:"
 RED_MAIN_PAUSE_PREFIX = "<!-- hermes-red-main-pause:"
+DEFAULT_GITEA_BASE_URL = "https://gitea.prestonperanich.com"
+MAX_STATE_ENTRIES = 500
 
 _QUEUED_MERGE_RE = re.compile(
     r"<!--\s*hermes-queued-merge:\s*repo=([^\s]+)\s+pr=(\d+)\s+sha=([0-9a-fA-F]{7,40})(?:\s+implementer=([^\s]+))?\s*-->"
 )
+_TRACKS_MARKER_RE = re.compile(r"<!--\s*hermes-tracks:\s*([^>]+?)\s*-->")
+_KV_RE = re.compile(r"([a-z_]+)=([^\s]+)")
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_TASK_ID_RE = re.compile(r"\b(t_[0-9a-f]{8})\b")
 _RED_MAIN_PAUSE_RE = re.compile(r"<!--\s*hermes-red-main-pause:\s*repo=([^\s]+)(?:\s+sha=([^\s]+))?\s*-->")
 _CI_FIX_TITLE_RE = re.compile(
     r"(?i)(?:^ci(?:\([^)]+\))?:|^fix\s*\(ci\):|\bfix\s+(?:ci|gitea|runner|workflow)\b|\bci\s+parity\b)"
@@ -70,6 +80,85 @@ def parse_red_main_pause_marker(text: str) -> dict[str, str] | None:
     if not match:
         return None
     return {"repo": match.group(1), "sha": match.group(2) or ""}
+
+
+def _resolve_gitea_base_url(gitea_base_url: str | None = None) -> str:
+    raw = (gitea_base_url or os.environ.get("HERMES_GITEA_URL") or DEFAULT_GITEA_BASE_URL).strip()
+    return raw.rstrip("/")
+
+
+def canonical_pr_url(repo: str, pr_number: int, gitea_base_url: str | None = None) -> str:
+    """Build and validate a canonical first-party Gitea PR URL."""
+    if not _REPO_SLUG_RE.match(repo):
+        raise ValueError(f"invalid repository slug: {repo!r}")
+    if pr_number <= 0:
+        raise ValueError(f"invalid PR number: {pr_number!r}")
+    base = _resolve_gitea_base_url(gitea_base_url)
+    return f"{base}/{repo}/pulls/{pr_number}"
+
+
+def parse_tracks_markers(text: str) -> list[dict[str, Any]]:
+    """Parse all ``<!-- hermes-tracks: ... -->`` markers in *text*."""
+    results: list[dict[str, Any]] = []
+    for match in _TRACKS_MARKER_RE.finditer(text):
+        pairs = dict(_KV_RE.findall(match.group(1)))
+        repo = pairs.get("repo", "").strip()
+        if not _REPO_SLUG_RE.match(repo):
+            continue
+        pr_raw = pairs.get("pr", "").strip()
+        pr_num: int | None = None
+        if pr_raw.isdigit() and int(pr_raw) > 0:
+            pr_num = int(pr_raw)
+        commit = pairs.get("commit", "").strip().lower()
+        if commit and not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+            commit = ""
+        if pr_num is None and not commit:
+            continue
+        auto_complete = pairs.get("auto_complete", "").strip().lower() in {"1", "true", "yes"}
+        results.append(
+            {
+                "repo": repo,
+                "pr_number": pr_num,
+                "commit": commit,
+                "auto_complete": auto_complete,
+            }
+        )
+    return results
+
+
+def extract_canonical_pr_urls(text: str, gitea_base_url: str | None = None) -> list[tuple[str, int]]:
+    """Extract canonical first-party Gitea ``(repo, pr_number)`` pairs from *text*."""
+    base = _resolve_gitea_base_url(gitea_base_url)
+    host = urlparse(base).hostname or ""
+    if not host:
+        return []
+    pattern = re.compile(
+        rf"https?://{re.escape(host)}(?::\d+)?/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/(\d+)\b",
+        re.IGNORECASE,
+    )
+    found: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for match in pattern.finditer(text):
+        pair = (match.group(1), int(match.group(2)))
+        if pair[1] > 0 and pair not in seen:
+            seen.add(pair)
+            found.append(pair)
+    return found
+
+
+def _is_contract_rejection(error_text: str, completion_contract: str) -> bool:
+    low = error_text.lower()
+    if any(tok in low for tok in ("pr acceptance", "published_pr", "completion contract")):
+        return True
+    contract = completion_contract.strip().lower()
+    return bool(contract and contract not in {"local-only", "none"})
+
+
+def _prune_state_map(mapping: dict[str, Any], max_entries: int = MAX_STATE_ENTRIES) -> dict[str, Any]:
+    if len(mapping) <= max_entries:
+        return mapping
+    items = sorted(mapping.items(), key=lambda kv: str(kv[1]))
+    return dict(items[-max_entries:])
 
 
 def default_kanban_runner(
@@ -157,7 +246,28 @@ def fetch_repo(repo: str, client: GiteaClient | None = None) -> dict[str, Any]:
     except Exception:
         pass
 
-    return {"runs": runs, "pulls": pulls, "main_health": main_health}
+    main_commits: list[dict[str, str]] = []
+    try:
+        commits_raw = api.get_json(f"/api/v1/repos/{repo}/commits?sha=main&limit=20", timeout=15.0)
+        if isinstance(commits_raw, list):
+            for entry in commits_raw:
+                if not isinstance(entry, dict):
+                    continue
+                sha = str(entry.get("sha") or "").strip()
+                commit_obj = entry.get("commit") if isinstance(entry.get("commit"), dict) else {}
+                msg = str(commit_obj.get("message") or entry.get("message") or "").strip()
+                if sha:
+                    main_commits.append(
+                        {
+                            "sha": sha,
+                            "message": msg,
+                            "html_url": str(entry.get("html_url") or ""),
+                        }
+                    )
+    except Exception:
+        pass
+
+    return {"runs": runs, "pulls": pulls, "main_health": main_health, "main_commits": main_commits}
 
 
 def fetch_pr_status(repo: str, pr_number: int, client: GiteaClient | None = None) -> dict[str, Any]:
@@ -190,6 +300,7 @@ def fetch_pr_status(repo: str, pr_number: int, client: GiteaClient | None = None
         "mergeable": pr.get("mergeable"),
         "head_sha": head_sha,
         "base_sha": base_sha,
+        "merge_commit_sha": str(pr.get("merge_commit_sha") or "").strip(),
         "html_url": str(pr.get("html_url") or ""),
         "ci_state": ci_state,
         "failed_contexts": failed_contexts,
@@ -241,14 +352,86 @@ def diff_repo_state(
     return next_state, new_failures, changed_pulls
 
 
+def _complete_merged_card(
+    runner: Callable[[str, Sequence[str]], tuple[bool, str]],
+    *,
+    board: str,
+    card_id: str,
+    status: str,
+    repo: str,
+    pr_num: int,
+    sha7: str,
+    merged_sha: str,
+    completion_contract: str,
+    contract_blocked_state: dict[str, Any] | None,
+    gitea_base_url: str | None,
+    now_ts: float,
+) -> str | None:
+    """Attempt contract-aware completion for a merged Gitea PR; fail closed on rejection."""
+    try:
+        pr_url = canonical_pr_url(repo, pr_num, gitea_base_url)
+    except ValueError as exc:
+        return f"- `[{board}]` #{card_id}: refused invalid PR URL ({exc})"
+    if status == "scheduled":
+        ok_u, err_u = runner(board, ["unblock", card_id, "--reason", f"Merged {repo}#{pr_num}"])
+        if not ok_u:
+            return f"- `[{board}]` #{card_id}: failed unblock before complete ({err_u})"
+    metadata_json = json.dumps(
+        {"published_pr": pr_url, "merged_sha": merged_sha or sha7},
+        sort_keys=True,
+    )
+    cmd = [
+        "complete",
+        "--force",
+        card_id,
+        "--metadata",
+        metadata_json,
+        "--result",
+        f"Merged PR #{pr_num} ({sha7}) on {repo}",
+    ]
+    ok_c, err_c = runner(board, cmd)
+    block_key = f"{board}:{card_id}:{repo}#{pr_num}:{sha7}"
+    if ok_c:
+        if contract_blocked_state is not None:
+            for key in [k for k in contract_blocked_state if k.startswith(f"{board}:{card_id}:")]:
+                contract_blocked_state.pop(key, None)
+        return f"- Completed `[{board}]` #{card_id}: `{repo}` PR #{pr_num} merged (`{sha7}`)"
+    if _is_contract_rejection(err_c, completion_contract):
+        if contract_blocked_state is not None and block_key in contract_blocked_state:
+            return None
+        if contract_blocked_state is not None:
+            contract_blocked_state[block_key] = int(now_ts)
+        runner(
+            board,
+            [
+                "comment",
+                card_id,
+                (
+                    f"Merged PR #{pr_num} ({sha7}) on {repo} ({pr_url}), but completion failed closed "
+                    f"under the PR acceptance contract ({err_c}). Native Gitea PR acceptance "
+                    "(hermes card t_89c4140d) or manual operator closure is required."
+                ),
+            ],
+        )
+        return (
+            f"- Contract-blocked `[{board}]` #{card_id}: `{repo}` PR #{pr_num} merged (`{sha7}`), "
+            f"failed closed awaiting native Gitea PR acceptance (`{err_c}`)"
+        )
+    return f"- Failed completing `[{board}]` #{card_id} after merge: {err_c}"
+
+
 def reconcile_queued_merges(
     state_root: Path,
     *,
     pr_fetcher: Callable[[str, int], dict[str, Any]] = fetch_pr_status,
     kanban_runner: Callable[[str, Sequence[str]], tuple[bool, str]] | None = None,
     repo_profiles: Mapping[str, str] = DEFAULT_REPO_PROFILES,
+    contract_blocked_state: dict[str, Any] | None = None,
+    gitea_base_url: str | None = None,
+    now_ts: float | None = None,
 ) -> list[str]:
     """Reconcile Kanban cards parked in blocked/scheduled waiting on Gitea queued_for_ci merges."""
+    now = time.time() if now_ts is None else now_ts
     runner = kanban_runner or (lambda b, a: default_kanban_runner(b, a, state_root=state_root))
     actions: list[str] = []
     marked = query_marked_kanban_tasks(
@@ -271,29 +454,22 @@ def reconcile_queued_merges(
 
         sha7 = (info.get("head_sha") or marker_sha)[:7]
         if info.get("merged"):
-            if task.status == "scheduled":
-                ok_u, err_u = runner(
-                    task.board, ["unblock", task.card_id, "--reason", f"Merged {repo}#{pr_num}"]
-                )
-                if not ok_u:
-                    actions.append(
-                        f"- `[{task.board}]` #{task.card_id}: failed unblock before complete ({err_u})"
-                    )
-                    continue
-            cmd = [
-                "complete",
-                "--force",
-                task.card_id,
-                "--result",
-                f"Merged PR #{pr_num} ({sha7}) on {repo}",
-            ]
-            ok_c, err_c = runner(task.board, cmd)
-            if ok_c:
-                actions.append(
-                    f"- Completed `[{task.board}]` #{task.card_id}: `{repo}` PR #{pr_num} merged (`{sha7}`)"
-                )
-            else:
-                actions.append(f"- Failed completing `[{task.board}]` #{task.card_id} after merge: {err_c}")
+            msg = _complete_merged_card(
+                runner,
+                board=task.board,
+                card_id=task.card_id,
+                status=task.status,
+                repo=repo,
+                pr_num=pr_num,
+                sha7=sha7,
+                merged_sha=str(info.get("merge_commit_sha") or info.get("head_sha") or marker_sha),
+                completion_contract=task.completion_contract,
+                contract_blocked_state=contract_blocked_state,
+                gitea_base_url=gitea_base_url,
+                now_ts=now,
+            )
+            if msg:
+                actions.append(msg)
             continue
 
         if info.get("state") == "closed":
@@ -343,6 +519,218 @@ def reconcile_queued_merges(
                 actions.append(
                     f"- Parked `[{task.board}]` #{task.card_id} in `scheduled` awaiting CI on `{repo}` PR #{pr_num}"
                 )
+
+    return actions
+
+
+def reconcile_tracked_cards(
+    state_root: Path,
+    *,
+    watched_repos_commits: Mapping[str, Sequence[Mapping[str, Any]]] = (),  # type: ignore[assignment]
+    pr_fetcher: Callable[[str, int], dict[str, Any]] = fetch_pr_status,
+    kanban_runner: Callable[[str, Sequence[str]], tuple[bool, str]] | None = None,
+    noticed_state: dict[str, Any] | None = None,
+    contract_blocked_state: dict[str, Any] | None = None,
+    gitea_base_url: str | None = None,
+    now_ts: float | None = None,
+) -> list[str]:
+    """Reconcile active Kanban cards referencing merged Gitea PRs or main commits."""
+    now = time.time() if now_ts is None else now_ts
+    commits_map = dict(watched_repos_commits) if isinstance(watched_repos_commits, Mapping) else {}
+    runner = kanban_runner or (lambda b, a: default_kanban_runner(b, a, state_root=state_root))
+    noticed = noticed_state if noticed_state is not None else {}
+    actions: list[str] = []
+    pr_cache: dict[tuple[str, int], dict[str, Any] | None] = {}
+
+    def _get_pr(repo: str, pr_num: int) -> dict[str, Any] | None:
+        key = (repo, pr_num)
+        if key not in pr_cache:
+            try:
+                pr_cache[key] = pr_fetcher(repo, pr_num)
+            except Exception:
+                pr_cache[key] = None
+        return pr_cache[key]
+
+    queued_pairs: set[tuple[str, str, str, int]] = set()
+    for qtask in query_marked_kanban_tasks(
+        state_root, statuses=("blocked", "scheduled"), marker_prefix=QUEUED_MERGE_PREFIX
+    ):
+        parsed_q = parse_queued_merge_marker(qtask.marker_text)
+        if parsed_q:
+            queued_pairs.add((qtask.board, qtask.card_id, parsed_q["repo"], parsed_q["pr_number"]))
+
+    active_tasks = query_active_kanban_tasks(state_root)
+    tasks_by_id: dict[str, list[Any]] = {}
+    for task in active_tasks:
+        tasks_by_id.setdefault(task.card_id, []).append(task)
+        combined_text = "\n".join([task.body, task.result, *task.comments])
+        handled_prs: set[tuple[str, int]] = set()
+
+        for marker in parse_tracks_markers(combined_text):
+            repo = marker["repo"]
+            pr_num = marker["pr_number"]
+            commit_prefix = marker["commit"]
+            auto_complete = bool(marker["auto_complete"])
+
+            if pr_num is not None:
+                if (task.board, task.card_id, repo, pr_num) in queued_pairs:
+                    handled_prs.add((repo, pr_num))
+                    continue
+                handled_prs.add((repo, pr_num))
+                info = _get_pr(repo, pr_num)
+                if not info or not info.get("merged"):
+                    continue
+                sha7 = str(info.get("merge_commit_sha") or info.get("head_sha") or "")[:7] or "merged"
+                if auto_complete:
+                    msg = _complete_merged_card(
+                        runner,
+                        board=task.board,
+                        card_id=task.card_id,
+                        status=task.status,
+                        repo=repo,
+                        pr_num=pr_num,
+                        sha7=sha7,
+                        merged_sha=str(info.get("merge_commit_sha") or info.get("head_sha") or ""),
+                        completion_contract=task.completion_contract,
+                        contract_blocked_state=contract_blocked_state,
+                        gitea_base_url=gitea_base_url,
+                        now_ts=now,
+                    )
+                    if msg:
+                        actions.append(msg)
+                else:
+                    nkey = f"pr:{task.board}:{task.card_id}:{repo}#{pr_num}"
+                    if nkey not in noticed:
+                        noticed[nkey] = int(now)
+                        pr_url = canonical_pr_url(repo, pr_num, gitea_base_url)
+                        runner(
+                            task.board,
+                            [
+                                "comment",
+                                task.card_id,
+                                (
+                                    f"Tracked PR #{pr_num} on {repo} is merged ({sha7}, {pr_url}). "
+                                    "Verify whether this card can be closed or updated."
+                                ),
+                            ],
+                        )
+                        actions.append(
+                            f"- Reconcile `[{task.board}]` #{task.card_id}: tracked `{repo}` PR #{pr_num} merged (`{sha7}`)"
+                        )
+
+            if commit_prefix:
+                matched_commit = next(
+                    (
+                        c
+                        for c in commits_map.get(repo, ())
+                        if isinstance(c, Mapping)
+                        and str(c.get("sha") or "").lower().startswith(commit_prefix)
+                    ),
+                    None,
+                )
+                if matched_commit is None:
+                    continue
+                csha7 = str(matched_commit.get("sha") or commit_prefix)[:7]
+                nkey = f"commit:{task.board}:{task.card_id}:{repo}@{csha7}"
+                if auto_complete:
+                    if task.status == "scheduled":
+                        runner(
+                            task.board,
+                            ["unblock", task.card_id, "--reason", f"Commit {csha7} landed on {repo} main"],
+                        )
+                    ok_c, err_c = runner(
+                        task.board,
+                        [
+                            "complete",
+                            "--force",
+                            task.card_id,
+                            "--result",
+                            f"Landed commit {csha7} on {repo} main",
+                        ],
+                    )
+                    if ok_c:
+                        actions.append(
+                            f"- Completed `[{task.board}]` #{task.card_id}: `{repo}` commit `{csha7}` landed on `main`"
+                        )
+                    elif nkey not in noticed:
+                        noticed[nkey] = int(now)
+                        actions.append(
+                            f"- Failed completing `[{task.board}]` #{task.card_id} for commit `{csha7}`: {err_c}"
+                        )
+                elif nkey not in noticed:
+                    noticed[nkey] = int(now)
+                    runner(
+                        task.board,
+                        [
+                            "comment",
+                            task.card_id,
+                            (
+                                f"Tracked commit {csha7} landed on {repo} main. "
+                                "Verify whether this card can be closed or updated."
+                            ),
+                        ],
+                    )
+                    actions.append(
+                        f"- Reconcile `[{task.board}]` #{task.card_id}: tracked `{repo}` commit `{csha7}` landed on `main`"
+                    )
+
+        for repo, pr_num in extract_canonical_pr_urls(combined_text, gitea_base_url):
+            if (repo, pr_num) in handled_prs or (task.board, task.card_id, repo, pr_num) in queued_pairs:
+                continue
+            info = _get_pr(repo, pr_num)
+            if not info or not info.get("merged"):
+                continue
+            sha7 = str(info.get("merge_commit_sha") or info.get("head_sha") or "")[:7] or "merged"
+            nkey = f"pr:{task.board}:{task.card_id}:{repo}#{pr_num}"
+            if nkey in noticed:
+                continue
+            noticed[nkey] = int(now)
+            pr_url = canonical_pr_url(repo, pr_num, gitea_base_url)
+            runner(
+                task.board,
+                [
+                    "comment",
+                    task.card_id,
+                    (
+                        f"Referenced PR #{pr_num} on {repo} is merged ({sha7}, {pr_url}). "
+                        "Verify whether this card is complete or still waiting on verification/deploy."
+                    ),
+                ],
+            )
+            actions.append(
+                f"- Reconcile `[{task.board}]` #{task.card_id}: referenced `{repo}` PR #{pr_num} merged (`{sha7}`)"
+            )
+
+    for repo, commits in sorted(commits_map.items()):
+        for entry in commits:
+            if not isinstance(entry, Mapping):
+                continue
+            sha = str(entry.get("sha") or "").strip()
+            msg = str(entry.get("message") or "").strip()
+            if not sha or not msg:
+                continue
+            sha7 = sha[:7]
+            first_line = msg.splitlines()[0][:140]
+            for tid in sorted(set(_TASK_ID_RE.findall(msg))):
+                for task in tasks_by_id.get(tid, ()):
+                    nkey = f"commit:{task.board}:{task.card_id}:{repo}@{sha7}"
+                    if nkey in noticed:
+                        continue
+                    noticed[nkey] = int(now)
+                    runner(
+                        task.board,
+                        [
+                            "comment",
+                            task.card_id,
+                            (
+                                f"Commit {sha7} on {repo} main references {task.card_id}: "
+                                f'"{first_line}". Verify and close or update this card.'
+                            ),
+                        ],
+                    )
+                    actions.append(
+                        f"- Reconcile `[{task.board}]` #{task.card_id}: commit `{sha7}` on `{repo}` `main` references `{task.card_id}`"
+                    )
 
     return actions
 
@@ -516,6 +904,7 @@ def run_watch(
     pr_status_fetcher: Callable[[str, int], dict[str, Any]] = fetch_pr_status,
     kanban_runner: Callable[[str, Sequence[str]], tuple[bool, str]] | None = None,
     board_repos: Mapping[str, str] | None = None,
+    gitea_base_url: str | None = None,
     now_ts: float | None = None,
 ) -> str:
     if not repos:
@@ -524,12 +913,23 @@ def run_watch(
     loaded, ok = load_json_state(state_path)
     first_run = not (ok and loaded is not None and isinstance(loaded.get("repos"), dict))
     next_repos: dict[str, Any] = dict(loaded["repos"]) if not first_run and loaded else {}
+    contract_blocked: dict[str, Any] = (
+        dict(loaded["contract_blocked"])
+        if ok and loaded and isinstance(loaded.get("contract_blocked"), dict)
+        else {}
+    )
+    reconciled_notices: dict[str, Any] = (
+        dict(loaded["reconciled_notices"])
+        if ok and loaded and isinstance(loaded.get("reconciled_notices"), dict)
+        else {}
+    )
     failures_by_repo: dict[str, list[dict[str, Any]]] = {}
     pulls_by_repo: dict[str, list[dict[str, Any]]] = {}
     errors_by_repo: dict[str, str] = {}
     repos_health: dict[str, dict[str, Any]] = {}
     prev_main_states: dict[str, str] = {}
     open_pulls_by_repo: dict[str, list[dict[str, Any]]] = {}
+    main_commits_by_repo: dict[str, list[dict[str, Any]]] = {}
 
     for repo in repos:
         try:
@@ -544,12 +944,11 @@ def run_watch(
         if isinstance(data.get("main_health"), dict):
             repos_health[repo] = data["main_health"]
         open_pulls_by_repo[repo] = [p for p in (data.get("pulls") or []) if isinstance(p, dict)]
+        main_commits_by_repo[repo] = [c for c in (data.get("main_commits") or []) if isinstance(c, dict)]
         if new_failures:
             failures_by_repo[repo] = new_failures
         if changed_pulls:
             pulls_by_repo[repo] = changed_pulls
-
-    save_json_state(state_path, {"repos": next_repos})
 
     reconcile_actions: list[str] = []
     if state_root is not None:
@@ -558,6 +957,21 @@ def run_watch(
                 state_root,
                 pr_fetcher=pr_status_fetcher,
                 kanban_runner=kanban_runner,
+                contract_blocked_state=contract_blocked,
+                gitea_base_url=gitea_base_url,
+                now_ts=now_ts,
+            )
+        )
+        reconcile_actions.extend(
+            reconcile_tracked_cards(
+                state_root,
+                watched_repos_commits=main_commits_by_repo,
+                pr_fetcher=pr_status_fetcher,
+                kanban_runner=kanban_runner,
+                noticed_state=reconciled_notices,
+                contract_blocked_state=contract_blocked,
+                gitea_base_url=gitea_base_url,
+                now_ts=now_ts,
             )
         )
         effective_health = health_path or (state_root / "state" / "gitea-main-health.json")
@@ -574,6 +988,15 @@ def run_watch(
                     now_ts=now_ts,
                 )
             )
+
+    save_json_state(
+        state_path,
+        {
+            "repos": next_repos,
+            "contract_blocked": _prune_state_map(contract_blocked),
+            "reconciled_notices": _prune_state_map(reconciled_notices),
+        },
+    )
 
     if first_run and not report_initial and not errors_by_repo and not reconcile_actions:
         return ""

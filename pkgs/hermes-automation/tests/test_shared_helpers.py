@@ -292,3 +292,143 @@ def test_rex_discover_and_ephemeral_cleanup_on_failure(monkeypatch: pytest.Monke
         rex.run_ephemeral_command("http://pp-wsl1:7297", "probe", ["true"])
 
     assert any("kill" in cmd and "s-123" in cmd for cmd in calls)
+
+
+def test_hermes_store_state_entry_ts_uses_current_interval_only(tmp_path: Path) -> None:
+    db_path = tmp_path / "kanban.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, created_at REAL, completed_at REAL, result TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE task_events (id INTEGER PRIMARY KEY, task_id TEXT, run_id TEXT, kind TEXT, payload TEXT, created_at REAL)"
+        )
+        # Old task created at 1000, blocked at 1100, scheduled at 2000, unblocked at 2500, reblocked at 3000, commented at 3500.
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, '')",
+            ("t_reblock", "Reblocked", "blocked", "ops", 1000.0),
+        )
+        events = [
+            ("t_reblock", None, "blocked", json.dumps({"reason": "first"}), 1100.0),
+            ("t_reblock", None, "scheduled", json.dumps({"reason": "wait"}), 2000.0),
+            ("t_reblock", None, "unblocked", json.dumps({"status": "ready"}), 2500.0),
+            ("t_reblock", None, "blocked", json.dumps({"reason": "second"}), 3000.0),
+            ("t_reblock", None, "commented", json.dumps({"body": "note"}), 3500.0),
+            ("t_reblock", None, "heartbeat", None, 3600.0),
+        ]
+        conn.executemany(
+            "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+            events,
+        )
+        # Initially blocked card.
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, '')",
+            ("t_init", "Initial block", "blocked", "ops", 1200.0),
+        )
+        conn.execute(
+            "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, NULL, ?, ?, ?)",
+            ("t_init", "blocked", json.dumps({"reason": "initial_status", "status": "blocked"}), 1200.0),
+        )
+        # Review card.
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, '')",
+            ("t_rev", "In review", "review", "critic", 1500.0),
+        )
+        conn.execute(
+            "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, NULL, ?, ?, ?)",
+            ("t_rev", "review_requested", json.dumps({}), 4000.0),
+        )
+        # Legacy card with no events and no updated_at column -> state_entered_ts must be None.
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, '')",
+            ("t_noprov", "No provenance", "blocked", "ops", 500.0),
+        )
+        # Completed card for recently completed query.
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("t_done", "Shipped fix", "done", "ops", 1000.0, 5000.0, "Merged and verified cleanly."),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    by_id = {c.card_id: c for c in hermes_store.query_waiting_kanban_cards(tmp_path)}
+    assert by_id["t_reblock"].state_entered_ts == 3000.0
+    assert by_id["t_init"].state_entered_ts == 1200.0
+    assert by_id["t_rev"].state_entered_ts == 4000.0
+    assert by_id["t_noprov"].state_entered_ts is None
+
+    done = hermes_store.query_recently_completed_kanban_tasks(tmp_path, 4500.0)
+    assert [(d.card_id, d.title) for d in done] == [("t_done", "Shipped fix")]
+
+
+def test_collect_pending_approvals_digest_deduplicates_and_wiki_details(tmp_path: Path) -> None:
+    ops_mem = tmp_path / "profiles" / "ops" / "pending" / "memory"
+    ops_sk = tmp_path / "profiles" / "ops" / "pending" / "skills"
+    per_mem = tmp_path / "profiles" / "personal" / "pending" / "memory"
+    ops_mem.mkdir(parents=True)
+    ops_sk.mkdir(parents=True)
+    per_mem.mkdir(parents=True)
+
+    for idx in (1, 2):
+        (ops_mem / f"m{idx}.json").write_text(
+            json.dumps(
+                {
+                    "id": f"m{idx}",
+                    "subsystem": "memory",
+                    "action": "batch",
+                    "summary": "Add rule: always check CI status",
+                    "created_at": 1000 + idx,
+                    "payload": {"operations": [{"action": "add", "content": "rule"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+    for idx in (1, 2, 3):
+        (ops_sk / f"s{idx}.json").write_text(
+            json.dumps(
+                {
+                    "id": f"s{idx}",
+                    "subsystem": "skills",
+                    "action": "batch",
+                    "summary": f"Patch github skill #{idx}",
+                    "created_at": 2000 + idx,
+                    "payload": {"operations": [{"name": "github", "action": "patch"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+    (per_mem / "p1.json").write_text(
+        json.dumps(
+            {
+                "id": "p1",
+                "subsystem": "memory",
+                "action": "batch",
+                "summary": "Private personal reminder",
+                "created_at": 3000,
+                "payload": {"operations": [{"action": "add", "content": "private"}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = hermes_store.collect_pending_approvals_digest(
+        tmp_path,
+        exclude_profiles=frozenset({"personal"}),
+    )
+    assert report.raw_memory == 2
+    assert report.raw_skills == 3
+    assert len(report.groups) == 2
+    sk_group = next(g for g in report.groups if g.subsystem == "skills")
+    assert sk_group.target == "github"
+    assert sk_group.file_count == 3
+    assert sk_group.op_count == 3
+    mem_group = next(g for g in report.groups if g.subsystem == "memory")
+    assert mem_group.file_count == 2
+
+    review_dir = tmp_path / "wiki" / "review"
+    review_dir.mkdir(parents=True)
+    (review_dir / "2026-12-19.md").write_text("# Daily Review Heading\n\nBody\n", encoding="utf-8")
+    details = hermes_store.list_pending_wiki_review_details(tmp_path / "wiki")
+    assert [(d.filename, d.title) for d in details] == [("2026-12-19.md", "Daily Review Heading")]

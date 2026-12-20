@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,85 @@ DEFAULT_IGNORED_AUTHORS: tuple[str, ...] = ("hermes-bot",)
 DEFAULT_MAX_TURNS = 10
 DEFAULT_ERROR_COOLDOWN_SECONDS = 3600.0
 DEFAULT_MAX_ERROR_ATTEMPTS = 2
+LOCKFILE_BASENAMES = frozenset(
+    {
+        "Cargo.lock",
+        "flake.lock",
+        "bun.lock",
+        "bun.lockb",
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "uv.lock",
+        "poetry.lock",
+        "Pipfile.lock",
+        "Package.resolved",
+        "Podfile.lock",
+        "Gemfile.lock",
+        "go.sum",
+    }
+)
+
+
+def _extract_diff_filename(header_line: str) -> str:
+    rest = header_line[len("diff --git ") :].strip() if header_line.startswith("diff --git ") else header_line
+    marker = " b/"
+    if marker in rest:
+        cand = rest.rsplit(marker, 1)[1].strip()
+        if cand.startswith('"') and cand.endswith('"'):
+            cand = cand[1:-1]
+        return cand
+    parts = rest.split()
+    if len(parts) >= 2:
+        cand = parts[-1].strip('"')
+        return cand[2:] if cand.startswith("b/") else cand
+    return ""
+
+
+def filter_lockfile_diffs(raw_diff: str) -> tuple[str, list[str]]:
+    """Strip lockfile hunks from a unified diff, returning ``(filtered_diff, omitted_files)``."""
+    text = raw_diff.lstrip("\r\n")
+    if text.startswith("diff --git "):
+        parts = text.split("\ndiff --git ")
+        chunks = [parts[0], *("diff --git " + p for p in parts[1:])]
+    elif "\ndiff --git " in text:
+        chunks = ["diff --git " + p for p in text.split("\ndiff --git ")[1:]]
+    else:
+        return raw_diff, []
+    kept: list[str] = []
+    omitted: list[str] = []
+    for chunk in chunks:
+        fname = _extract_diff_filename(chunk.split("\n", 1)[0])
+        if fname and Path(fname).name in LOCKFILE_BASENAMES:
+            omitted.append(fname)
+        else:
+            kept.append(chunk)
+    return "\n".join(kept), omitted
+
+
+def is_ci_green_for_review(
+    status_payload: Mapping[str, Any],
+    *,
+    required_contexts: Collection[str] = (),
+) -> bool:
+    """Return True only when combined status is success and required checks passed."""
+    state = str(status_payload.get("state") or "").strip().lower()
+    if state != "success":
+        return False
+    statuses = [st for st in (status_payload.get("statuses") or []) if isinstance(st, Mapping)]
+    if statuses:
+        success_count = sum(1 for st in statuses if str(st.get("status") or "").strip().lower() == "success")
+        if success_count == 0:
+            return False
+    if required_contexts:
+        by_ctx = {
+            str(st.get("context") or "").strip(): str(st.get("status") or "").strip().lower()
+            for st in statuses
+        }
+        for req in required_contexts:
+            if by_ctx.get(req.strip()) != "success":
+                return False
+    return True
 
 
 def fetch_open_prs(repo: str, client: GiteaClient | None = None) -> list[dict[str, Any]]:
@@ -60,6 +140,7 @@ def fetch_pr_bundle(
             status = raw_status
     except Exception:
         status = {}
+    diff, omitted_lockfiles = filter_lockfile_diffs(diff)
     if len(diff) > MAX_DIFF_CHARS:
         diff = diff[:MAX_DIFF_CHARS] + "\n... [diff truncated at 45 KB]"
     return {
@@ -74,6 +155,7 @@ def fetch_pr_bundle(
             for f in (files if isinstance(files, list) else [])
             if isinstance(f, dict)
         ],
+        "omitted_lockfiles": omitted_lockfiles,
         "diff": diff,
         "status": status,
     }
@@ -172,6 +254,12 @@ def build_critic_prompt(repo: str, bundle: dict[str, Any]) -> str:
         for f in (bundle.get("files") or [])[:50]
     )
     ci_state = (bundle.get("status") or {}).get("state") or "unknown"
+    omitted_lockfiles = bundle.get("omitted_lockfiles") or []
+    lockfile_line = (
+        f"**Omitted Lockfile Diffs:** {', '.join(f'`{name}`' for name in omitted_lockfiles)}\n"
+        if omitted_lockfiles
+        else ""
+    )
     diff = bundle.get("diff") or ""
     return (
         f"Perform a fresh-context, read-only adversarial code review of Gitea PR #{num} on `{repo}`.\n"
@@ -185,7 +273,8 @@ def build_critic_prompt(repo: str, bundle: dict[str, Any]) -> str:
         "defects exist) or `VERDICT: COMMENT` (if no blocking defects found; never auto-merge).\n\n"
         f"**Title:** {title}\n"
         f"**Branch:** `{head}` -> `{base}` (`{sha}`)\n"
-        f"**CI Combined State:** `{ci_state}`\n\n"
+        f"**CI Combined State:** `{ci_state}`\n"
+        f"{lockfile_line}\n"
         f"**Description:**\n{body or '(none)'}\n\n"
         f"**Changed Files:**\n{files_txt or '(none)'}\n\n"
         f"**Diff:**\n```diff\n{diff}\n```\n"
@@ -205,6 +294,8 @@ def run_critic_sweep(
     max_turns: int = DEFAULT_MAX_TURNS,
     max_error_attempts: int = DEFAULT_MAX_ERROR_ATTEMPTS,
     error_cooldown_seconds: float = DEFAULT_ERROR_COOLDOWN_SECONDS,
+    require_green_ci: bool = True,
+    required_status_contexts: Mapping[str, Sequence[str]] | None = None,
     now_ts: float | None = None,
 ) -> str:
     list_fn = list_prs or fetch_open_prs
@@ -250,6 +341,10 @@ def run_critic_sweep(
                     continue
             try:
                 bundle = bundle_fn(repo, int(num), head_sha)
+                if require_green_ci:
+                    req_ctxs = (required_status_contexts or {}).get(repo, ())
+                    if not is_ci_green_for_review(bundle.get("status") or {}, required_contexts=req_ctxs):
+                        continue
                 review_text = review_fn(build_critic_prompt(repo, bundle))
                 event = parse_verdict(review_text)
                 marker = f"{MARKER_PREFIX}{head_sha} -->"
@@ -309,6 +404,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths = HermesPaths.from_env()
     repos = env_csv("HERMES_GITEA_WATCH_REPOS")
     ignored = env_csv("HERMES_PR_CRITIC_IGNORE_AUTHORS", DEFAULT_IGNORED_AUTHORS)
+    raw_require = os.environ.get("HERMES_PR_CRITIC_REQUIRE_GREEN_CI", "true").strip().lower()
+    require_green_ci = raw_require not in {"0", "false", "no"}
+    req_contexts: dict[str, Sequence[str]] = {}
+    raw_ctx = os.environ.get("HERMES_PR_CRITIC_REQUIRED_CONTEXTS", "").strip()
+    if raw_ctx:
+        try:
+            parsed = json.loads(raw_ctx)
+            if isinstance(parsed, dict):
+                req_contexts = {
+                    str(k): [str(c) for c in v if str(c).strip()]
+                    for k, v in parsed.items()
+                    if isinstance(v, list)
+                }
+        except json.JSONDecodeError:
+            req_contexts = {}
     out = run_critic_sweep(
         repos=repos,
         state_path=paths.state_file("pr-reviews.json"),
@@ -319,6 +429,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         error_cooldown_seconds=env_float(
             "HERMES_PR_CRITIC_ERROR_COOLDOWN_SECONDS", DEFAULT_ERROR_COOLDOWN_SECONDS
         ),
+        require_green_ci=require_green_ci,
+        required_status_contexts=req_contexts,
     )
     if out:
         print(out)

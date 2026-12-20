@@ -11,7 +11,16 @@ from typing import Any
 
 import yaml
 
-from .merge_runner import DEFAULT_ALLOWED_BRANCHES, DEFAULT_MAX_DIFF_CHARS, DENIED_REPOS, inspect_pr, run_merge
+from .merge_runner import (
+    DEFAULT_ALLOWED_BRANCHES,
+    DEFAULT_MAX_DIFF_CHARS,
+    DENIED_REPOS,
+    get_file_at_ref,
+    get_pr_file_diff,
+    inspect_ci_jobs,
+    inspect_pr,
+    run_merge,
+)
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -36,6 +45,76 @@ INSPECT_PR_TOOL_SCHEMA: dict[str, Any] = {
             },
         },
         "required": ["repo", "pr_number"],
+    },
+}
+
+PR_FILE_DIFF_TOOL_SCHEMA: dict[str, Any] = {
+    "name": "gitea_get_pr_file_diff",
+    "description": (
+        "Read-only paginated unified diff for a single file in a Gitea PR. "
+        "Use after gitea_inspect_pr when a PR diff is truncated or omits lockfiles."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo": {"type": "string", "description": "Gitea repository in owner/name format."},
+            "pr_number": {"type": "integer", "minimum": 1, "description": "Pull request number."},
+            "filename": {"type": "string", "description": "Exact relative file path inside the PR."},
+            "offset": {"type": "integer", "minimum": 0, "description": "Character offset into the file diff (default 0)."},
+            "limit": {
+                "type": "integer",
+                "minimum": 256,
+                "maximum": 32000,
+                "description": "Maximum characters to return (default 16000).",
+            },
+        },
+        "required": ["repo", "pr_number", "filename"],
+    },
+}
+
+FILE_AT_REF_TOOL_SCHEMA: dict[str, Any] = {
+    "name": "gitea_get_file_at_ref",
+    "description": (
+        "Read-only line-bounded text file read at a Gitea branch, tag, or commit SHA. "
+        "Blocks binary and sensitive secret files (.env, keys.txt, id_*, *.pem, *.key)."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo": {"type": "string", "description": "Gitea repository in owner/name format."},
+            "ref": {"type": "string", "description": "Git branch, tag, or commit SHA."},
+            "path": {"type": "string", "description": "Relative POSIX file path in the repository."},
+            "start_line": {"type": "integer", "minimum": 1, "description": "1-based start line (default 1)."},
+            "end_line": {"type": "integer", "minimum": 1, "description": "1-based inclusive end line (default 200, max span 400)."},
+        },
+        "required": ["repo", "ref", "path"],
+    },
+}
+
+INSPECT_CI_JOBS_TOOL_SCHEMA: dict[str, Any] = {
+    "name": "gitea_inspect_ci_jobs",
+    "description": (
+        "Read-only Gitea Actions run and job inspection by run_id or head_sha, "
+        "with optional redacted tail logs for up to 3 failed jobs."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo": {"type": "string", "description": "Gitea repository in owner/name format."},
+            "run_id": {"type": "integer", "minimum": 1, "description": "Optional Actions workflow run ID."},
+            "head_sha": {"type": "string", "description": "Optional 7-40 char commit SHA to find matching runs."},
+            "include_failed_log_tail": {
+                "type": "boolean",
+                "description": "Include redacted tail logs for up to 3 failed jobs (default false).",
+            },
+            "max_log_chars": {
+                "type": "integer",
+                "minimum": 256,
+                "maximum": 8000,
+                "description": "Maximum redacted log tail characters per failed job (default 4000).",
+            },
+        },
+        "required": ["repo"],
     },
 }
 
@@ -92,14 +171,18 @@ def is_merge_allowed_for_active_profile(*, hermes_home: Path | None = None) -> b
     return _fleet_policy_settings(hermes_home=hermes_home).get("allow_integration_merge") is True
 
 
+def is_gitea_read_allowed_for_active_profile(*, hermes_home: Path | None = None) -> bool:
+    settings = _fleet_policy_settings(hermes_home=hermes_home)
+    return settings.get("allow_gitea_read") is True or settings.get("allow_integration_merge") is True
+
+
 def handle_gitea_inspect_pr(
     params: dict[str, Any],
     *,
     hermes_home: Path | None = None,
     inspect_fn: Callable[..., dict[str, Any]] = inspect_pr,
 ) -> str:
-    settings = _fleet_policy_settings(hermes_home=hermes_home)
-    if settings.get("allow_integration_merge") is not True:
+    if not is_gitea_read_allowed_for_active_profile(hermes_home=hermes_home):
         return json.dumps({"ok": False, "error": "PR inspection tool is disabled for this profile"})
 
     repo = str(params.get("repo") or "").strip()
@@ -120,6 +203,136 @@ def handle_gitea_inspect_pr(
 
     result = inspect_fn(repo, raw_pr, max_diff_chars=max_diff_chars)
     return json.dumps(result)
+
+
+def handle_gitea_get_pr_file_diff(
+    params: dict[str, Any],
+    *,
+    hermes_home: Path | None = None,
+    file_diff_fn: Callable[..., dict[str, Any]] = get_pr_file_diff,
+) -> str:
+    if not is_gitea_read_allowed_for_active_profile(hermes_home=hermes_home):
+        return json.dumps({"ok": False, "error": "Gitea read tools are disabled for this profile"})
+
+    repo = str(params.get("repo") or "").strip()
+    if not _REPO_RE.fullmatch(repo):
+        return json.dumps({"ok": False, "error": f"invalid repo {repo!r}; expected owner/name"})
+
+    raw_pr = params.get("pr_number")
+    if isinstance(raw_pr, bool) or not isinstance(raw_pr, int) or raw_pr < 1:
+        return json.dumps({"ok": False, "error": "pr_number must be a positive integer"})
+
+    filename = str(params.get("filename") or "").strip()
+    if not filename:
+        return json.dumps({"ok": False, "error": "filename is required"})
+
+    raw_offset = params.get("offset")
+    if raw_offset is None:
+        offset = 0
+    elif isinstance(raw_offset, bool) or not isinstance(raw_offset, int) or raw_offset < 0:
+        return json.dumps({"ok": False, "error": "offset must be a non-negative integer"})
+    else:
+        offset = raw_offset
+
+    raw_limit = params.get("limit")
+    if raw_limit is None:
+        limit = 16_000
+    elif isinstance(raw_limit, bool) or not isinstance(raw_limit, int) or raw_limit < 256 or raw_limit > 32_000:
+        return json.dumps({"ok": False, "error": "limit must be an integer between 256 and 32000"})
+    else:
+        limit = raw_limit
+
+    return json.dumps(file_diff_fn(repo, raw_pr, filename, offset=offset, limit=limit))
+
+
+def handle_gitea_get_file_at_ref(
+    params: dict[str, Any],
+    *,
+    hermes_home: Path | None = None,
+    file_fn: Callable[..., dict[str, Any]] = get_file_at_ref,
+) -> str:
+    if not is_gitea_read_allowed_for_active_profile(hermes_home=hermes_home):
+        return json.dumps({"ok": False, "error": "Gitea read tools are disabled for this profile"})
+
+    repo = str(params.get("repo") or "").strip()
+    if not _REPO_RE.fullmatch(repo):
+        return json.dumps({"ok": False, "error": f"invalid repo {repo!r}; expected owner/name"})
+
+    ref = str(params.get("ref") or "").strip()
+    if not ref:
+        return json.dumps({"ok": False, "error": "ref is required"})
+
+    path = str(params.get("path") or "").strip()
+    if not path:
+        return json.dumps({"ok": False, "error": "path is required"})
+
+    raw_start = params.get("start_line")
+    if raw_start is None:
+        start_line = 1
+    elif isinstance(raw_start, bool) or not isinstance(raw_start, int) or raw_start < 1:
+        return json.dumps({"ok": False, "error": "start_line must be an integer >= 1"})
+    else:
+        start_line = raw_start
+
+    raw_end = params.get("end_line")
+    if raw_end is None:
+        end_line = start_line + 199
+    elif isinstance(raw_end, bool) or not isinstance(raw_end, int) or raw_end < start_line:
+        return json.dumps({"ok": False, "error": "end_line must be an integer >= start_line"})
+    else:
+        end_line = raw_end
+
+    return json.dumps(file_fn(repo, ref, path, start_line=start_line, end_line=end_line))
+
+
+def handle_gitea_inspect_ci_jobs(
+    params: dict[str, Any],
+    *,
+    hermes_home: Path | None = None,
+    ci_jobs_fn: Callable[..., dict[str, Any]] = inspect_ci_jobs,
+) -> str:
+    if not is_gitea_read_allowed_for_active_profile(hermes_home=hermes_home):
+        return json.dumps({"ok": False, "error": "Gitea read tools are disabled for this profile"})
+
+    repo = str(params.get("repo") or "").strip()
+    if not _REPO_RE.fullmatch(repo):
+        return json.dumps({"ok": False, "error": f"invalid repo {repo!r}; expected owner/name"})
+
+    raw_run = params.get("run_id")
+    if raw_run is not None and (isinstance(raw_run, bool) or not isinstance(raw_run, int) or raw_run < 1):
+        return json.dumps({"ok": False, "error": "run_id must be a positive integer"})
+
+    raw_sha = params.get("head_sha")
+    head_sha = str(raw_sha).strip() if raw_sha is not None else None
+    if head_sha is not None and not _SHA_RE.fullmatch(head_sha):
+        return json.dumps({"ok": False, "error": "head_sha must be a 7-40 character hex commit SHA"})
+
+    if raw_run is None and not head_sha:
+        return json.dumps({"ok": False, "error": "run_id or head_sha is required"})
+
+    include_logs = params.get("include_failed_log_tail") is True
+    raw_max_log = params.get("max_log_chars")
+    if raw_max_log is None:
+        max_log_chars = 4_000
+    elif (
+        isinstance(raw_max_log, bool)
+        or not isinstance(raw_max_log, int)
+        or raw_max_log < 256
+        or raw_max_log > 8_000
+    ):
+        return json.dumps({"ok": False, "error": "max_log_chars must be an integer between 256 and 8000"})
+    else:
+        max_log_chars = raw_max_log
+
+    return json.dumps(
+        ci_jobs_fn(
+            repo,
+            run_id=raw_run,
+            head_sha=head_sha,
+            include_failed_log_tail=include_logs,
+            max_log_chars=max_log_chars,
+        )
+    )
 
 
 def handle_gitea_queue_integration_merge(

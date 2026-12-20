@@ -12,10 +12,17 @@ config_schema:
     type: str
     default: ""
     description: "Optional directory containing roles.yaml and policy markdown files (defaults to $HERMES_WIKI_DIR/policies)."
+  allow_gitea_read:
+    type: bool
+    default: false
+    description: "Enable read-only Gitea inspection tools (fleet_gitea_read) for this profile (critic and ops)."
   allow_integration_merge:
     type: bool
     default: false
-    description: "Enable gitea_inspect_pr and gitea_queue_integration_merge for this profile (set true only on critic)."
+    description: "Enable gitea_queue_integration_merge (fleet_merge) and read-only Gitea tools for this profile (set true only on critic)."
 provides_tools:
   - gitea_inspect_pr
+  - gitea_get_pr_file_diff
+  - gitea_get_file_at_ref
+  - gitea_inspect_ci_jobs
   - gitea_queue_integration_merge

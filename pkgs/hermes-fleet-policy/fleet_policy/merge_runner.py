@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import ssl
 import urllib.error
 import urllib.parse
@@ -18,6 +19,143 @@ DEFAULT_ALLOWED_BRANCHES: tuple[str, ...] = ("main",)
 DEFAULT_MAX_DIFF_CHARS = 32_000
 _FAILED_CI_STATES = frozenset({"failure", "error"})
 _SKIPPED_OR_FAILED = frozenset({"skipped", "failure", "error"})
+LOCKFILE_BASENAMES = frozenset(
+    {
+        "Cargo.lock",
+        "flake.lock",
+        "bun.lock",
+        "bun.lockb",
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "uv.lock",
+        "poetry.lock",
+        "Pipfile.lock",
+        "Package.resolved",
+        "Podfile.lock",
+        "Gemfile.lock",
+        "go.sum",
+    }
+)
+_SECRET_PATH_BASENAMES = frozenset({"keys.txt", ".env"})
+_SECRET_PATH_SUFFIXES = (".key", ".pem")
+_GIT_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
+_SHA_PREFIX_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_AUTH_SECRET_RE = re.compile(r"(?i)(Authorization\s*:\s*\S+\s+|Bearer\s+|token\s+)[^\s\"']+")
+_KNOWN_TOKEN_RE = re.compile(r"\b(?:gh[pousr]_|glpat-|sk-)[A-Za-z0-9_-]{8,}\b")
+
+
+def _validate_relative_path(path: str) -> str | None:
+    if not isinstance(path, str):
+        return None
+    cleaned = path.strip()
+    if not cleaned or len(cleaned) > 512:
+        return None
+    if "\\" in cleaned or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        return None
+    if cleaned.startswith("/"):
+        return None
+    parts = cleaned.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _validate_git_ref(ref: str) -> str | None:
+    if not isinstance(ref, str):
+        return None
+    cleaned = ref.strip()
+    if not _GIT_REF_RE.fullmatch(cleaned):
+        return None
+    if cleaned.startswith(("-", "/")) or cleaned.endswith(("/", ".lock")):
+        return None
+    if ".." in cleaned or "//" in cleaned:
+        return None
+    return cleaned
+
+
+def _is_secret_path(path: str) -> bool:
+    for part in path.split("/"):
+        low = part.lower()
+        if low in _SECRET_PATH_BASENAMES or low.startswith(".env."):
+            return True
+        if low.startswith("id_"):
+            return True
+        if any(low.endswith(sfx) for sfx in _SECRET_PATH_SUFFIXES):
+            return True
+    return False
+
+
+def _sanitize_error(text: str, token: str, *, max_chars: int = 400) -> str:
+    cleaned = text or ""
+    if token:
+        cleaned = cleaned.replace(token, "[REDACTED]")
+    cleaned = _AUTH_SECRET_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _KNOWN_TOKEN_RE.sub("[REDACTED]", cleaned)
+    return cleaned.strip()[:max_chars]
+
+
+def _redact_log_text(text: str, token: str) -> str:
+    cleaned = _ANSI_ESCAPE_RE.sub("", text or "")
+    if token:
+        cleaned = cleaned.replace(token, "[REDACTED]")
+    cleaned = _AUTH_SECRET_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _KNOWN_TOKEN_RE.sub("[REDACTED]", cleaned)
+    return cleaned
+
+
+def _extract_diff_filename(header_line: str) -> str:
+    rest = header_line[len("diff --git ") :].strip() if header_line.startswith("diff --git ") else header_line
+    # Prefer the trailing b/<path> token, handling quoted paths.
+    marker = " b/"
+    if marker in rest:
+        cand = rest.rsplit(marker, 1)[1].strip()
+        if cand.startswith('"') and cand.endswith('"'):
+            cand = cand[1:-1]
+        return cand
+    parts = rest.split()
+    if len(parts) >= 2:
+        cand = parts[-1].strip('"')
+        return cand[2:] if cand.startswith("b/") else cand
+    return ""
+
+
+def _split_unified_diff_by_file(raw_diff: str) -> list[tuple[str, str]]:
+    if not raw_diff:
+        return []
+    text = raw_diff.lstrip("\r\n")
+    chunks: list[str] = []
+    if text.startswith("diff --git "):
+        parts = text.split("\ndiff --git ")
+        chunks.append(parts[0])
+        chunks.extend("diff --git " + p for p in parts[1:])
+    elif "\ndiff --git " in text:
+        parts = text.split("\ndiff --git ")
+        chunks.extend("diff --git " + p for p in parts[1:])
+    else:
+        return []
+    result: list[tuple[str, str]] = []
+    for chunk in chunks:
+        first_line = chunk.split("\n", 1)[0]
+        fname = _extract_diff_filename(first_line)
+        result.append((fname, chunk))
+    return result
+
+
+def filter_lockfile_diffs(raw_diff: str) -> tuple[str, list[str]]:
+    """Strip lockfile hunks from a unified diff, returning ``(filtered_diff, omitted_files)``."""
+    entries = _split_unified_diff_by_file(raw_diff)
+    if not entries:
+        return raw_diff, []
+    kept: list[str] = []
+    omitted: list[str] = []
+    for fname, chunk in entries:
+        if fname and Path(fname).name in LOCKFILE_BASENAMES:
+            omitted.append(fname)
+        else:
+            kept.append(chunk)
+    return "\n".join(kept), omitted
 
 
 def _summarize_statuses(statuses: Sequence[Mapping[str, Any]]) -> dict[str, int]:
@@ -158,7 +296,7 @@ def inspect_pr(
             "http_status": int(exc.code),
             "repo": repo,
             "pr_number": pr_number,
-            "error": f"PR lookup failed: {err_body[:400] or f'HTTP {exc.code}'}",
+            "error": f"PR lookup failed: {_sanitize_error(err_body, token) or f'HTTP {exc.code}'}",
         }
     except Exception as exc:
         return {
@@ -166,7 +304,7 @@ def inspect_pr(
             "status": "error",
             "repo": repo,
             "pr_number": pr_number,
-            "error": f"PR lookup failed: {str(exc)[:400]}",
+            "error": f"PR lookup failed: {_sanitize_error(str(exc), token)}",
         }
 
     if not isinstance(pr_data, dict):
@@ -189,9 +327,11 @@ def inspect_pr(
 
     files_out: list[dict[str, Any]] = []
     try:
-        raw_files = _get_json(f"{pr_url}/files", token, ctx)
-        if isinstance(raw_files, list):
-            for entry in raw_files[:100]:
+        for page in range(1, 6):
+            raw_files = _get_json(f"{pr_url}/files?limit=50&page={page}", token, ctx)
+            if not isinstance(raw_files, list) or not raw_files:
+                break
+            for entry in raw_files:
                 if isinstance(entry, dict):
                     files_out.append(
                         {
@@ -201,18 +341,22 @@ def inspect_pr(
                             "deletions": entry.get("deletions"),
                         }
                     )
+            if len(raw_files) < 50:
+                break
     except Exception:
         files_out = []
 
     diff_text = ""
     diff_truncated = False
+    omitted_lockfiles: list[str] = []
     try:
-        raw_diff = _get_text(f"{pr_url}.diff", token, ctx, max_bytes=max(max_diff_chars * 2, 65_536))
-        if len(raw_diff) > max_diff_chars:
-            diff_text = raw_diff[:max_diff_chars] + f"\n... [diff truncated at {max_diff_chars} chars]"
+        raw_diff = _get_text(f"{pr_url}.diff", token, ctx, max_bytes=max(max_diff_chars * 4, 262_144))
+        filtered_diff, omitted_lockfiles = filter_lockfile_diffs(raw_diff)
+        if len(filtered_diff) > max_diff_chars:
+            diff_text = filtered_diff[:max_diff_chars] + f"\n... [diff truncated at {max_diff_chars} chars]"
             diff_truncated = True
         else:
-            diff_text = raw_diff
+            diff_text = filtered_diff
     except Exception:
         diff_text = ""
 
@@ -241,8 +385,339 @@ def inspect_pr(
         "status_counts": status_counts,
         "statuses": statuses_out,
         "files": files_out,
+        "files_total": len(files_out),
+        "omitted_lockfiles": omitted_lockfiles,
         "diff": diff_text,
         "diff_truncated": diff_truncated,
+    }
+
+
+def _get_bytes(
+    url: str,
+    token: str,
+    ctx: ssl.SSLContext,
+    *,
+    timeout: int = 20,
+    max_bytes: int = 524_288,
+) -> tuple[bytes, bool]:
+    req = urllib.request.Request(url, headers=_headers(token, accept="*/*"))
+    with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
+        data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        return data[:max_bytes], True
+    return data, False
+
+
+def get_pr_file_diff(
+    repo: str,
+    pr_number: int,
+    filename: str,
+    *,
+    offset: int = 0,
+    limit: int = 16_000,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Fetch a bounded, paginated unified diff for a single file in a Gitea PR."""
+    source = os.environ if env is None else env
+    base_url = source.get("HERMES_GITEA_URL", "").strip().rstrip("/")
+    token = _load_token(source)
+    if not base_url or not token:
+        return {
+            "ok": False,
+            "status": "error",
+            "error": "HERMES_GITEA_URL or HERMES_GITEA_TOKEN_FILE/HERMES_GITEA_TOKEN missing",
+        }
+    clean_file = _validate_relative_path(filename)
+    if clean_file is None:
+        return {"ok": False, "status": "rejected", "error": f"invalid filename {filename!r}"}
+    safe_offset = max(0, int(offset))
+    safe_limit = max(256, min(32_000, int(limit)))
+
+    ctx = ssl.create_default_context()
+    pr_url = f"{base_url}/api/v1/repos/{repo}/pulls/{pr_number}"
+    try:
+        raw_diff = _get_text(f"{pr_url}.diff", token, ctx, max_bytes=2_097_152)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
+        return {
+            "ok": False,
+            "status": "rejected",
+            "http_status": int(exc.code),
+            "repo": repo,
+            "pr_number": pr_number,
+            "filename": clean_file,
+            "error": f"PR diff lookup failed: {_sanitize_error(err_body, token) or f'HTTP {exc.code}'}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "pr_number": pr_number,
+            "filename": clean_file,
+            "error": f"PR diff lookup failed: {_sanitize_error(str(exc), token)}",
+        }
+
+    entries = _split_unified_diff_by_file(raw_diff)
+    full_patch = next((chunk for fname, chunk in entries if fname == clean_file), None)
+    if full_patch is None:
+        return {
+            "ok": False,
+            "status": "not_found",
+            "repo": repo,
+            "pr_number": pr_number,
+            "filename": clean_file,
+            "error": f"file {clean_file!r} not found in PR #{pr_number} diff",
+        }
+    total_chars = len(full_patch)
+    patch_slice = full_patch[safe_offset : safe_offset + safe_limit]
+    end_pos = safe_offset + len(patch_slice)
+    truncated = end_pos < total_chars
+    return {
+        "ok": True,
+        "repo": repo,
+        "pr_number": pr_number,
+        "filename": clean_file,
+        "total_chars": total_chars,
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "next_offset": end_pos if truncated else None,
+        "truncated": truncated,
+        "patch": patch_slice,
+    }
+
+
+def get_file_at_ref(
+    repo: str,
+    ref: str,
+    path: str,
+    *,
+    start_line: int = 1,
+    end_line: int = 200,
+    max_chars: int = 24_000,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Read a bounded line slice of a non-secret text file at a Gitea ref."""
+    source = os.environ if env is None else env
+    base_url = source.get("HERMES_GITEA_URL", "").strip().rstrip("/")
+    token = _load_token(source)
+    if not base_url or not token:
+        return {
+            "ok": False,
+            "status": "error",
+            "error": "HERMES_GITEA_URL or HERMES_GITEA_TOKEN_FILE/HERMES_GITEA_TOKEN missing",
+        }
+    clean_ref = _validate_git_ref(ref)
+    if clean_ref is None:
+        return {"ok": False, "status": "rejected", "error": f"invalid git ref {ref!r}"}
+    clean_path = _validate_relative_path(path)
+    if clean_path is None:
+        return {"ok": False, "status": "rejected", "error": f"invalid path {path!r}"}
+    if _is_secret_path(clean_path):
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "ref": clean_ref,
+            "path": clean_path,
+            "error": f"path {clean_path!r} is excluded as a sensitive file",
+        }
+    if start_line < 1 or end_line < start_line:
+        return {"ok": False, "status": "rejected", "error": "invalid line range"}
+    clamped_end = min(end_line, start_line + 399)
+    safe_max_chars = max(256, min(24_000, int(max_chars)))
+
+    quoted_path = urllib.parse.quote(clean_path, safe="/")
+    quoted_ref = urllib.parse.quote(clean_ref, safe="")
+    raw_url = f"{base_url}/api/v1/repos/{repo}/raw/{quoted_path}?ref={quoted_ref}"
+    ctx = ssl.create_default_context()
+    try:
+        raw_bytes, file_truncated = _get_bytes(raw_url, token, ctx, max_bytes=524_288)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
+        return {
+            "ok": False,
+            "status": "rejected",
+            "http_status": int(exc.code),
+            "repo": repo,
+            "ref": clean_ref,
+            "path": clean_path,
+            "error": f"file lookup failed: {_sanitize_error(err_body, token) or f'HTTP {exc.code}'}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "ref": clean_ref,
+            "path": clean_path,
+            "error": f"file lookup failed: {_sanitize_error(str(exc), token)}",
+        }
+
+    if b"\x00" in raw_bytes:
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "ref": clean_ref,
+            "path": clean_path,
+            "error": "binary file not supported",
+        }
+    lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
+    total_lines = len(lines)
+    selected = lines[start_line - 1 : clamped_end]
+    actual_end = min(clamped_end, total_lines) if total_lines else 0
+    numbered = "\n".join(f"{start_line + idx}: {line}" for idx, line in enumerate(selected))
+    truncated = file_truncated or clamped_end < end_line
+    if len(numbered) > safe_max_chars:
+        numbered = numbered[:safe_max_chars]
+        truncated = True
+    return {
+        "ok": True,
+        "repo": repo,
+        "ref": clean_ref,
+        "path": clean_path,
+        "total_lines": total_lines,
+        "start_line": start_line,
+        "end_line": actual_end,
+        "truncated": truncated,
+        "content": numbered,
+    }
+
+
+def inspect_ci_jobs(
+    repo: str,
+    *,
+    run_id: int | None = None,
+    head_sha: str | None = None,
+    include_failed_log_tail: bool = False,
+    max_log_chars: int = 4_000,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Inspect Gitea Actions run jobs and optional redacted tail logs for failed jobs."""
+    source = os.environ if env is None else env
+    base_url = source.get("HERMES_GITEA_URL", "").strip().rstrip("/")
+    token = _load_token(source)
+    if not base_url or not token:
+        return {
+            "ok": False,
+            "status": "error",
+            "error": "HERMES_GITEA_URL or HERMES_GITEA_TOKEN_FILE/HERMES_GITEA_TOKEN missing",
+        }
+    if run_id is None and not head_sha:
+        return {"ok": False, "status": "rejected", "error": "run_id or head_sha is required"}
+    if head_sha is not None and not _SHA_PREFIX_RE.fullmatch(head_sha.strip()):
+        return {"ok": False, "status": "rejected", "error": "head_sha must be a 7-40 char hex SHA"}
+    safe_log_chars = max(256, min(8_000, int(max_log_chars)))
+    ctx = ssl.create_default_context()
+
+    matched_runs: list[dict[str, Any]] = []
+    target_run_id = run_id
+    try:
+        if target_run_id is None and head_sha is not None:
+            want_sha = head_sha.strip().lower()
+            runs_payload = _get_json(f"{base_url}/api/v1/repos/{repo}/actions/runs?limit=20", token, ctx)
+            raw_runs = runs_payload.get("workflow_runs") if isinstance(runs_payload, dict) else []
+            for item in raw_runs or []:
+                if not isinstance(item, dict):
+                    continue
+                rsha = str(item.get("head_sha") or "").strip().lower()
+                if rsha and (rsha == want_sha or rsha.startswith(want_sha)):
+                    matched_runs.append(
+                        {
+                            "id": item.get("id"),
+                            "name": item.get("name") or item.get("display_title"),
+                            "status": item.get("status"),
+                            "conclusion": item.get("conclusion"),
+                            "head_sha": item.get("head_sha"),
+                            "html_url": item.get("html_url"),
+                        }
+                    )
+            if not matched_runs:
+                return {
+                    "ok": True,
+                    "repo": repo,
+                    "head_sha": head_sha.strip(),
+                    "run_id": None,
+                    "runs": [],
+                    "jobs": [],
+                }
+            target_run_id = int(matched_runs[0]["id"])
+
+        jobs_payload = _get_json(
+            f"{base_url}/api/v1/repos/{repo}/actions/runs/{target_run_id}/jobs",
+            token,
+            ctx,
+        )
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
+        return {
+            "ok": False,
+            "status": "rejected",
+            "http_status": int(exc.code),
+            "repo": repo,
+            "run_id": target_run_id,
+            "error": f"CI jobs lookup failed: {_sanitize_error(err_body, token) or f'HTTP {exc.code}'}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "run_id": target_run_id,
+            "error": f"CI jobs lookup failed: {_sanitize_error(str(exc), token)}",
+        }
+
+    raw_jobs = (
+        jobs_payload.get("jobs")
+        if isinstance(jobs_payload, dict)
+        else (jobs_payload if isinstance(jobs_payload, list) else [])
+    )
+    jobs_out: list[dict[str, Any]] = []
+    log_fetches = 0
+    for job in (raw_jobs or [])[:50]:
+        if not isinstance(job, dict):
+            continue
+        steps_out = [
+            {
+                "name": st.get("name"),
+                "status": st.get("status"),
+                "conclusion": st.get("conclusion"),
+            }
+            for st in (job.get("steps") or [])[:50]
+            if isinstance(st, dict)
+        ]
+        job_entry: dict[str, Any] = {
+            "id": job.get("id"),
+            "name": job.get("name"),
+            "status": job.get("status"),
+            "conclusion": job.get("conclusion"),
+            "started_at": job.get("started_at"),
+            "completed_at": job.get("completed_at"),
+            "steps": steps_out,
+        }
+        conclusion = str(job.get("conclusion") or "").strip().lower()
+        status = str(job.get("status") or "").strip().lower()
+        is_failed = conclusion in {"failure", "cancelled", "timed_out"} or status == "failure"
+        if include_failed_log_tail and is_failed and job.get("id") and log_fetches < 3:
+            log_fetches += 1
+            try:
+                log_url = f"{base_url}/api/v1/repos/{repo}/actions/jobs/{job['id']}/logs"
+                raw_log = _get_text(log_url, token, ctx, max_bytes=262_144)
+                redacted = _redact_log_text(raw_log, token)
+                job_entry["log_tail"] = redacted[-safe_log_chars:]
+                job_entry["log_truncated"] = len(redacted) > safe_log_chars
+            except Exception as exc:
+                job_entry["log_error"] = _sanitize_error(str(exc), token)
+        jobs_out.append(job_entry)
+
+    return {
+        "ok": True,
+        "repo": repo,
+        "run_id": target_run_id,
+        "head_sha": head_sha.strip() if head_sha else None,
+        "runs": matched_runs,
+        "jobs": jobs_out,
     }
 
 

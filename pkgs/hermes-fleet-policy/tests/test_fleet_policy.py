@@ -24,10 +24,21 @@ from fleet_policy.loader import (  # noqa: E402
     render_role_section,
     validate_policies_dir,
 )
-from fleet_policy.merge_runner import inspect_pr, run_merge  # noqa: E402
+from fleet_policy.merge_runner import (  # noqa: E402
+    filter_lockfile_diffs,
+    get_file_at_ref,
+    get_pr_file_diff,
+    inspect_ci_jobs,
+    inspect_pr,
+    run_merge,
+)
 from fleet_policy.merge_tool import (  # noqa: E402
+    handle_gitea_get_file_at_ref,
+    handle_gitea_get_pr_file_diff,
+    handle_gitea_inspect_ci_jobs,
     handle_gitea_inspect_pr,
     handle_gitea_queue_integration_merge,
+    is_gitea_read_allowed_for_active_profile,
     is_merge_allowed_for_active_profile,
 )
 
@@ -165,7 +176,10 @@ def test_multiplex_idempotent_registration(tmp_path: Path) -> None:
     assert sorted(sections.keys()) == ["fleet-policy.common", "fleet-policy.role"]
     assert sections["fleet-policy.role"]({"profile_name": "ferro"}).startswith("# Orchestrator Rules")
     assert sections["fleet-policy.role"]({"profile_name": "personal"}) == ""
-    assert ("gitea_inspect_pr", "fleet_merge") in tools
+    assert ("gitea_inspect_pr", "fleet_gitea_read") in tools
+    assert ("gitea_get_pr_file_diff", "fleet_gitea_read") in tools
+    assert ("gitea_get_file_at_ref", "fleet_gitea_read") in tools
+    assert ("gitea_inspect_ci_jobs", "fleet_gitea_read") in tools
     assert ("gitea_queue_integration_merge", "fleet_merge") in tools
 
 
@@ -321,6 +335,62 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
     assert ok_inspect["ok"] is True
     assert inspected == [("pperanich/dotfiles", 5, 4000)]
 
+    # Ops profile with allow_gitea_read: true can use all 4 read tools but cannot queue merges.
+    ops_home = tmp_path / "ops"
+    ops_home.mkdir()
+    (ops_home / "config.yaml").write_text(
+        "plugins:\n  enabled: [fleet-policy]\n  entries:\n    fleet-policy:\n      settings:\n"
+        "        allow_gitea_read: true\n",
+        encoding="utf-8",
+    )
+    assert is_gitea_read_allowed_for_active_profile(hermes_home=ops_home)
+    assert not is_merge_allowed_for_active_profile(hermes_home=ops_home)
+    assert json.loads(
+        handle_gitea_queue_integration_merge(
+            {"repo": "pperanich/ferro", "pr_number": 2, "head_sha": "41afecf"},
+            hermes_home=ops_home,
+            merge_fn=fake_merge,
+        )
+    )["ok"] is False
+    assert json.loads(
+        handle_gitea_inspect_pr(
+            {"repo": "pperanich/ferro", "pr_number": 2},
+            hermes_home=ops_home,
+            inspect_fn=lambda r, n, *, max_diff_chars: {"ok": True, "repo": r, "pr": n},
+        )
+    )["ok"] is True
+    assert json.loads(
+        handle_gitea_get_pr_file_diff(
+            {"repo": "pperanich/ferro", "pr_number": 2, "filename": "src/main.rs", "offset": 0, "limit": 512},
+            hermes_home=ops_home,
+            file_diff_fn=lambda r, n, f, *, offset, limit: {"ok": True, "filename": f, "offset": offset, "limit": limit},
+        )
+    )["ok"] is True
+    assert json.loads(
+        handle_gitea_get_file_at_ref(
+            {"repo": "pperanich/ferro", "ref": "main", "path": "src/lib.rs", "start_line": 1, "end_line": 10},
+            hermes_home=ops_home,
+            file_fn=lambda r, ref, p, *, start_line, end_line: {"ok": True, "path": p},
+        )
+    )["ok"] is True
+    assert json.loads(
+        handle_gitea_inspect_ci_jobs(
+            {"repo": "pperanich/ferro", "run_id": 123, "include_failed_log_tail": True},
+            hermes_home=ops_home,
+            ci_jobs_fn=lambda r, **kw: {"ok": True, "run_id": kw["run_id"]},
+        )
+    )["ok"] is True
+    # Validation rejections before calling runner.
+    assert json.loads(
+        handle_gitea_inspect_ci_jobs({"repo": "pperanich/ferro"}, hermes_home=ops_home)
+    )["ok"] is False
+    assert json.loads(
+        handle_gitea_get_file_at_ref(
+            {"repo": "pperanich/ferro", "ref": "main", "path": "a.rs", "start_line": 10, "end_line": 2},
+            hermes_home=ops_home,
+        )
+    )["ok"] is False
+
 
 def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     full_sha = "41afecfe88c76e4bf9a0387c97ae808dbaf92751"
@@ -362,7 +432,7 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
                 self.end_headers()
                 self.wfile.write(b"diff --git a/a.rs b/a.rs\n+fn ok() {}\n")
                 return
-            if self.path.endswith("/files"):
+            if "/files" in self.path:
                 payload: Any = [{"filename": "a.rs", "status": "modified", "additions": 1, "deletions": 0}]
             elif self.path.endswith("/status"):
                 payload = status_payload
@@ -522,6 +592,174 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
         rsha = run_merge("pperanich/ferro", 2, "deadbeef")
         assert rsha["ok"] is False and rsha["status"] == "rejected"
         assert len(posts) == post_count
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_read_only_gitea_tools_lockfiles_pagination_secrets_and_ci_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    multi_diff = (
+        "diff --git a/Cargo.lock b/Cargo.lock\n"
+        "index 111..222 100644\n"
+        "--- a/Cargo.lock\n"
+        "+++ b/Cargo.lock\n"
+        "@@ -1 +1 @@\n"
+        "-old\n+new\n"
+        "diff --git a/src/app.rs b/src/app.rs\n"
+        "index 333..444 100644\n"
+        "--- a/src/app.rs\n"
+        "+++ b/src/app.rs\n"
+        "@@ -1 +1 @@\n"
+        + ("+let line = 1;\n" * 40)
+    )
+    filtered, omitted = filter_lockfile_diffs(multi_diff)
+    assert omitted == ["Cargo.lock"]
+    assert "src/app.rs" in filtered
+    assert "Cargo.lock" not in filtered
+
+    secret_token = "pat_super_secret_987654"
+    sample_lines = "\n".join(f"line-{i}" for i in range(1, 21))
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, _fmt: str, *_args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.path.endswith(".diff"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(multi_diff.encode("utf-8"))
+                return
+            if "/pulls/9/files" in self.path:
+                payload: Any = (
+                    [
+                        {"filename": "Cargo.lock", "status": "modified", "additions": 1, "deletions": 1},
+                        {"filename": "src/app.rs", "status": "modified", "additions": 40, "deletions": 0},
+                    ]
+                    if "page=1" in self.path
+                    else []
+                )
+            elif self.path.endswith("/pulls/9"):
+                payload = {
+                    "number": 9,
+                    "title": "feat: big PR",
+                    "state": "open",
+                    "draft": False,
+                    "merged": False,
+                    "mergeable": True,
+                    "user": {"login": "pperanich"},
+                    "base": {"ref": "main", "sha": "1111111"},
+                    "head": {"ref": "feat/big", "sha": "aaaa1111bbbb2222"},
+                }
+            elif "/raw/src/app.rs" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(sample_lines.encode("utf-8"))
+                return
+            elif "/raw/bin.wasm" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.end_headers()
+                self.wfile.write(b"\x00asm\x01\x00\x00\x00")
+                return
+            elif "/actions/runs?" in self.path:
+                payload = {
+                    "workflow_runs": [
+                        {
+                            "id": 77,
+                            "name": "CI",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "head_sha": "aaaa1111bbbb2222",
+                            "html_url": "https://gitea.example/runs/77",
+                        }
+                    ]
+                }
+            elif self.path.endswith("/actions/runs/77/jobs"):
+                payload = {
+                    "jobs": [
+                        {
+                            "id": 501,
+                            "name": "test",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "steps": [{"name": "pytest", "status": "completed", "conclusion": "failure"}],
+                        }
+                    ]
+                }
+            elif self.path.endswith("/actions/jobs/501/logs"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                log = f"\x1b[31mFAIL\x1b[0m Authorization: Bearer {secret_token} token {secret_token} ghp_abcdef123456\n"
+                self.wfile.write(log.encode("utf-8"))
+                return
+            elif self.path.endswith("/status"):
+                payload = {"state": "failure", "statuses": []}
+            elif "/branches/" in self.path:
+                payload = {"name": "main", "commit": {"id": "1111111"}}
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
+
+    tok_file = tmp_path / "gitea-token"
+    tok_file.write_text(secret_token, encoding="utf-8")
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        host, port = srv.server_address
+        monkeypatch.setenv("HERMES_GITEA_URL", f"http://{host}:{port}")
+        monkeypatch.setenv("HERMES_GITEA_TOKEN_FILE", str(tok_file))
+
+        # inspect_pr strips Cargo.lock from diff but keeps it in files + omitted_lockfiles.
+        insp = inspect_pr("pperanich/ferro", 9)
+        assert insp["ok"] is True
+        assert insp["omitted_lockfiles"] == ["Cargo.lock"]
+        assert insp["files_total"] == 2
+        assert [f["filename"] for f in insp["files"]] == ["Cargo.lock", "src/app.rs"]
+        assert "Cargo.lock" not in insp["diff"]
+        assert "src/app.rs" in insp["diff"]
+
+        # get_pr_file_diff paginates cleanly and rejects traversal.
+        p1 = get_pr_file_diff("pperanich/ferro", 9, "src/app.rs", offset=0, limit=256)
+        assert p1["ok"] is True and p1["truncated"] is True and p1["next_offset"] == 256
+        p2 = get_pr_file_diff("pperanich/ferro", 9, "src/app.rs", offset=256, limit=1024)
+        assert p2["ok"] is True and p2["truncated"] is False and p2["next_offset"] is None
+        assert get_pr_file_diff("pperanich/ferro", 9, "missing.rs")["status"] == "not_found"
+        assert get_pr_file_diff("pperanich/ferro", 9, "../secret")["status"] == "rejected"
+
+        # get_file_at_ref slices lines, blocks binary, blocks secret paths, and validates ref.
+        fres = get_file_at_ref("pperanich/ferro", "main", "src/app.rs", start_line=3, end_line=5)
+        assert fres["ok"] is True and fres["total_lines"] == 20
+        assert fres["content"] == "3: line-3\n4: line-4\n5: line-5"
+        assert get_file_at_ref("pperanich/ferro", "main", "bin.wasm")["status"] == "rejected"
+        for bad_path in (".env", "cfg/.env.prod", "keys.txt", "ssh/id_ed25519", "tls/server.pem", "a.key"):
+            assert get_file_at_ref("pperanich/ferro", "main", bad_path)["status"] == "rejected"
+        for bad_ref in ("../main", "-n", "a..b", "bad ref"):
+            assert get_file_at_ref("pperanich/ferro", bad_ref, "src/app.rs")["status"] == "rejected"
+
+        # inspect_ci_jobs resolves by head_sha and redacts failed log tails.
+        ci_res = inspect_ci_jobs(
+            "pperanich/ferro", head_sha="aaaa1111", include_failed_log_tail=True, max_log_chars=1000
+        )
+        assert ci_res["ok"] is True and ci_res["run_id"] == 77
+        assert len(ci_res["jobs"]) == 1
+        tail = ci_res["jobs"][0]["log_tail"]
+        assert "FAIL" in tail
+        assert secret_token not in tail
+        assert "ghp_abcdef123456" not in tail
+        assert "\x1b[" not in tail
+        assert "[REDACTED]" in tail
     finally:
         srv.shutdown()
         srv.server_close()

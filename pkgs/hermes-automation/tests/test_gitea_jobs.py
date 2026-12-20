@@ -504,7 +504,7 @@ def test_gitea_pr_critic_skips_bot_prs_and_throttles_repeat_errors(tmp_path: Pat
         },
         "files": [],
         "diff": "+x",
-        "status": {"state": "pending"},
+        "status": {"state": "success"},
     }
 
     # First run skips hermes-bot PR #10 and records failure attempt 1/2 on human PR #11.
@@ -606,3 +606,105 @@ def test_gitea_pr_critic_error_detail_uses_tail_over_prompt_echo(
     )
     with pytest.raises(RuntimeError, match="fatal: auth expired"):
         critic.invoke_critic("review PR", tmp_path)
+
+
+def test_gitea_pr_critic_lockfile_strip_and_green_ci_gate(tmp_path: Path) -> None:
+    raw_diff = (
+        "diff --git a/flake.lock b/flake.lock\n"
+        "+huge lockfile change\n"
+        "diff --git a/src/lib.rs b/src/lib.rs\n"
+        "+pub fn ok() {}\n"
+    )
+    filtered, omitted = critic.filter_lockfile_diffs(raw_diff)
+    assert omitted == ["flake.lock"]
+    assert "flake.lock" not in filtered
+    assert "src/lib.rs" in filtered
+
+    prompt = critic.build_critic_prompt(
+        "pperanich/ferro",
+        {
+            "pr": {
+                "number": 5,
+                "title": "feat: x",
+                "head": {"ref": "feat/x", "sha": "abc1234"},
+                "base": {"ref": "main"},
+            },
+            "files": [
+                {"filename": "flake.lock", "status": "modified", "additions": 100, "deletions": 50},
+                {"filename": "src/lib.rs", "status": "modified", "additions": 1, "deletions": 0},
+            ],
+            "omitted_lockfiles": omitted,
+            "diff": filtered,
+            "status": {"state": "success"},
+        },
+    )
+    assert "**Omitted Lockfile Diffs:** `flake.lock`" in prompt
+    assert "- `flake.lock` (modified, +100/-50)" in prompt
+
+    assert critic.is_ci_green_for_review({"state": "pending", "statuses": []}) is False
+    assert critic.is_ci_green_for_review({"state": "failure", "statuses": []}) is False
+    assert (
+        critic.is_ci_green_for_review(
+            {"state": "success", "statuses": [{"context": "CI / test", "status": "skipped"}]}
+        )
+        is False
+    )
+    assert (
+        critic.is_ci_green_for_review(
+            {
+                "state": "success",
+                "statuses": [
+                    {"context": "CI / lint", "status": "success"},
+                    {"context": "CI / Presubmit", "status": "skipped"},
+                ],
+            },
+            required_contexts=("CI / Presubmit",),
+        )
+        is False
+    )
+    assert (
+        critic.is_ci_green_for_review(
+            {"state": "success", "statuses": [{"context": "CI / Presubmit", "status": "success"}]},
+            required_contexts=("CI / Presubmit",),
+        )
+        is True
+    )
+
+    state_path = tmp_path / "pr-reviews.json"
+    prs = [
+        {
+            "number": 20,
+            "title": "feat: pending",
+            "draft": False,
+            "head": {"sha": "pend111"},
+            "_review_bodies": [],
+        },
+        {
+            "number": 21,
+            "title": "feat: green",
+            "draft": False,
+            "head": {"sha": "grn1111"},
+            "_review_bodies": [],
+        },
+    ]
+    posted: list[int] = []
+    critic.run_critic_sweep(
+        ["pperanich/ferro"],
+        state_path,
+        tmp_path,
+        list_prs=lambda _r: prs,
+        fetch_bundle=lambda _r, n, s: {
+            "pr": {"number": n, "title": "t", "head": {"ref": "b", "sha": s}, "base": {"ref": "main"}},
+            "files": [],
+            "diff": "+ok",
+            "status": {
+                "state": "pending" if n == 20 else "success",
+                "statuses": [{"context": "CI / check", "status": "pending" if n == 20 else "success"}],
+            },
+        },
+        reviewer=lambda _p: "Clean.\n\nVERDICT: COMMENT",
+        post_review=lambda _r, n, _p: posted.append(n) or {},
+        require_green_ci=True,
+        required_status_contexts={"pperanich/ferro": ["CI / check"]},
+    )
+    assert posted == [21]

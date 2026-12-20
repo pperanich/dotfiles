@@ -9,19 +9,33 @@ from typing import Any
 if __package__:
     from .fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
     from .fleet_policy.merge_tool import (
+        FILE_AT_REF_TOOL_SCHEMA,
+        INSPECT_CI_JOBS_TOOL_SCHEMA,
         INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
+        PR_FILE_DIFF_TOOL_SCHEMA,
+        handle_gitea_get_file_at_ref,
+        handle_gitea_get_pr_file_diff,
+        handle_gitea_inspect_ci_jobs,
         handle_gitea_inspect_pr,
         handle_gitea_queue_integration_merge,
+        is_gitea_read_allowed_for_active_profile,
         is_merge_allowed_for_active_profile,
     )
 else:
     from fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
     from fleet_policy.merge_tool import (
+        FILE_AT_REF_TOOL_SCHEMA,
+        INSPECT_CI_JOBS_TOOL_SCHEMA,
         INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
+        PR_FILE_DIFF_TOOL_SCHEMA,
+        handle_gitea_get_file_at_ref,
+        handle_gitea_get_pr_file_diff,
+        handle_gitea_inspect_ci_jobs,
         handle_gitea_inspect_pr,
         handle_gitea_queue_integration_merge,
+        is_gitea_read_allowed_for_active_profile,
         is_merge_allowed_for_active_profile,
     )
 
@@ -41,7 +55,7 @@ def _register_section_idempotent(ctx: Any, section_id: str, content_fn: Any) -> 
 
 
 def register(ctx: Any) -> None:
-    """Register live shared policy prompt sections and critic-scoped Gitea merge tool."""
+    """Register live shared policy prompt sections and scoped Gitea read/merge tools."""
     cfg = getattr(ctx, "config", None)
     configured_dir = str(cfg.get("policies_dir") or "").strip() if isinstance(cfg, Mapping) else ""
 
@@ -58,10 +72,31 @@ def register(ctx: Any) -> None:
 
     ctx.register_tool(
         name="gitea_inspect_pr",
-        toolset="fleet_merge",
+        toolset="fleet_gitea_read",
         schema=INSPECT_PR_TOOL_SCHEMA,
         handler=lambda params, **_: handle_gitea_inspect_pr(params),
-        check_fn=is_merge_allowed_for_active_profile,
+        check_fn=is_gitea_read_allowed_for_active_profile,
+    )
+    ctx.register_tool(
+        name="gitea_get_pr_file_diff",
+        toolset="fleet_gitea_read",
+        schema=PR_FILE_DIFF_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_gitea_get_pr_file_diff(params),
+        check_fn=is_gitea_read_allowed_for_active_profile,
+    )
+    ctx.register_tool(
+        name="gitea_get_file_at_ref",
+        toolset="fleet_gitea_read",
+        schema=FILE_AT_REF_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_gitea_get_file_at_ref(params),
+        check_fn=is_gitea_read_allowed_for_active_profile,
+    )
+    ctx.register_tool(
+        name="gitea_inspect_ci_jobs",
+        toolset="fleet_gitea_read",
+        schema=INSPECT_CI_JOBS_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_gitea_inspect_ci_jobs(params),
+        check_fn=is_gitea_read_allowed_for_active_profile,
     )
     ctx.register_tool(
         name="gitea_queue_integration_merge",

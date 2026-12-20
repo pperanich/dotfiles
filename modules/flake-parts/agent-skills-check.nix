@@ -23,6 +23,14 @@ let
     lib.filter (name: !lib.hasPrefix "dev-" name) skills
   );
   geminiLinked = linkedFrom ../../home/.gemini/config/skills skills;
+  publicSkillsSrc = lib.fileset.toSource {
+    root = ../../home;
+    fileset = lib.fileset.unions [
+      ../../home/.agents/skills
+      ../../home/.pi/agent/skills
+    ];
+  };
+  privateLeakPattern = "feed-me|feedme|fuji-recipe-lab|brightframe|klero|hermes-wiki|/Users/|pp-ms1|pp-nas1|pp-router1|pp-wsl1|pp-ml1|prestonperanich";
 in
 {
   perSystem =
@@ -34,5 +42,15 @@ in
       checks.antigravity-skills-linked =
         assert geminiLinked;
         pkgs.runCommand "antigravity-skills-linked" { } "touch $out";
+      checks.public-skills-hygiene =
+        pkgs.runCommand "public-skills-hygiene" { nativeBuildInputs = [ pkgs.ripgrep ]; }
+          ''
+            set -euo pipefail
+            if rg --hidden -n -i ${lib.escapeShellArg privateLeakPattern} ${publicSkillsSrc}; then
+              echo "error: public dotfiles skills must not contain private repo names, hostnames, or host-only paths" >&2
+              exit 1
+            fi
+            touch "$out"
+          '';
     };
 }

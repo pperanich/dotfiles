@@ -16,13 +16,19 @@ from hermes_automation.sync import reconciler
 
 def test_packaged_catalog_loads_and_validates() -> None:
     catalog = cat_mod.load_catalog()
-    assert len(catalog.jobs) == 19
+    assert len(catalog.jobs) == 20
     assert len(catalog.webhooks) == 6
     by_key = {j.key: j for j in catalog.jobs}
     assert by_key[("critic", "gitea-pr-critic")].enabled is False
     assert by_key[("critic", "gitea-pr-critic")].paused_reason is not None
     assert by_key[("ops", "approvals-weekly-digest")].no_agent is True
     assert by_key[("ops", "approvals-weekly-digest")].script == "approvals-digest.py"
+    assert by_key[("ops", "redteam-audit-watch")].no_agent is True
+    assert by_key[("ops", "redteam-audit-watch")].script == "redteam-audit-watch.py"
+    assert "heartbeat=true" in by_key[("feedme", "glitchtip-triage")].prompt
+    assert "heartbeat=true" in by_key[("personal", "paperless-action-digest")].prompt
+    assert "boot_verify" in by_key[("ops", "backup-audit-triage")].prompt
+    assert "Self-Scorecard" in by_key[("ops", "gitea-weekly-digest")].prompt
     assert "session_search" in by_key[("gardener", "wiki-garden")].prompt
     assert by_key[("personal", "gmail-hermes-triage")].reasoning_effort == "low"
     assert by_key[("personal", "gmail-hermes-triage")].schedule == "0 7-22 * * *"
@@ -248,7 +254,7 @@ def test_new_webhook_requires_secret_and_redacts_display_command(tmp_path: Path)
 
 def test_sync_cli_validate_and_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert sync_cli.main(["validate"]) == 0
-    assert "19 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
+    assert "20 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
 
     assert sync_cli.main(["list", "--profile", "critic"]) == 0
     out = capsys.readouterr().out
@@ -423,3 +429,16 @@ def test_reconcile_paused_state_and_reasoning_effort(tmp_path: Path) -> None:
     actions_res, _ = reconciler.reconcile(resumed_catalog, tmp_path, apply=False)
     assert actions_res[0].operation == "update"
     assert actions_res[0].all_commands == (("hermes", "-p", "critic", "cron", "resume", "job-critic"),)
+
+
+def test_sync_cli_scorecard_and_redteam_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home_dir = tmp_path / "home"
+    state_root = home_dir / ".hermes"
+    state_root.mkdir(parents=True)
+    assert (
+        sync_cli.main(["scorecard", "--state-root", str(state_root), "--user-home", str(home_dir), "--json"])
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["days"] == 7
+    assert "kanban" in payload

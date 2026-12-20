@@ -173,6 +173,8 @@ in
         ];
         freshGlobs = [
           "/tank/backups/postgres:all.sql.*:26"
+          "/var/lib/hermes-glitchtip-watch:state.json:26"
+          "/var/lib/paperless-hermes-digest:state.json:26"
         ];
         diskPaths = [
           "/"

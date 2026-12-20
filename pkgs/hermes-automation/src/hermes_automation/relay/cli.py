@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from hermes_automation.relay.alertmanager import run_alertmanager_bridge
 from hermes_automation.relay.backup_audit import run_backup_audit
+from hermes_automation.relay.boot_verify import run_boot_verify
 from hermes_automation.relay.gitea import (
     DEFAULT_DEBOUNCE_SECONDS,
     DEFAULT_MAX_COMMENT_CHARS,
@@ -57,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("--state-file", required=True)
     pd.add_argument("--lookback-hours", type=int, default=26)
     pd.add_argument("--max-content-chars", type=int, default=MAX_PAPERLESS_CONTENT_CHARS)
+    pd.add_argument("--heartbeat-days", type=int, default=30)
+    pd.add_argument("--send-heartbeat", action="store_true")
 
     gw = sub.add_parser("glitchtip-watch", help="Forward new or spiking GlitchTip issues to Hermes.")
     gw.add_argument("--glitchtip-url", default="http://127.0.0.1:8180")
@@ -66,16 +69,33 @@ def build_parser() -> argparse.ArgumentParser:
     gw.add_argument("--target-url", required=True)
     gw.add_argument("--secret-file", required=True)
     gw.add_argument("--state-file", required=True)
+    gw.add_argument("--heartbeat-days", type=int, default=30)
+    gw.add_argument("--send-heartbeat", action="store_true")
 
-    ba = sub.add_parser("backup-audit", help="Audit systemd backup units, dump files, and disk space.")
+    ba = sub.add_parser("backup-audit", help="Audit systemd/launchd backup units, status files, and disk.")
     ba.add_argument("--host-label", required=True)
+    ba.add_argument("--platform", choices=("auto", "systemd", "launchd"), default="auto")
     ba.add_argument("--unit", action="append", default=[])
+    ba.add_argument("--status-file", action="append", default=[])
     ba.add_argument("--fresh-glob", action="append", default=[])
     ba.add_argument("--disk-path", action="append", default=[])
     ba.add_argument("--max-unit-age-hours", type=float, default=30.0)
     ba.add_argument("--target-url", required=True)
     ba.add_argument("--secret-file", required=True)
     ba.add_argument("--always-send", action="store_true")
+
+    bv = sub.add_parser("boot-verify", help="Verify post-reboot launchd domains, services, and HTTP health.")
+    bv.add_argument("--host-label", required=True)
+    bv.add_argument("--delay-seconds", type=float, default=90.0)
+    bv.add_argument("--retries", type=int, default=3)
+    bv.add_argument("--retry-interval", type=float, default=20.0)
+    bv.add_argument("--launchd-domain", action="append", default=[])
+    bv.add_argument("--launchd-service", action="append", default=[])
+    bv.add_argument("--http-url", action="append", default=[])
+    bv.add_argument("--output-file", default="")
+    bv.add_argument("--target-url", required=True)
+    bv.add_argument("--secret-file", required=True)
+    bv.add_argument("--always-send", action="store_true")
 
     return parser
 
@@ -92,6 +112,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_paperless_digest(args)
     if args.command == "glitchtip-watch":
         return run_glitchtip_watch(args)
+    if args.command == "boot-verify":
+        return run_boot_verify(args)
     return run_backup_audit(args)
 
 

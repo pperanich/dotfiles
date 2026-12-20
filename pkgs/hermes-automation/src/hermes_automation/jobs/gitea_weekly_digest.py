@@ -10,6 +10,7 @@ from typing import Any
 from hermes_automation.config import HermesPaths, env_csv
 from hermes_automation.disk import dir_size_bytes, format_bytes_human
 from hermes_automation.gitea import GiteaClient
+from hermes_automation.scorecard import collect_hermes_scorecard, format_hermes_scorecard
 from hermes_automation.timeutil import parse_timestamp, utc_now_ts
 
 
@@ -32,6 +33,9 @@ def summarize_weekly(
     fetcher: Callable[[str], dict[str, Any]] = fetch_repo_weekly,
     worktrees_dir: Path | None = None,
     now_ts: float | None = None,
+    *,
+    state_root: Path | None = None,
+    user_home: Path | None = None,
 ) -> str:
     now = utc_now_ts() if now_ts is None else now_ts
     week_ago = now - 7 * 86400.0
@@ -100,6 +104,10 @@ def summarize_weekly(
     if errors:
         lines.extend(["", "**Fetch errors:**", *errors])
 
+    if state_root is not None and user_home is not None:
+        scorecard = collect_hermes_scorecard(state_root, user_home, days=7, now_ts=now)
+        lines.extend(["", format_hermes_scorecard(scorecard)])
+
     return "\n".join(lines).strip()
 
 
@@ -114,7 +122,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     _build_parser().parse_args(argv)
     paths = HermesPaths.from_env()
     repos = env_csv("HERMES_GITEA_WATCH_REPOS")
-    print(summarize_weekly(repos, worktrees_dir=paths.worktrees_dir))
+    print(
+        summarize_weekly(
+            repos,
+            worktrees_dir=paths.worktrees_dir,
+            state_root=paths.state_root,
+            user_home=paths.user_home,
+        )
+    )
     return 0
 
 

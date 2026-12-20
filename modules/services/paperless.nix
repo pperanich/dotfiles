@@ -80,6 +80,11 @@ _: {
             default = "*-*-* 19:00:00";
             description = "Systemd OnCalendar schedule for the daily Paperless digest.";
           };
+          heartbeatDays = lib.mkOption {
+            type = lib.types.ints.unsigned;
+            default = 30;
+            description = "Days of quiet before sending a synthetic relay heartbeat (0 disables).";
+          };
         };
       };
 
@@ -146,6 +151,8 @@ _: {
               "%d/webhook-secret"
               "--state-file"
               "/var/lib/paperless-hermes-digest/state.json"
+              "--heartbeat-days"
+              (toString cfg.webhookDigest.heartbeatDays)
             ];
           };
         };

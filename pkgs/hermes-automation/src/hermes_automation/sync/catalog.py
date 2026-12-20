@@ -22,6 +22,7 @@ KNOWN_CRON_SCRIPTS = frozenset(
         "hermes-hygiene-watch.py",
         "morning-context.py",
         "public-tls-watch.py",
+        "redteam-audit-watch.py",
         "upstream-releases-check.py",
         "wiki-garden-check.py",
         "worker-disk-watch.py",

@@ -538,6 +538,7 @@ def inspect_local_host(
         "cleaned_targets": cleaned,
         "pruned_worktrees": pruned,
         "pruned_kanban_workspaces": pruned_kanban,
+        **_remote_disk_probe._collect_load_metrics(active_ps),
     }
 
 
@@ -595,6 +596,7 @@ def evaluate_and_format(
     warn_worktrees_gib: float = 40.0,
     warn_kanban_gib: float = 15.0,
     growth_warn_gib: float = 30.0,
+    warn_load_factor: float = 1.5,
 ) -> str:
     prev_state, _ = load_json_state(state_path)
     prev_used = (prev_state or {}).get("used_gib") or {}
@@ -668,6 +670,17 @@ def evaluate_and_format(
                 f"auto-pruned {len(pruned_kb)} terminal/orphaned Kanban workspace(s) ({round(pruned_kb_gib, 1)} GiB)"
             )
 
+        cpu_count = int(rep.get("cpu_count") or 0)
+        load_5m = float(rep.get("load_5m") or 0.0)
+        ci_jobs = int(rep.get("ci_jobs") or 0)
+        build_procs = int(rep.get("build_procs") or 0)
+        if cpu_count > 0 and load_5m > cpu_count * warn_load_factor:
+            if severity == "OK":
+                severity = "WARN"
+            host_flags.append(
+                f"high load ({load_5m:.1f} 5m on {cpu_count} CPUs, ci_jobs={ci_jobs}, build_procs={build_procs})"
+            )
+
         if host_flags:
             alerts.append(f"- **{host}**: " + "; ".join(host_flags))
 
@@ -711,6 +724,11 @@ def evaluate_and_format(
         if rep.get("extras_gib"):
             ext = ", ".join(f"{k}={v} GiB" for k, v in sorted(rep["extras_gib"].items()))
             lines.append(f"- Caches: {ext}")
+        if int(rep.get("cpu_count") or 0) > 0:
+            lines.append(
+                f"- Load: {rep.get('load_1m', 0.0)}/{rep.get('load_5m', 0.0)}/{rep.get('load_15m', 0.0)} "
+                f"on {rep['cpu_count']} CPUs (ci_jobs={rep.get('ci_jobs', 0)}, build_procs={rep.get('build_procs', 0)})"
+            )
         lines.append("")
     return "\n".join(lines).strip()
 
@@ -765,6 +783,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         warn_worktrees_gib=env_float("HERMES_WORKTREES_WARN_GIB", 40.0),
         warn_kanban_gib=env_float("HERMES_KANBAN_WORKSPACES_WARN_GIB", 15.0),
         growth_warn_gib=env_float("HERMES_DISK_GROWTH_WARN_GIB", 30.0),
+        warn_load_factor=env_float("HERMES_WORKER_LOAD_FACTOR", 1.5),
     )
     print(out)
     return 0

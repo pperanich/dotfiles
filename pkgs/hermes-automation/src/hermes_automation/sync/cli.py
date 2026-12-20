@@ -10,7 +10,14 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from hermes_automation.approvals_digest import build_approvals_digest, format_approvals_digest
-from hermes_automation.config import HermesPaths
+from hermes_automation.config import HermesPaths, env_csv, env_int
+from hermes_automation.jobs.redteam_audit_watch import (
+    DEFAULT_LOC_THRESHOLD,
+    DEFAULT_PR_THRESHOLD,
+    DEFAULT_REDTEAM_REPOS,
+    run_redteam_check,
+)
+from hermes_automation.scorecard import collect_hermes_scorecard, format_hermes_scorecard
 from hermes_automation.sync.catalog import CatalogValidationError, load_catalog
 from hermes_automation.sync.reconciler import SyncError, reconcile
 
@@ -81,6 +88,35 @@ def _build_parser() -> argparse.ArgumentParser:
     ad.add_argument("--wiki-dir", type=Path, default=None, help="Override Hermes wiki dir.")
     ad.add_argument("--json", action="store_true", help="Emit JSON output instead of Markdown.")
     ad.add_argument("--no-wiki", action="store_true", help="Skip scanning wiki/review/.")
+
+    rt = sub.add_parser(
+        "redteam-check",
+        help="Check merged PR and LOC watermarks and propose read-only red-team audit cards.",
+    )
+    rt.add_argument("--dry-run", action="store_true", help="Report triggers without creating cards.")
+    rt.add_argument("--state-root", type=Path, default=None, help="Override Hermes root state dir.")
+    rt.add_argument(
+        "--pr-threshold",
+        type=int,
+        default=None,
+        help="Merged PR threshold since last audit (default 6).",
+    )
+    rt.add_argument(
+        "--loc-threshold",
+        type=int,
+        default=None,
+        help="Changed LOC threshold since last audit (default 5000).",
+    )
+    rt.add_argument("--repos", default=None, help="Comma-separated owner/repo list.")
+
+    sc = sub.add_parser(
+        "scorecard",
+        help="Print the zero-token Weekly Hermes Self-Scorecard.",
+    )
+    sc.add_argument("--days", type=int, default=7, help="Lookback window in days (default 7).")
+    sc.add_argument("--state-root", type=Path, default=None, help="Override Hermes root state dir.")
+    sc.add_argument("--user-home", type=Path, default=None, help="Override Hermes user home dir.")
+    sc.add_argument("--json", action="store_true", help="Emit JSON output instead of Markdown.")
     return parser
 
 
@@ -178,6 +214,46 @@ def _cmd_approvals_digest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_redteam_check(args: argparse.Namespace) -> int:
+    paths = HermesPaths.from_env()
+    repos = (
+        [r.strip() for r in args.repos.split(",") if r.strip()]
+        if args.repos
+        else env_csv("HERMES_REDTEAM_REPOS", DEFAULT_REDTEAM_REPOS)
+    )
+    out = run_redteam_check(
+        repos=repos,
+        state_path=paths.state_file("redteam-audit-watch.json"),
+        state_root=args.state_root or paths.state_root,
+        pr_threshold=args.pr_threshold
+        if args.pr_threshold is not None
+        else env_int("HERMES_REDTEAM_PR_THRESHOLD", DEFAULT_PR_THRESHOLD),
+        loc_threshold=args.loc_threshold
+        if args.loc_threshold is not None
+        else env_int("HERMES_REDTEAM_LOC_THRESHOLD", DEFAULT_LOC_THRESHOLD),
+        dry_run=args.dry_run,
+    )
+    if out:
+        print(out)
+    else:
+        print("No repositories crossed red-team audit thresholds.")
+    return 0
+
+
+def _cmd_scorecard(args: argparse.Namespace) -> int:
+    paths = HermesPaths.from_env()
+    data = collect_hermes_scorecard(
+        args.state_root or paths.state_root,
+        args.user_home or paths.user_home,
+        days=args.days,
+    )
+    if args.json:
+        print(json.dumps(data, indent=2, sort_keys=True))
+    else:
+        print(format_hermes_scorecard(data))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
@@ -187,6 +263,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_list(args.catalog, args.profile)
         if args.command == "approvals-digest":
             return _cmd_approvals_digest(args)
+        if args.command == "redteam-check":
+            return _cmd_redteam_check(args)
+        if args.command == "scorecard":
+            return _cmd_scorecard(args)
         return _cmd_sync(args)
     except (CatalogValidationError, SyncError, OSError) as exc:
         sys.stderr.write(f"error: {exc}\n")

@@ -39,6 +39,7 @@ in
     honcho
     giteaRunner
     backup
+    hermesHostProbes
   ]);
 
   # Stationary desktop: accept hardened key-only SSH (and Rex over SSH).
@@ -185,6 +186,7 @@ in
             "${pkgs.hermes-automation}/share/hermes-scripts/upstream-releases-check.py";
           "public-tls-watch.py" = "${pkgs.hermes-automation}/share/hermes-scripts/public-tls-watch.py";
           "approvals-digest.py" = "${pkgs.hermes-automation}/share/hermes-scripts/approvals-digest.py";
+          "redteam-audit-watch.py" = "${pkgs.hermes-automation}/share/hermes-scripts/redteam-audit-watch.py";
         };
         gardener."wiki-garden-check.py" =
           "${pkgs.hermes-automation}/share/hermes-scripts/wiki-garden-check.py";
@@ -345,6 +347,45 @@ in
         RUST_MIN_STACK = "16777216";
       };
       sccacheWebdav.enable = true;
+    };
+
+    hermesHostProbes = {
+      backupAudit = {
+        enable = true;
+        units = [
+          "system/org.nixos.restic-gdrive"
+          "system/org.nixos.honcho-backup"
+        ];
+        statusFiles = [ "/var/log/restic-gdrive.status:30" ];
+        freshGlobs = [
+          "/var/backups/honcho:honcho.sql.zst:26"
+          "/var/backups/sqlite:hermes.sqlite3:30"
+        ];
+        diskPaths = [ "/" ];
+        targetUrl = "http://127.0.0.1:${toString config.my.hermesCoordinator.webhook.port}/p/ops/webhooks/backup-audit";
+        secretSecret = "hermes/webhook-backup-audit-secret";
+      };
+      bootVerify = {
+        enable = true;
+        launchdDomains = [ "gui/502" ];
+        launchdServices = [
+          "gui/502/org.nixos.hermes-colima"
+          "gui/502/ai.hermes.gateway"
+          "gui/502/org.nixos.hermes-rex"
+          "gui/502/org.nixos.hermes-qmd"
+          "system/org.nixos.honcho"
+          "system/com.feedme.colima"
+          "system/com.feedme.gitea-runner"
+          "system/com.feedme.tart-ios-gui"
+        ];
+        httpUrls = [
+          "http://127.0.0.1:${toString config.my.honcho.port}/health"
+          "http://127.0.0.1:${toString config.my.hermesCoordinator.qmd.port}/health"
+          "https://argocd.feedme.kitchen"
+        ];
+        targetUrl = "http://127.0.0.1:${toString config.my.hermesCoordinator.webhook.port}/p/ops/webhooks/backup-audit";
+        secretSecret = "hermes/webhook-backup-audit-secret";
+      };
     };
 
     backup.googleDrive = {

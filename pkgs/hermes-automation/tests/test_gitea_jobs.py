@@ -920,3 +920,105 @@ def test_gitea_ci_watch_reconciles_tracks_urls_and_commits_without_title_false_p
     assert "t_11111111" not in out2
     assert "t_33333333" not in out2
     assert "t_55555555" not in out2
+
+
+def test_redteam_audit_watch_bootstrap_pr_and_loc_triggers(tmp_path: Path) -> None:
+    from hermes_automation.jobs import redteam_audit_watch as redteam
+
+    state_path = tmp_path / "state" / "redteam-audit-watch.json"
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_runner(board: str, args: list[str]) -> tuple[bool, str]:
+        calls.append((board, list(args)))
+        return True, "ok"
+
+    base_prs = [
+        {"number": 1, "title": "Init", "merged_at": 100.0, "additions": 100, "deletions": 20},
+    ]
+    # Bootstrap run records watermark silently.
+    out0 = redteam.run_redteam_check(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: base_prs,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=fake_runner,
+        now_ts=1000.0,
+    )
+    assert out0 == ""
+    assert calls == []
+
+    # 2 small merged PRs below threshold stay quiet.
+    small_prs = [
+        *base_prs,
+        {"number": 2, "title": "A", "merged_at": 1100.0, "additions": 100, "deletions": 10},
+        {"number": 3, "title": "B", "merged_at": 1200.0, "additions": 50, "deletions": 5},
+    ]
+    out1 = redteam.run_redteam_check(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        state_root=tmp_path,
+        pr_threshold=6,
+        loc_threshold=5000,
+        fetcher=lambda _r: small_prs,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=fake_runner,
+        now_ts=1300.0,
+    )
+    assert out1 == ""
+    assert calls == []
+
+    # Large LOC PR triggers dry-run without mutating state or opening card.
+    big_prs = [
+        *small_prs,
+        {"number": 4, "title": "Big refactor", "merged_at": 1400.0, "additions": 4000, "deletions": 1200},
+    ]
+    out_dry = redteam.run_redteam_check(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        state_root=tmp_path,
+        pr_threshold=6,
+        loc_threshold=5000,
+        dry_run=True,
+        fetcher=lambda _r: big_prs,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=fake_runner,
+        now_ts=1500.0,
+    )
+    assert "dry-run" in out_dry
+    assert calls == []
+
+    # Real run opens a triage card with idempotency key and advances watermark.
+    out_fire = redteam.run_redteam_check(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        state_root=tmp_path,
+        pr_threshold=6,
+        loc_threshold=5000,
+        fetcher=lambda _r: big_prs,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=fake_runner,
+        now_ts=1600.0,
+    )
+    assert "opened in `[ferro]` triage" in out_fire
+    assert len(calls) == 1
+    board, cmd = calls[0]
+    assert board == "ferro"
+    assert "--triage" in cmd
+    assert "redteam-pperanich-ferro-4" in cmd
+
+    # Repeat run stays silent (watermark advanced).
+    calls.clear()
+    out_after = redteam.run_redteam_check(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        state_root=tmp_path,
+        pr_threshold=6,
+        loc_threshold=5000,
+        fetcher=lambda _r: big_prs,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=fake_runner,
+        now_ts=1700.0,
+    )
+    assert out_after == ""
+    assert calls == []

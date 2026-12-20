@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +15,31 @@ from typing import Any
 GIB = 1024**3
 MARKER = "__DISK_JSON__"
 _IGNORED_MTIME_DIRS = frozenset({"node_modules", ".build", "DerivedData"})
+_CI_RUNNER_RE = re.compile(r"\b(?:act_runner|gitea-runner)\b")
+_BUILD_PROC_RE = re.compile(r"\b(?:cargo|rustc|swiftc|xcodebuild|vitest|pytest)\b")
+
+
+def _collect_load_metrics(active_ps_blob: str) -> dict[str, Any]:
+    try:
+        l1, l5, l15 = os.getloadavg()
+    except (OSError, AttributeError):
+        l1 = l5 = l15 = 0.0
+    cpu_count = os.cpu_count() or 1
+    ci_jobs = 0
+    build_procs = 0
+    for line in active_ps_blob.splitlines():
+        if _CI_RUNNER_RE.search(line):
+            ci_jobs += 1
+        if _BUILD_PROC_RE.search(line):
+            build_procs += 1
+    return {
+        "load_1m": round(float(l1), 2),
+        "load_5m": round(float(l5), 2),
+        "load_15m": round(float(l15), 2),
+        "cpu_count": int(cpu_count),
+        "ci_jobs": ci_jobs,
+        "build_procs": build_procs,
+    }
 
 
 def _is_target_dir_name(name: str) -> bool:
@@ -306,6 +333,7 @@ def run_probe(
         "extras_gib": extras,
         "cleaned_targets": cleaned,
         "pruned_worktrees": pruned,
+        **_collect_load_metrics(active_ps_blob or ""),
     }
 
 

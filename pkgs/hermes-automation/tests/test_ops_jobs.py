@@ -701,3 +701,119 @@ def test_hermes_hygiene_watch_doctor_checks(tmp_path: Path) -> None:
     assert "s_done" not in out
     assert "Stuck cron deliveries" in out
     assert "1 undelivered row(s)" in out
+
+
+def test_worker_disk_watch_load_contention_warning(tmp_path: Path) -> None:
+    metrics = _remote_disk_probe._collect_load_metrics(
+        "100 /usr/bin/act_runner daemon\n101 cargo build --release\n102 rustc foo.rs\n"
+    )
+    assert metrics["ci_jobs"] == 1
+    assert metrics["build_procs"] == 2
+    assert metrics["cpu_count"] >= 1
+
+    state_path = tmp_path / "disk.json"
+    out = disk_watch.evaluate_and_format(
+        [
+            {
+                "host": "pp-wsl1",
+                "used_pct": 30.0,
+                "used_gib": 100.0,
+                "avail_gib": 400.0,
+                "total_gib": 500.0,
+                "worktrees_gib": 2.0,
+                "worktrees": [],
+                "extras_gib": {},
+                "cleaned_targets": [],
+                "load_1m": 16.0,
+                "load_5m": 14.5,
+                "load_15m": 10.2,
+                "cpu_count": 8,
+                "ci_jobs": 6,
+                "build_procs": 12,
+            }
+        ],
+        state_path,
+        warn_load_factor=1.5,
+    )
+    assert "WARN" in out
+    assert "high load (14.5 5m on 8 CPUs, ci_jobs=6, build_procs=12)" in out
+
+
+def test_scorecard_and_weekly_digest_integration(tmp_path: Path) -> None:
+    from hermes_automation import scorecard
+    from hermes_automation.jobs import gitea_weekly_digest as weekly
+
+    now = 2_000_000_000.0
+    user_home = tmp_path / "home"
+    state_root = user_home / ".hermes"
+    state_root.mkdir(parents=True)
+    logs_dir = user_home / "logs"
+    logs_dir.mkdir(parents=True)
+    (logs_dir / "gateway.stderr.log").write_text(
+        "2033-05-18T00:00:00Z Job is already being fired by the scheduler; not run again\n"
+        "old line Job is already being fired by the scheduler; not run again\n",
+        encoding="utf-8",
+    )
+
+    kdb = state_root / "kanban.db"
+    conn = sqlite3.connect(kdb)
+    try:
+        conn.execute("CREATE TABLE tasks (id TEXT, status TEXT, completed_at REAL)")
+        conn.execute("CREATE TABLE task_events (task_id TEXT, kind TEXT, created_at REAL)")
+        conn.execute("INSERT INTO tasks VALUES ('t1', 'done', ?)", (now - 3600,))
+        conn.execute("INSERT INTO tasks VALUES ('t2', 'blocked', NULL)")
+        conn.execute("INSERT INTO tasks VALUES ('t3', 'review', NULL)")
+        conn.executemany(
+            "INSERT INTO task_events VALUES (?, ?, ?)",
+            [
+                ("t1", "spawned", now - 7200),
+                ("t1", "completed", now - 3600),
+                ("t2", "spawned", now - 7200),
+                ("t2", "crashed", now - 3600),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    prof_dir = state_root / "profiles" / "ops"
+    prof_dir.mkdir(parents=True)
+    sdb = sqlite3.connect(prof_dir / "state.db")
+    try:
+        sdb.execute(
+            "CREATE TABLE sessions (model TEXT, input_tokens INT, output_tokens INT, "
+            "cache_read_tokens INT, started_at REAL, last_activity_at REAL)"
+        )
+        sdb.execute(
+            "INSERT INTO sessions VALUES ('claude-sonnet-4', 1000, 200, 5000, ?, ?)", (now - 100, now)
+        )
+        sdb.execute("INSERT INTO sessions VALUES ('gpt-6.2-sol', 3000, 400, 9000, ?, ?)", (now - 100, now))
+        sdb.commit()
+    finally:
+        sdb.close()
+
+    mem_dir = prof_dir / "pending" / "memory"
+    mem_dir.mkdir(parents=True)
+    (mem_dir / "m1.json").write_text(json.dumps({"id": "m1", "summary": "Rule 1"}), encoding="utf-8")
+
+    sc = scorecard.collect_hermes_scorecard(state_root, user_home, days=7, now_ts=now)
+    assert sc["kanban"]["done_in_window"] == 1
+    assert sc["kanban"]["blocked"] == 1
+    assert sc["kanban"]["review"] == 1
+    assert sc["kanban"]["crash_rate_pct"] == 50.0
+    assert sc["tokens"]["by_family"]["claude"]["input"] == 1000
+    assert sc["tokens"]["by_family"]["codex"]["input"] == 3000
+    assert sc["approvals"]["raw_memory"] == 1
+    assert sc["webhook_drops"]["total"] == 2
+
+    out = weekly.summarize_weekly(
+        ["pperanich/ferro"],
+        fetcher=lambda _r: {"closed_prs": [], "open_prs": [], "open_issues": []},
+        now_ts=now,
+        state_root=state_root,
+        user_home=user_home,
+    )
+    assert "### Weekly Hermes Self-Scorecard (last 7d)" in out
+    assert "50.0% failure rate" in out
+    assert "Webhook drops" in out
+    assert "\u2014" not in out

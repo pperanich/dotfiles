@@ -16,6 +16,7 @@ gitea-weekly-digest = "hermes_automation.jobs.gitea_weekly_digest:main"
 hermes-hygiene-watch = "hermes_automation.jobs.hermes_hygiene_watch:main"
 morning-context = "hermes_automation.jobs.morning_context:main"
 public-tls-watch = "hermes_automation.jobs.public_tls_watch:main"
+redteam-audit-watch = "hermes_automation.jobs.redteam_audit_watch:main"
 upstream-releases-check = "hermes_automation.jobs.upstream_releases:main"
 wiki-garden-check = "hermes_automation.jobs.wiki_garden_check:main"
 worker-disk-watch = "hermes_automation.jobs.worker_disk_watch:main"
@@ -30,6 +31,7 @@ cron-scripts = [
   "hermes-hygiene-watch",
   "morning-context",
   "public-tls-watch",
+  "redteam-audit-watch",
   "upstream-releases-check",
   "wiki-garden-check",
   "worker-disk-watch",

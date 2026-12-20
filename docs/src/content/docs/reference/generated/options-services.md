@@ -3732,7 +3732,6 @@ Send a weekly all-clear webhook even when all checks pass (dead-man proof).
 
 - **Type**: `boolean`
 - **Default**: `true`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 #### `my.hermesHostProbes.backupAudit.diskPaths`
@@ -3740,7 +3739,6 @@ Send a weekly all-clear webhook even when all checks pass (dead-man proof).
 Mount paths checked for disk headroom during backup audits.
 
 - **Type**: `list of string`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 **Default:**
@@ -3758,7 +3756,6 @@ Whether to enable scheduled backup freshness and disk audit pushing signed webho
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 #### `my.hermesHostProbes.backupAudit.freshGlobs`
@@ -3767,7 +3764,6 @@ Backup dump globs (`dir:pattern:max_hours`) checked for non-empty freshness.
 
 - **Type**: `list of string`
 - **Default**: `[ ]`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 **Example:**
@@ -3784,7 +3780,6 @@ Host label reported in backup audit webhook payloads.
 
 - **Type**: `string`
 - **Default**: `"docs-eval"`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 #### `my.hermesHostProbes.backupAudit.maxUnitAgeHours`
@@ -3793,7 +3788,6 @@ Maximum allowed age in hours since each backup unit last exited cleanly.
 
 - **Type**: `positive integer, meaning >0`
 - **Default**: `30`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 #### `my.hermesHostProbes.backupAudit.onCalendar`
@@ -3811,7 +3805,42 @@ SOPS secret key holding the shared HMAC webhook secret.
 
 - **Type**: `null or string`
 - **Default**: `null`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.startHour`
+
+Local hour of day for the weekly backup audit LaunchDaemon.
+
+- **Type**: `integer between 0 and 23 (both inclusive)`
+- **Default**: `8`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.startMinute`
+
+Minute of hour for the weekly backup audit LaunchDaemon.
+
+- **Type**: `integer between 0 and 59 (both inclusive)`
+- **Default**: `30`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.startWeekday`
+
+Weekday (0=Sunday) for the weekly backup audit LaunchDaemon.
+
+- **Type**: `integer between 0 and 7 (both inclusive)`
+- **Default**: `0`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.backupAudit.statusFiles`
+
+Backup status file specs (`path:max_hours`) checked for exit_code=0 and freshness.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 #### `my.hermesHostProbes.backupAudit.targetUrl`
@@ -3820,7 +3849,6 @@ Hermes webhook URL receiving signed backup audit payloads.
 
 - **Type**: `null or string`
 - **Default**: `null`
-- **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 #### `my.hermesHostProbes.backupAudit.units`
@@ -3829,7 +3857,115 @@ Backup systemd service units checked for recent success.
 
 - **Type**: `list of string`
 - **Default**: `[ ]`
-- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.alwaysSend`
+
+Send a verification webhook even when all post-reboot checks pass.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.delaySeconds`
+
+Minimum host uptime seconds before running checks after a reboot.
+
+- **Type**: `unsigned integer, meaning >=0`
+- **Default**: `90`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.enable`
+
+Whether to enable post-reboot launchd domain, service, and HTTP health verification webhook.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.hostLabel`
+
+Host label reported in post-reboot verification webhook payloads.
+
+- **Type**: `string`
+- **Default**: `config.networking.hostName`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.httpUrls`
+
+Local or proxy HTTP(S) endpoints checked for non-5xx reachability.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.launchdDomains`
+
+Launchd domains (for example `gui/502`) that must be loaded.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.launchdServices`
+
+Launchd service specs checked for running or clean exit state.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.outputFile`
+
+Optional path where the latest JSON verification receipt is written.
+
+- **Type**: `null or string`
+- **Default**: `"/var/log/hermes-boot-verify.json"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.retries`
+
+Maximum verification attempts while slow services finish starting.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `3`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.retryIntervalSeconds`
+
+Seconds to wait between failing verification attempts.
+
+- **Type**: `unsigned integer, meaning >=0`
+- **Default**: `20`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.secretSecret`
+
+SOPS secret key holding the shared HMAC webhook secret.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.bootVerify.targetUrl`
+
+Hermes webhook URL receiving signed post-reboot verification payloads.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
 #### `my.hermesHostProbes.glitchtipWatch.apiTokenSecret`
@@ -3857,6 +3993,15 @@ Loopback HTTP URL of the GlitchTip web container.
 
 - **Type**: `string`
 - **Default**: `"http://127.0.0.1:8180"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-host-probes.nix`
+
+#### `my.hermesHostProbes.glitchtipWatch.heartbeatDays`
+
+Days of quiet before sending a synthetic relay heartbeat (0 disables).
+
+- **Type**: `unsigned integer, meaning >=0`
+- **Default**: `30`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-host-probes.nix`
 
@@ -4982,6 +5127,15 @@ Whether to enable scheduled signed webhook digest of newly added Paperless docum
 - **Type**: `boolean`
 - **Default**: `false`
 - **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/paperless.nix`
+
+#### `my.paperless.webhookDigest.heartbeatDays`
+
+Days of quiet before sending a synthetic relay heartbeat (0 disables).
+
+- **Type**: `unsigned integer, meaning >=0`
+- **Default**: `30`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/paperless.nix`
 

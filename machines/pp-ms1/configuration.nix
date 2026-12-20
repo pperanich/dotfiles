@@ -370,13 +370,13 @@ in
         launchdDomains = [ "gui/502" ];
         launchdServices = [
           "gui/502/org.nixos.hermes-colima"
-          "gui/502/ai.hermes.gateway"
+          "system/ai.hermes.gateway"
           "gui/502/org.nixos.hermes-rex"
-          "gui/502/org.nixos.hermes-qmd"
+          "system/org.nixos.hermes-qmd"
           "system/org.nixos.honcho"
-          "system/com.feedme.colima"
-          "system/com.feedme.gitea-runner"
-          "system/com.feedme.tart-ios-gui"
+          "user/501/com.feedme.colima"
+          "user/501/com.feedme.gitea-runner"
+          "user/501/com.feedme.tart-ios-gui"
         ];
         httpUrls = [
           "http://127.0.0.1:${toString config.my.honcho.port}/health"

@@ -3333,6 +3333,15 @@ SOPS key holding the workspace-scoped Honcho bearer JWT.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.logMaxMiB`
+
+Maximum size in MiB for Hermes daemon logs before daily in-place trimming.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `50`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.model`
 
 Model ID for the ChatGPT subscription.
@@ -3517,6 +3526,24 @@ Run a persistent Rex server under the Hermes user for local coding sessions.
 
 - **Type**: `boolean`
 - **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.rex.logLevel`
+
+Minimum log level passed to `rex server run`.
+
+- **Type**: `one of "debug", "info", "warn", "error"`
+- **Default**: `"warn"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.rex.logMaxSize`
+
+Passed to `rex server run --log-max-size`; null disables Rex's self-truncation.
+
+- **Type**: `null or string`
+- **Default**: `"50MiB"`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 

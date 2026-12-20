@@ -458,6 +458,12 @@ in
           "run"
           "--state-dir"
           "${cfg.stateDir}/.local/state/rex"
+          "--log-level"
+          cfg.rex.logLevel
+        ]
+        ++ lib.optionals (cfg.rex.logMaxSize != null) [
+          "--log-max-size"
+          cfg.rex.logMaxSize
         ]
         ++ lib.optionals (cfg.rex.tailnetPort != null) [
           "--extra-listen"
@@ -466,6 +472,36 @@ in
           "--tailscaled-socket"
           "/var/run/tailscaled.socket"
         ];
+
+        hermesLogTrim = pkgs.writeShellScript "hermes-log-trim" ''
+          set -euo pipefail
+          exec ${pkgs.python3}/bin/python3 - ${lib.escapeShellArg logDir} ${toString cfg.logMaxMiB} <<'PYEOF'
+          import os, pathlib, sys, tempfile
+          log_dir = pathlib.Path(sys.argv[1])
+          max_bytes = int(sys.argv[2]) * 1024 * 1024
+          tail_bytes = 2 * 1024 * 1024
+          for p in sorted(log_dir.glob("*.log")):
+              if p.is_symlink() or not p.is_file():
+                  continue
+              size = p.stat().st_size
+              if size <= max_bytes:
+                  continue
+              with open(p, "rb") as rf:
+                  rf.seek(max(0, size - tail_bytes))
+                  tail = rf.read()
+              fd, tmp = tempfile.mkstemp(dir=log_dir, prefix=f".{p.name}.")
+              try:
+                  with os.fdopen(fd, "wb") as wf:
+                      wf.write(tail)
+                  os.chmod(tmp, 0o644)
+                  os.replace(tmp, f"{p}.1")
+              finally:
+                  if os.path.exists(tmp):
+                      os.unlink(tmp)
+              with open(p, "r+b") as wf:
+                  wf.truncate(0)
+          PYEOF
+        '';
 
         hermesRexLaunch = pkgs.writeShellScript "hermes-rex-launch" (
           ''
@@ -1067,6 +1103,11 @@ in
               description = "Disk size in GiB for Hermes's isolated Colima VM.";
             };
           };
+          logMaxMiB = mkOption {
+            type = types.ints.positive;
+            default = 50;
+            description = "Maximum size in MiB for Hermes daemon logs before daily in-place trimming.";
+          };
           rex = {
             enable = lib.mkOption {
               type = types.bool;
@@ -1077,6 +1118,21 @@ in
               type = types.nullOr types.port;
               default = null;
               description = "Optional tailnet TCP port for remote attach via Tailscale WhoIs (admits peers permitted by Headscale ACLs).";
+            };
+            logLevel = mkOption {
+              type = types.enum [
+                "debug"
+                "info"
+                "warn"
+                "error"
+              ];
+              default = "warn";
+              description = "Minimum log level passed to `rex server run`.";
+            };
+            logMaxSize = mkOption {
+              type = types.nullOr types.str;
+              default = "50MiB";
+              description = "Passed to `rex server run --log-max-size`; null disables Rex's self-truncation.";
             };
           };
           pf = {
@@ -1598,6 +1654,26 @@ in
             (lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
               my.backup.sqliteDatabases.hermes = "${hermesHome}/state.db";
             })
+            {
+              launchd.daemons.hermes-log-trim = {
+                command = "${hermesLogTrim}";
+                serviceConfig = {
+                  Label = "org.nixos.hermes-log-trim";
+                  UserName = cfg.user;
+                  GroupName = cfg.group;
+                  WorkingDirectory = logDir;
+                  StartCalendarInterval = [
+                    {
+                      Hour = 3;
+                      Minute = 30;
+                    }
+                  ];
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/log-trim.stdout.log";
+                  StandardErrorPath = "${logDir}/log-trim.stderr.log";
+                };
+              };
+            }
           ]
         );
       };

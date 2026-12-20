@@ -22,12 +22,14 @@ from hermes_automation.disk import (
     disk_usage_snapshot,
     find_regenerable_build_dirs,
     repo_origin_slug,
+    target_dir_owner_stem,
     worktree_git_info,
     worktree_head_sha,
     worktree_latest_mtime,
     worktree_parent_repo,
 )
 from hermes_automation.gitea import GiteaClient, GiteaError
+from hermes_automation.hermes_store import query_all_kanban_task_statuses
 from hermes_automation.rex import (
     RexError,
     active_sessions_blob,
@@ -68,9 +70,12 @@ def clean_idle_worktree_targets(
     for wt in sorted(worktrees_dir.iterdir()):
         if not wt.is_dir():
             continue
+        stem = target_dir_owner_stem(wt.name)
         if wt.name in active_rex_blob or str(wt) in active_rex_blob:
             continue
         if wt.name in active_ps_blob or str(wt) in active_ps_blob:
+            continue
+        if stem and (stem in active_rex_blob or stem in active_ps_blob):
             continue
         mtime = worktree_latest_mtime(wt)
         if mtime <= 0 or mtime > cutoff:
@@ -249,6 +254,186 @@ def prune_merged_worktrees(
     return pruned
 
 
+def _discover_kanban_workspace_roots(state_root: Path) -> list[tuple[str, Path]]:
+    roots: list[tuple[str, Path]] = []
+    default_ws = state_root / "kanban" / "workspaces"
+    if default_ws.is_dir():
+        roots.append(("default", default_ws))
+    boards_dir = state_root / "kanban" / "boards"
+    if boards_dir.is_dir():
+        for board in sorted(boards_dir.iterdir()):
+            ws_dir = board / "workspaces"
+            if board.is_dir() and ws_dir.is_dir():
+                roots.append((board.name, ws_dir))
+    return roots
+
+
+def _checkout_is_safe_to_remove(
+    checkout: Path,
+    *,
+    merged_shas_fetcher: Callable[[str], set[str]],
+    merged_sha_cache: dict[str, set[str]],
+    fetched_parents: set[Path],
+    fetch_origin: bool,
+) -> tuple[bool, Path | None]:
+    """Return ``(safe, linked_parent_repo)`` for a git checkout inside a Kanban workspace."""
+    if not (checkout / ".git").exists():
+        return True, None
+    parent = worktree_parent_repo(checkout)
+    if not _is_worktree_clean(checkout):
+        return False, parent
+    head_sha = worktree_head_sha(checkout)
+    if not head_sha:
+        return False, parent
+    ref_repo = parent if parent is not None else checkout
+    if fetch_origin and ref_repo not in fetched_parents:
+        fetched_parents.add(ref_repo)
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["git", "-C", str(ref_repo), "fetch", "--prune", "origin", "main"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+    if _is_ancestor_of_origin_main(ref_repo, head_sha):
+        return True, parent
+    slug = repo_origin_slug(ref_repo)
+    if slug:
+        if slug not in merged_sha_cache:
+            merged_sha_cache[slug] = {s.lower() for s in merged_shas_fetcher(slug)}
+        if head_sha.lower() in merged_sha_cache[slug]:
+            return True, parent
+    return False, parent
+
+
+def clean_kanban_workspaces(
+    state_root: Path,
+    auto_clean_days: float,
+    min_prune_hours: float,
+    active_rex_blob: str,
+    active_ps_blob: str,
+    *,
+    now_ts: float | None = None,
+    merged_shas_fetcher: Callable[[str], set[str]] | None = None,
+    fetch_origin: bool = True,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float]:
+    """Clean Kanban workspace build dirs and remove safe terminal/orphaned workspaces."""
+    roots = _discover_kanban_workspace_roots(state_root)
+    if not roots:
+        return [], [], 0.0
+    now = time.time() if now_ts is None else now_ts
+    target_cutoff = now - (auto_clean_days * 86400.0)
+    prune_cutoff = now - (min_prune_hours * 3600.0)
+    statuses = query_all_kanban_task_statuses(state_root)
+    fetcher = merged_shas_fetcher or _fetch_merged_pr_head_shas
+    merged_sha_cache: dict[str, set[str]] = {}
+    fetched_parents: set[Path] = set()
+
+    cleaned_targets: list[dict[str, Any]] = []
+    pruned_workspaces: list[dict[str, Any]] = []
+    remaining_bytes = 0
+
+    for board_name, ws_root in roots:
+        for ws in sorted(ws_root.iterdir()):
+            if not ws.is_dir() or ws.is_symlink():
+                continue
+            if ws.name in active_rex_blob or str(ws) in active_rex_blob:
+                remaining_bytes += dir_size_bytes(ws)
+                continue
+            if ws.name in active_ps_blob or str(ws) in active_ps_blob:
+                remaining_bytes += dir_size_bytes(ws)
+                continue
+            status = statuses.get((board_name, ws.name))
+            mtime = worktree_latest_mtime(ws)
+            is_terminal = status in {"done", "archived"} or status is None
+            if (
+                is_terminal
+                and min_prune_hours >= 0
+                and (min_prune_hours == 0 or (mtime > 0 and mtime <= prune_cutoff))
+            ):
+                checkouts = [
+                    c
+                    for c in (ws, ws / "checkout")
+                    if c.is_dir() and not c.is_symlink() and (c / ".git").exists()
+                ]
+                safe = True
+                linked_checkouts: list[tuple[Path, Path]] = []
+                for checkout in checkouts:
+                    ok, parent = _checkout_is_safe_to_remove(
+                        checkout,
+                        merged_shas_fetcher=fetcher,
+                        merged_sha_cache=merged_sha_cache,
+                        fetched_parents=fetched_parents,
+                        fetch_origin=fetch_origin,
+                    )
+                    if not ok:
+                        safe = False
+                        break
+                    if parent is not None:
+                        linked_checkouts.append((parent, checkout))
+                if safe:
+                    size_b = dir_size_bytes(ws)
+                    removed_ok = True
+                    for parent, checkout in linked_checkouts:
+                        try:
+                            rm_proc = subprocess.run(
+                                ["git", "-C", str(parent), "worktree", "remove", str(checkout)],
+                                capture_output=True,
+                                text=True,
+                                timeout=30,
+                                check=False,
+                            )
+                        except (OSError, subprocess.SubprocessError):
+                            removed_ok = False
+                            break
+                        if rm_proc.returncode != 0:
+                            removed_ok = False
+                            break
+                        with contextlib.suppress(OSError, subprocess.SubprocessError):
+                            subprocess.run(
+                                ["git", "-C", str(parent), "worktree", "prune"],
+                                capture_output=True,
+                                text=True,
+                                timeout=15,
+                                check=False,
+                            )
+                    if removed_ok:
+                        if ws.exists():
+                            try:
+                                shutil.rmtree(ws)
+                            except OSError:
+                                removed_ok = False
+                        if removed_ok:
+                            pruned_workspaces.append(
+                                {
+                                    "board": board_name,
+                                    "workspace": ws.name,
+                                    "status": status or "orphaned",
+                                    "path": str(ws),
+                                    "reclaimed_gib": round(size_b / GIB, 2),
+                                }
+                            )
+                            continue
+            if auto_clean_days > 0 and mtime > 0 and mtime <= target_cutoff:
+                for build_dir in find_regenerable_build_dirs(ws):
+                    size_b = dir_size_bytes(build_dir)
+                    try:
+                        shutil.rmtree(build_dir)
+                        cleaned_targets.append(
+                            {
+                                "worktree": f"kanban/{board_name}/{ws.name}",
+                                "path": str(build_dir),
+                                "reclaimed_gib": round(size_b / GIB, 2),
+                            }
+                        )
+                    except OSError:
+                        continue
+            remaining_bytes += dir_size_bytes(ws)
+
+    return cleaned_targets, pruned_workspaces, round(remaining_bytes / GIB, 2)
+
+
 def inspect_local_host(
     host_label: str,
     disk_path: Path,
@@ -256,6 +441,7 @@ def inspect_local_host(
     extra_dirs: dict[str, Path],
     *,
     extra_worktree_dirs: Sequence[Path] = (),
+    state_root: Path | None = None,
     auto_clean_days: float = 1.0,
     prune_merged_hours: float = 2.0,
     now_ts: float | None = None,
@@ -297,6 +483,21 @@ def inspect_local_host(
             )
         )
 
+    pruned_kanban: list[dict[str, Any]] = []
+    kanban_ws_gib = 0.0
+    if state_root is not None:
+        kb_cleaned, pruned_kanban, kanban_ws_gib = clean_kanban_workspaces(
+            state_root,
+            auto_clean_days,
+            prune_merged_hours,
+            active_rex,
+            active_ps,
+            now_ts=now,
+            merged_shas_fetcher=merged_shas_fetcher,
+            fetch_origin=fetch_origin,
+        )
+        cleaned.extend(kb_cleaned)
+
     usage = disk_usage_snapshot(disk_path)
     worktrees: list[dict[str, Any]] = []
     wt_total_b = 0
@@ -332,9 +533,11 @@ def inspect_local_host(
         "total_gib": usage.total_gib,
         "worktrees_gib": round(wt_total_b / GIB, 2),
         "worktrees": worktrees,
+        "kanban_workspaces_gib": kanban_ws_gib,
         "extras_gib": extras,
         "cleaned_targets": cleaned,
         "pruned_worktrees": pruned,
+        "pruned_kanban_workspaces": pruned_kanban,
     }
 
 
@@ -390,6 +593,7 @@ def evaluate_and_format(
     urgent_pct: float = 85.0,
     min_avail_gib: float = 150.0,
     warn_worktrees_gib: float = 40.0,
+    warn_kanban_gib: float = 15.0,
     growth_warn_gib: float = 30.0,
 ) -> str:
     prev_state, _ = load_json_state(state_path)
@@ -410,11 +614,14 @@ def evaluate_and_format(
         used_gib = float(rep.get("used_gib", 0.0))
         avail_gib = float(rep.get("avail_gib", 0.0))
         wt_gib = float(rep.get("worktrees_gib", 0.0))
+        kanban_gib = float(rep.get("kanban_workspaces_gib", 0.0))
         next_used[host] = used_gib
 
         reclaimed_host = sum(float(c.get("reclaimed_gib", 0.0)) for c in rep.get("cleaned_targets") or [])
         pruned_host = rep.get("pruned_worktrees") or []
         pruned_gib = sum(float(p.get("reclaimed_gib", 0.0)) for p in pruned_host)
+        pruned_kb = rep.get("pruned_kanban_workspaces") or []
+        pruned_kb_gib = sum(float(p.get("reclaimed_gib", 0.0)) for p in pruned_kb)
 
         host_flags: list[str] = []
         if used_pct >= urgent_pct or avail_gib < (min_avail_gib / 2.0):
@@ -429,6 +636,11 @@ def evaluate_and_format(
             if severity == "OK":
                 severity = "WARN"
             host_flags.append(f"worktrees={wt_gib} GiB (>= {warn_worktrees_gib} GiB)")
+
+        if kanban_gib >= warn_kanban_gib:
+            if severity == "OK":
+                severity = "WARN"
+            host_flags.append(f"kanban_workspaces={kanban_gib} GiB (>= {warn_kanban_gib} GiB)")
 
         if host in prev_used:
             delta = round(used_gib - float(prev_used[host]), 1)
@@ -447,6 +659,13 @@ def evaluate_and_format(
                 severity = "CLEANED"
             host_flags.append(
                 f"auto-pruned {len(pruned_host)} clean merged worktree(s) ({round(pruned_gib, 1)} GiB)"
+            )
+
+        if pruned_kb_gib >= 1.0:
+            if severity == "OK":
+                severity = "CLEANED"
+            host_flags.append(
+                f"auto-pruned {len(pruned_kb)} terminal/orphaned Kanban workspace(s) ({round(pruned_kb_gib, 1)} GiB)"
             )
 
         if host_flags:
@@ -472,6 +691,12 @@ def evaluate_and_format(
                 for p in rep["pruned_worktrees"]
             )
             lines.append(f"- Auto-pruned clean merged worktrees: {items}")
+        if rep.get("pruned_kanban_workspaces"):
+            items = ", ".join(
+                f"`{p['board']}/{p['workspace']}` ({p['reclaimed_gib']} GiB, {p['status']})"
+                for p in rep["pruned_kanban_workspaces"]
+            )
+            lines.append(f"- Auto-pruned Kanban workspaces: {items}")
         if rep.get("cleaned_targets"):
             items = ", ".join(f"`{c['worktree']}` ({c['reclaimed_gib']} GiB)" for c in rep["cleaned_targets"])
             lines.append(f"- Auto-cleaned idle `target/` dirs: {items}")
@@ -516,6 +741,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "cache": paths.user_home / ".cache",
             },
             extra_worktree_dirs=extra_wt_dirs,
+            state_root=paths.state_root,
             auto_clean_days=auto_clean_days,
             prune_merged_hours=prune_merged_hours,
         )
@@ -537,6 +763,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         urgent_pct=env_float("HERMES_DISK_URGENT_PCT", 85.0),
         min_avail_gib=env_float("HERMES_DISK_MIN_AVAIL_GIB", 150.0),
         warn_worktrees_gib=env_float("HERMES_WORKTREES_WARN_GIB", 40.0),
+        warn_kanban_gib=env_float("HERMES_KANBAN_WORKSPACES_WARN_GIB", 15.0),
         growth_warn_gib=env_float("HERMES_DISK_GROWTH_WARN_GIB", 30.0),
     )
     print(out)

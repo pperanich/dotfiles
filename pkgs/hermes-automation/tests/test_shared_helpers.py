@@ -97,8 +97,63 @@ def test_disk_helpers(tmp_path: Path) -> None:
 
     assert disk.is_cargo_target_dir(wt / "target") is True
     assert disk.is_cargo_target_dir(tmp_path / "missing") is False
+    assert disk.is_target_dir_name("target") is True
+    assert disk.is_target_dir_name("cargo-target") is True
+    assert disk.is_target_dir_name("feed-me-crux-http-0-20-1-target") is True
+    assert disk.is_target_dir_name("src") is False
+    assert disk.target_dir_owner_stem("feed-me-crux-http-0-20-1-probe-target") == "feed-me-crux-http-0-20-1"
+    assert disk.target_dir_owner_stem("feed-me-watchdog-target") == "feed-me-watchdog"
+    assert disk.target_dir_owner_stem("target") == ""
     # target/ mtime is ignored when computing worktree activity.
     assert disk.worktree_latest_mtime(wt) == pytest.approx(old, abs=1.0)
+
+
+def test_find_regenerable_build_dirs_kanban_and_sibling_targets(tmp_path: Path) -> None:
+    # 1) Standalone sibling *-target dir.
+    sib = tmp_path / "feed-me-watchdog-target"
+    (sib / "debug").mkdir(parents=True)
+    assert disk.find_regenerable_build_dirs(sib) == [sib]
+
+    # 2) Nested scratch/cargo-target inside Kanban workspace.
+    ws_scratch = tmp_path / "t_scratch"
+    (ws_scratch / "scratch" / "cargo-target" / "debug").mkdir(parents=True)
+    (ws_scratch / "scratch" / "cargo-target" / "CACHEDIR.TAG").write_text("Signature", encoding="utf-8")
+    assert disk.find_regenerable_build_dirs(ws_scratch) == [ws_scratch / "scratch" / "cargo-target"]
+
+    # 3) checkout/target + gitignored checkout/apple/generated (whole dir removed).
+    ws_clean = tmp_path / "t_apple_ignored"
+    co = ws_clean / "checkout"
+    co.mkdir(parents=True)
+    subprocess.run(["git", "-C", str(co), "init", "-b", "main"], check=True, capture_output=True)
+    (co / ".gitignore").write_text("apple/generated/\n", encoding="utf-8")
+    (co / "Cargo.toml").write_text('[package]\nname = "x"\n', encoding="utf-8")
+    (co / "target" / "debug").mkdir(parents=True)
+    (co / "apple" / "generated" / "Core.xcframework").mkdir(parents=True)
+    (co / "apple" / "generated" / "cache.bin").write_bytes(b"gen")
+    (co / "apple" / "Sources").mkdir(parents=True)
+    (co / "apple" / "Sources" / "App.swift").write_text("struct App {}", encoding="utf-8")
+    found_clean = {p.relative_to(ws_clean).as_posix() for p in disk.find_regenerable_build_dirs(ws_clean)}
+    assert found_clean == {"checkout/target", "checkout/apple/generated"}
+
+    # 4) Tracked file inside apple/generated -> only *.xcframework removed, source preserved.
+    ws_tracked = tmp_path / "t_apple_tracked"
+    co2 = ws_tracked / "checkout"
+    co2.mkdir(parents=True)
+    subprocess.run(["git", "-C", str(co2), "init", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(co2), "config", "user.email", "t@example.com"], check=True, capture_output=True
+    )
+    subprocess.run(["git", "-C", str(co2), "config", "user.name", "T"], check=True, capture_output=True)
+    (co2 / "Cargo.toml").write_text('[package]\nname = "y"\n', encoding="utf-8")
+    (co2 / "apple" / "generated" / "Core.xcframework").mkdir(parents=True)
+    (co2 / "apple" / "generated" / "keep.swift").write_text("// tracked", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(co2), "add", "apple/generated/keep.swift"], check=True, capture_output=True
+    )
+    found_tracked = {
+        p.relative_to(ws_tracked).as_posix() for p in disk.find_regenerable_build_dirs(ws_tracked)
+    }
+    assert found_tracked == {"checkout/apple/generated/Core.xcframework"}
 
 
 def test_gitea_token_loader_and_client(tmp_path: Path) -> None:
@@ -199,6 +254,12 @@ def test_hermes_store_kanban_and_wiki_discovery(tmp_path: Path) -> None:
     (review_dir / "b.md").write_text("# B", encoding="utf-8")
     (review_dir / "a.md").write_text("# A", encoding="utf-8")
     assert hermes_store.list_pending_wiki_reviews(tmp_path / "wiki") == ["a.md", "b.md"]
+    assert hermes_store.query_all_kanban_task_statuses(tmp_path) == {
+        ("default", "root-1"): "blocked",
+        ("default", "done-1"): "done",
+        ("feed-me", "fm-2"): "review",
+        ("feed-me", "done-1"): "done",
+    }
 
 
 def test_rex_discover_and_ephemeral_cleanup_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:

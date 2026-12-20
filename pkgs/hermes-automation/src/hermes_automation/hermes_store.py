@@ -79,6 +79,22 @@ def find_kanban_dbs(state_root: Path) -> list[tuple[str, Path]]:
     return dbs
 
 
+def query_all_kanban_task_statuses(state_root: Path) -> dict[tuple[str, str], str]:
+    """Return ``{(board, task_id): status}`` across default and per-board Kanban databases."""
+    statuses: dict[tuple[str, str], str] = {}
+    for board, db_path in find_kanban_dbs(state_root):
+        try:
+            with open_sqlite_ro(db_path) as conn:
+                cols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+                if "status" not in cols or "id" not in cols:
+                    continue
+                for tid, status in conn.execute("SELECT id, status FROM tasks").fetchall():
+                    statuses[(board, str(tid))] = str(status or "")
+        except sqlite3.Error:
+            continue
+    return statuses
+
+
 def query_waiting_kanban_cards(
     state_root: Path,
     *,

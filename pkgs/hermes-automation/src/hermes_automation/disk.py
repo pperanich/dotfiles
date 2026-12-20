@@ -12,8 +12,22 @@ GIB = 1024**3
 MIB = 1024**2
 KIB = 1024
 
-_IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build", "DerivedData"})
+_IGNORED_MTIME_DIRS = frozenset({"node_modules", ".build", "DerivedData"})
 _ORIGIN_SLUG_RE = re.compile(r"(?:://[^/]+/|[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+
+def is_target_dir_name(name: str) -> bool:
+    """Return True for Cargo target directory names (`target`, `cargo-target`, `*-target`)."""
+    return name in {"target", "cargo-target"} or name.endswith("-target")
+
+
+def target_dir_owner_stem(name: str) -> str:
+    """Strip `-probe-target` or `-target` suffixes to find a sibling worktree's owner name."""
+    for suffix in ("-probe-target", "-target"):
+        if name.endswith(suffix):
+            stem = name[: -len(suffix)]
+            return stem if stem else ""
+    return ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +92,7 @@ def worktree_latest_mtime(wt: Path) -> float:
     except OSError:
         return latest
     for entry in entries:
-        if entry.name in _IGNORED_MTIME_DIRS:
+        if entry.name in _IGNORED_MTIME_DIRS or is_target_dir_name(entry.name):
             continue
         try:
             mt = entry.stat().st_mtime
@@ -128,8 +142,39 @@ def is_cargo_target_dir(target_dir: Path) -> bool:
     )
 
 
+def _apple_generated_has_tracked_files(repo_root: Path) -> bool | None:
+    """Return True if tracked files exist under apple/generated, False if clean, None if unknown."""
+    try:
+        inside = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if inside.returncode != 0 or inside.stdout.strip() != "true":
+            return None
+        tracked = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-files", "--", "apple/generated"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if tracked.returncode != 0:
+            return None
+        return bool(tracked.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def find_regenerable_build_dirs(wt: Path) -> list[Path]:
-    """Return safe-to-delete Cargo target/ and Apple build directories inside *wt*."""
+    """Return safe-to-delete Cargo target and Apple build directories inside *wt*."""
+    if not wt.is_dir() or wt.is_symlink():
+        return []
+    if is_target_dir_name(wt.name) and is_cargo_target_dir(wt):
+        return [wt]
+
     found: list[Path] = []
     seen: set[Path] = set()
 
@@ -142,28 +187,47 @@ def find_regenerable_build_dirs(wt: Path) -> list[Path]:
         seen.add(resolved)
         found.append(cand)
 
-    # Top-level and depth-1 Cargo target/ directories.
-    if is_cargo_target_dir(wt / "target"):
-        _add(wt / "target")
+    # Scan depth-1 and depth-2 Cargo target dirs (e.g. target, checkout/target, scratch/cargo-target).
     try:
         children = sorted(wt.iterdir())
     except OSError:
         children = []
     for child in children:
-        if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
-            nested = child / "target"
-            if is_cargo_target_dir(nested):
-                _add(nested)
+        if not child.is_dir() or child.is_symlink() or child.name.startswith("."):
+            continue
+        if is_target_dir_name(child.name) and is_cargo_target_dir(child):
+            _add(child)
+            continue
+        try:
+            grandchildren = sorted(child.iterdir())
+        except OSError:
+            grandchildren = []
+        for grand in grandchildren:
+            if not grand.is_dir() or grand.is_symlink() or grand.name.startswith("."):
+                continue
+            if is_target_dir_name(grand.name) and is_cargo_target_dir(grand):
+                _add(grand)
 
-    # Regenerable SwiftPM / Xcode build directories.
-    for rel in (".build", "DerivedData", "apple/.build", "apple/Build", "apple/DerivedData"):
-        _add(wt / rel)
-
-    # Generated .xcframework bundles under apple build/framework output dirs when Cargo or XcodeGen builds them.
-    is_generated_apple = (wt / "Cargo.toml").is_file() or (wt / "apple" / "project.yml").is_file()
-    if is_generated_apple:
-        for parent_rel in ("apple/build", "apple/Frameworks", "apple/generated"):
-            parent_dir = wt / parent_rel
+    # Regenerable SwiftPM / Xcode build directories at root or nested checkout/.
+    bases = [wt]
+    checkout = wt / "checkout"
+    if checkout.is_dir() and not checkout.is_symlink():
+        bases.append(checkout)
+    for base in bases:
+        for rel in (".build", "DerivedData", "apple/.build", "apple/Build", "apple/DerivedData"):
+            _add(base / rel)
+        is_generated_apple = (base / "Cargo.toml").is_file() or (base / "apple" / "project.yml").is_file()
+        if not is_generated_apple:
+            continue
+        apple_gen = base / "apple" / "generated"
+        if apple_gen.is_dir() and not apple_gen.is_symlink():
+            if _apple_generated_has_tracked_files(base) is False:
+                _add(apple_gen)
+            else:
+                for entry in sorted(apple_gen.glob("*.xcframework")):
+                    _add(entry)
+        for parent_rel in ("apple/build", "apple/Frameworks"):
+            parent_dir = base / parent_rel
             if parent_dir.is_dir() and not parent_dir.is_symlink():
                 for entry in sorted(parent_dir.glob("*.xcframework")):
                     _add(entry)

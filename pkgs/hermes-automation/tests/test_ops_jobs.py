@@ -410,3 +410,156 @@ def test_hermes_hygiene_watch_flags_policy_budget_violations(tmp_path: Path) -> 
     )
     assert "Policy section budget violations" in out
     assert "`orchestrator.md`: 4250/4000 chars" in out
+
+
+def test_sibling_target_cleanup_and_active_stem_protection(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    old = now - 48 * 3600.0
+
+    wt_idle_tgt = tmp_path / "ferro-clippy-target"
+    (wt_idle_tgt / "debug").mkdir(parents=True)
+    (wt_idle_tgt / "CACHEDIR.TAG").write_text("Signature", encoding="utf-8")
+    os.utime(wt_idle_tgt, (old, old))
+
+    wt_active_tgt = tmp_path / "feed-me-crux-probe-target"
+    (wt_active_tgt / "debug").mkdir(parents=True)
+    (wt_active_tgt / "CACHEDIR.TAG").write_text("Signature", encoding="utf-8")
+    os.utime(wt_active_tgt, (old, old))
+
+    cleaned_local = disk_watch.clean_idle_worktree_targets(
+        tmp_path,
+        auto_clean_days=1.0,
+        active_rex_blob="session feed-me-crux",
+        active_ps_blob="",
+        now_ts=now,
+    )
+    assert [c["worktree"] for c in cleaned_local] == ["ferro-clippy-target"]
+    assert not wt_idle_tgt.exists()
+    assert wt_active_tgt.is_dir()
+
+    # Mirror check in standalone remote probe.
+    wt_remote_tgt = tmp_path / "ferro-remote-target"
+    (wt_remote_tgt / "debug").mkdir(parents=True)
+    (wt_remote_tgt / "CACHEDIR.TAG").write_text("Signature", encoding="utf-8")
+    os.utime(wt_remote_tgt, (old, old))
+
+    res = _remote_disk_probe.run_probe(
+        host_id="pp-wsl1",
+        worktree_root=str(tmp_path),
+        auto_clean_days=1.0,
+        active_rex_blob="session feed-me-crux",
+        active_ps_blob="",
+        disk_path=str(tmp_path),
+        extra_dirs={},
+        prune_merged_hours=2.0,
+        fetch_origin=False,
+        now_ts=now,
+    )
+    assert [c["worktree"] for c in res["cleaned_targets"]] == ["ferro-remote-target"]
+    assert not wt_remote_tgt.exists()
+    assert wt_active_tgt.is_dir()
+
+
+def test_clean_kanban_workspaces_and_warning_threshold(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    old = now - 48 * 3600.0
+
+    board_dir = tmp_path / "kanban" / "boards" / "demo"
+    ws_root = board_dir / "workspaces"
+    ws_root.mkdir(parents=True)
+    db_path = board_dir / "kanban.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE tasks (id TEXT, status TEXT)")
+        conn.executemany(
+            "INSERT INTO tasks VALUES (?, ?)",
+            [
+                ("t_done_clean", "done"),
+                ("t_done_dirty", "done"),
+                ("t_blocked", "blocked"),
+                ("t_active", "triage"),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 1) Clean done scratch workspace -> removed entirely.
+    ws_done_clean = ws_root / "t_done_clean"
+    (ws_done_clean / "scratch" / "cargo-target" / "debug").mkdir(parents=True)
+    (ws_done_clean / "notes.md").write_text("ok", encoding="utf-8")
+    os.utime(ws_done_clean / "notes.md", (old, old))
+    os.utime(ws_done_clean / "scratch", (old, old))
+    os.utime(ws_done_clean, (old, old))
+
+    # 2) Dirty done git workspace -> target pruned, source preserved.
+    ws_done_dirty = ws_root / "t_done_dirty"
+    co_dirty = ws_done_dirty / "checkout"
+    co_dirty.mkdir(parents=True)
+    _git(co_dirty, "init", "-b", "main")
+    _git(co_dirty, "config", "user.email", "t@example.com")
+    _git(co_dirty, "config", "user.name", "T")
+    (co_dirty / "file.txt").write_text("wip", encoding="utf-8")
+    (co_dirty / "target" / "debug").mkdir(parents=True)
+    os.utime(co_dirty / "file.txt", (old, old))
+    os.utime(co_dirty, (old, old))
+    os.utime(ws_done_dirty, (old, old))
+
+    # 3) Idle blocked workspace -> target pruned, source preserved.
+    ws_blocked = ws_root / "t_blocked"
+    (ws_blocked / "target" / "debug").mkdir(parents=True)
+    (ws_blocked / "keep.txt").write_text("keep", encoding="utf-8")
+    os.utime(ws_blocked / "keep.txt", (old, old))
+    os.utime(ws_blocked, (old, old))
+
+    # 4) Active in Rex -> untouched.
+    ws_active = ws_root / "t_active"
+    (ws_active / "target" / "debug").mkdir(parents=True)
+    os.utime(ws_active, (old, old))
+
+    cleaned, pruned, _rem_gib = disk_watch.clean_kanban_workspaces(
+        tmp_path,
+        auto_clean_days=1.0,
+        min_prune_hours=2.0,
+        active_rex_blob="cwd=/x/t_active",
+        active_ps_blob="",
+        now_ts=now,
+        fetch_origin=False,
+    )
+    assert [(p["board"], p["workspace"], p["status"]) for p in pruned] == [("demo", "t_done_clean", "done")]
+    assert not ws_done_clean.exists()
+    cleaned_ws = {c["worktree"] for c in cleaned}
+    assert cleaned_ws == {"kanban/demo/t_done_dirty", "kanban/demo/t_blocked"}
+    assert not (co_dirty / "target").exists()
+    assert (co_dirty / "file.txt").is_file()
+    assert not (ws_blocked / "target").exists()
+    assert (ws_blocked / "keep.txt").is_file()
+    assert (ws_active / "target").is_dir()
+
+    # Warning threshold for kanban_workspaces_gib.
+    state_path = tmp_path / "disk.json"
+    out = disk_watch.evaluate_and_format(
+        [
+            {
+                "host": "pp-ms1",
+                "used_pct": 40.0,
+                "used_gib": 300.0,
+                "avail_gib": 600.0,
+                "total_gib": 900.0,
+                "worktrees_gib": 5.0,
+                "kanban_workspaces_gib": 20.0,
+                "worktrees": [],
+                "extras_gib": {},
+                "cleaned_targets": [],
+                "pruned_worktrees": [],
+                "pruned_kanban_workspaces": [
+                    {"board": "demo", "workspace": "t_done_clean", "status": "done", "reclaimed_gib": 2.5}
+                ],
+            }
+        ],
+        state_path,
+        warn_kanban_gib=15.0,
+    )
+    assert "WARN" in out
+    assert "kanban_workspaces=20.0 GiB" in out
+    assert "Auto-pruned Kanban workspaces: `demo/t_done_clean` (2.5 GiB, done)" in out

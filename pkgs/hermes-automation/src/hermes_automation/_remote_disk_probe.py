@@ -12,7 +12,19 @@ from typing import Any
 
 GIB = 1024**3
 MARKER = "__DISK_JSON__"
-_IGNORED_MTIME_DIRS = frozenset({"target", "node_modules", ".build", "DerivedData"})
+_IGNORED_MTIME_DIRS = frozenset({"node_modules", ".build", "DerivedData"})
+
+
+def _is_target_dir_name(name: str) -> bool:
+    return name in {"target", "cargo-target"} or name.endswith("-target")
+
+
+def _target_owner_stem(name: str) -> str:
+    for suffix in ("-probe-target", "-target"):
+        if name.endswith(suffix):
+            stem = name[: -len(suffix)]
+            return stem if stem else ""
+    return ""
 
 
 def _du_bytes(path: Path) -> int:
@@ -34,7 +46,7 @@ def _worktree_latest_mtime(wt: Path) -> float:
         return 0.0
     try:
         for entry in wt.iterdir():
-            if entry.name in _IGNORED_MTIME_DIRS:
+            if entry.name in _IGNORED_MTIME_DIRS or _is_target_dir_name(entry.name):
                 continue
             try:
                 mt = entry.stat().st_mtime
@@ -56,19 +68,32 @@ def _is_cargo_target(target_dir: Path) -> bool:
 
 
 def _find_cargo_targets(wt: Path) -> list[Path]:
+    if _is_target_dir_name(wt.name) and _is_cargo_target(wt):
+        return [wt]
     found: list[Path] = []
-    top = wt / "target"
-    if _is_cargo_target(top):
-        found.append(top)
     try:
         children = sorted(wt.iterdir())
     except OSError:
         children = []
     for child in children:
-        if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
-            nested = child / "target"
-            if _is_cargo_target(nested):
-                found.append(nested)
+        if not child.is_dir() or child.is_symlink() or child.name.startswith("."):
+            continue
+        if _is_target_dir_name(child.name) and _is_cargo_target(child):
+            found.append(child)
+            continue
+        try:
+            grandchildren = sorted(child.iterdir())
+        except OSError:
+            grandchildren = []
+        for grand in grandchildren:
+            if (
+                grand.is_dir()
+                and not grand.is_symlink()
+                and not grand.name.startswith(".")
+                and _is_target_dir_name(grand.name)
+                and _is_cargo_target(grand)
+            ):
+                found.append(grand)
     return found
 
 
@@ -212,13 +237,19 @@ def run_probe(
             for wt in sorted(wt_root.iterdir()):
                 if not wt.is_dir() or wt.is_symlink():
                     continue
+                stem = _target_owner_stem(wt.name)
                 if wt.name in active_rex_blob or str(wt) in active_rex_blob:
                     continue
                 if wt.name in active_ps_blob or str(wt) in active_ps_blob:
                     continue
+                if stem and (stem in active_rex_blob or stem in active_ps_blob):
+                    continue
+                is_standalone_target = _is_target_dir_name(wt.name) and _is_cargo_target(wt)
                 mtime = _worktree_latest_mtime(wt)
-                if prune_merged_hours >= 0 and (
-                    prune_merged_hours == 0 or (mtime > 0 and mtime <= prune_cutoff)
+                if (
+                    not is_standalone_target
+                    and prune_merged_hours >= 0
+                    and (prune_merged_hours == 0 or (mtime > 0 and mtime <= prune_cutoff))
                 ):
                     pruned_entry = _try_prune_merged(wt, fetched_parents, fetch_origin=fetch_origin)
                     if pruned_entry is not None:

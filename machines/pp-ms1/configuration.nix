@@ -271,6 +271,7 @@ in
             default_cwd = "${config.my.hermesCoordinator.stateDir}/repos";
             worktree_root = "${config.my.hermesCoordinator.stateDir}/repos/.worktrees";
             enabled = true;
+            max_workers = 2;
           }
           {
             id = "pp-wsl1";
@@ -279,6 +280,7 @@ in
             default_cwd = "/home/hermes/repos";
             worktree_root = "/home/hermes/repos/.worktrees";
             enabled = true;
+            max_workers = 4;
           }
         ];
       };

@@ -3258,6 +3258,15 @@ Dedicated Gitea HTTPS origin reachable through egress confinement.
 "https://${lib.my.homelab.giteaDev.domain}:${toString lib.my.homelab.giteaDev.port}"
 ```
 
+#### `my.hermesCoordinator.gitea.criticTokenSecret`
+
+Optional SOPS key for a scoped read/review Gitea PAT used exclusively by critic PR review submission.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.gitea.enable`
 
 Whether to enable direct Gitea HTTPS authentication (git, tea, and API token file).

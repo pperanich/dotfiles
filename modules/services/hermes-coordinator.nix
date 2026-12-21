@@ -141,7 +141,7 @@ in
         inherit (lib) mkOption types;
         inherit (pkgs.stdenv.hostPlatform) system;
 
-        # Upstream v1.0.0 pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
+        # Upstream v1.0.8 pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
         baseHermesPkg = inputs.hermes-agent.packages.${system}.default;
         hermesPkg = baseHermesPkg.override (prev: {
           version = hermesVersion lib;
@@ -156,7 +156,7 @@ in
                   (prev.callPackage ({ fetchPnpmDeps }: fetchPnpmDeps) { }) (
                     drvArgs
                     // {
-                      hash = "sha256-1vjeGjq9WRgVFvdCnkXhMfb5apuwP9tTDPlswMxtF+w=";
+                      hash = "sha256-6J+Tag4XzdXUjmBY8ygQQmidTLYntgLZbpq0AwRJzfI=";
                     }
                   );
               }
@@ -205,6 +205,11 @@ in
           + ":/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
         giteaTokenPath = config.sops.secrets.${cfg.gitea.tokenSecret}.path;
+        giteaCriticTokenPath =
+          if cfg.gitea.enable && cfg.gitea.criticTokenSecret != null then
+            config.sops.secrets.${cfg.gitea.criticTokenSecret}.path
+          else
+            null;
         teaConfigPath = config.sops.templates."hermes-tea-config.yml".path;
 
         giteaCredentialHelper = pkgs.writeShellScript "hermes-gitea-credential-helper" ''
@@ -370,6 +375,9 @@ in
           // lib.optionalAttrs cfg.gitea.enable {
             HERMES_GITEA_URL = cfg.gitea.baseUrl;
             HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
+          }
+          // lib.optionalAttrs (giteaCriticTokenPath != null) {
+            HERMES_GITEA_CRITIC_TOKEN_FILE = giteaCriticTokenPath;
           }
           // lib.optionalAttrs cfg.github.enable githubEnvVars;
 
@@ -641,6 +649,9 @@ in
           + lib.optionalString cfg.gitea.enable ''
             export HERMES_GITEA_URL=${lib.escapeShellArg cfg.gitea.baseUrl}
             export HERMES_GITEA_TOKEN_FILE=${lib.escapeShellArg giteaTokenPath}
+          ''
+          + lib.optionalString (giteaCriticTokenPath != null) ''
+            export HERMES_GITEA_CRITIC_TOKEN_FILE=${lib.escapeShellArg giteaCriticTokenPath}
           ''
           + lib.optionalString cfg.github.enable (
             lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") githubEnvVars)
@@ -1004,6 +1015,11 @@ in
               type = types.nullOr types.str;
               default = null;
               description = "SOPS key holding the scoped Gitea personal access token.";
+            };
+            criticTokenSecret = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "Optional SOPS key for a scoped read/review Gitea PAT used exclusively by critic PR review submission.";
             };
           };
           github = {
@@ -1495,6 +1511,9 @@ in
                       HERMES_GITEA_URL = cfg.gitea.baseUrl;
                       HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
                     }
+                    // lib.optionalAttrs (giteaCriticTokenPath != null) {
+                      HERMES_GITEA_CRITIC_TOKEN_FILE = giteaCriticTokenPath;
+                    }
                     // lib.optionalAttrs cfg.github.enable githubEnvVars;
                     # Escape extraEnv explicitly so JSON values are not corrupted by HM double-quoting.
                     home.sessionVariablesExtra = lib.concatStrings (
@@ -1582,10 +1601,19 @@ in
             })
             (lib.mkIf cfg.gitea.enable {
               sops = {
-                secrets.${cfg.gitea.tokenSecret} = {
-                  owner = cfg.user;
-                  inherit (cfg) group;
-                  mode = "0400";
+                secrets = {
+                  ${cfg.gitea.tokenSecret} = {
+                    owner = cfg.user;
+                    inherit (cfg) group;
+                    mode = "0400";
+                  };
+                }
+                // lib.optionalAttrs (cfg.gitea.criticTokenSecret != null) {
+                  ${cfg.gitea.criticTokenSecret} = {
+                    owner = cfg.user;
+                    inherit (cfg) group;
+                    mode = "0400";
+                  };
                 };
                 templates."hermes-tea-config.yml" = {
                   owner = cfg.user;

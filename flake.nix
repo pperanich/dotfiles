@@ -118,7 +118,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Own nixpkgs: its patchelf patch targets 0.19.2 and fails on ours (docs/src/content/docs/decisions/0009-hermes-agent-keeps-its-own-nixpkgs.md).
-    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.0";
+    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.8";
 
     nix-apple-fonts.url = "github:pperanich/nix-apple-fonts";
     llm-agents.url = "github:numtide/llm-agents.nix";

@@ -29,6 +29,8 @@ GITEA_URL="${GITEA_URL:-https://gitea.prestonperanich.com}"
 GITEA_URL="${GITEA_URL%/}"
 OWNER="${GITEA_OWNER:-pperanich}"
 BOT_USER="${GITEA_BOT_USER:-hermes-bot}"
+CRITIC_USER="${GITEA_CRITIC_USER:-hermes-critic}"
+FEEDME_REQUIRED_APPROVALS="${GITEA_FEEDME_REQUIRED_APPROVALS:-0}"
 ADMIN_USER="${GITEA_ADMIN_USER:-pperanich}"
 
 if [ -n "${GITEA_ADMIN_TOKEN_FILE:-}" ]; then
@@ -162,9 +164,13 @@ for repo in "${REPOS[@]}"; do
 	fi
 
 	main_status_contexts=()
+	block_outdated="false"
 	case "$repo" in
 	ferro) main_status_contexts=("Spec & Rust Conformance / conformance (pull_request)") ;;
-	feed-me) main_status_contexts=("CI / Presubmit (pull_request)") ;;
+	feed-me)
+		main_status_contexts=("CI / Presubmit (pull_request)")
+		block_outdated="true"
+		;;
 	fuji-recipe-lab) main_status_contexts=("CI / Rust Workspace, Lint & Codegen (pull_request)") ;;
 	pages) main_status_contexts=("CI / check (pull_request)") ;;
 	passage)
@@ -178,10 +184,32 @@ for repo in "${REPOS[@]}"; do
 	esac
 
 	if [ "${#main_status_contexts[@]}" -gt 0 ]; then
+		if [ "$CRITIC_USER" != "" ] && [ "$(api_status "/users/${CRITIC_USER}")" = "200" ]; then
+			if [ "$APPLY" -eq 0 ]; then
+				echo "  [plan] PUT collaborator ${CRITIC_USER} (permission=read)"
+			else
+				api PUT "/repos/${OWNER}/${repo}/collaborators/${CRITIC_USER}" '{"permission":"read"}' >/dev/null
+				echo "  [ok] ensured collaborator ${CRITIC_USER} (read)"
+			fi
+		fi
+
+		req_approvals=0
+		enable_approvals_wl="false"
+		approvals_wl_json="[]"
+		if [ "$repo" = "feed-me" ] && [ "$FEEDME_REQUIRED_APPROVALS" -gt 0 ]; then
+			req_approvals="$FEEDME_REQUIRED_APPROVALS"
+			enable_approvals_wl="true"
+			approvals_wl_json="$(jq -nc --arg admin "$ADMIN_USER" --arg critic "$CRITIC_USER" '[$admin, $critic]')"
+		fi
+
 		main_payload="$(jq -nc \
 			--arg branch "main" \
 			--arg admin "$ADMIN_USER" \
 			--arg bot "$BOT_USER" \
+			--argjson block_outdated "$block_outdated" \
+			--argjson req_approvals "$req_approvals" \
+			--argjson enable_approvals_wl "$enable_approvals_wl" \
+			--argjson approvals_wl "$approvals_wl_json" \
 			'{
         branch_name: $branch,
         rule_name: $branch,
@@ -193,9 +221,12 @@ for repo in "${REPOS[@]}"; do
         merge_whitelist_usernames: [$admin, $bot],
         enable_status_check: true,
         status_check_contexts: $ARGS.positional,
-        block_on_outdated_branch: false,
+        block_on_outdated_branch: $block_outdated,
         block_on_rejected_reviews: true,
-        dismiss_stale_approvals: true
+        dismiss_stale_approvals: true,
+        required_approvals: $req_approvals,
+        enable_approvals_whitelist: $enable_approvals_wl,
+        approvals_whitelist_username: $approvals_wl
       }' --args "${main_status_contexts[@]}")"
 		ensure_branch_protection "$repo" "main" "$main_payload"
 		remove_branch_protection "$repo" "dev"

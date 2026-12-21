@@ -26,3 +26,4 @@ provides_tools:
   - gitea_get_file_at_ref
   - gitea_inspect_ci_jobs
   - gitea_queue_integration_merge
+  - gitea_submit_pr_review

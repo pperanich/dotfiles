@@ -667,6 +667,10 @@ def test_hermes_hygiene_watch_doctor_checks(tmp_path: Path) -> None:
             "input_tokens INT, cache_read_tokens INT, ended_at REAL, archived INT)"
         )
         sdb.execute("INSERT INTO sessions VALUES ('s_hot', 'Bot Chat', 10, 10, 1000000, 2000000, NULL, 0)")
+        sdb.execute("INSERT INTO sessions VALUES ('s_bot_ok', 'Bot Chat', 100, 100, 20000000, 0, NULL, 0)")
+        sdb.execute(
+            "INSERT INTO sessions VALUES ('s_norm_cum', 'Feature work', 100, 100, 6000000, 0, NULL, 0)"
+        )
         sdb.execute("INSERT INTO sessions VALUES ('s_done', 'Old', 1, 1, 9000000, 0, 12345.0, 0)")
         sdb.commit()
     finally:
@@ -698,6 +702,8 @@ def test_hermes_hygiene_watch_doctor_checks(tmp_path: Path) -> None:
     assert "AGENTS.md budget violations" in out
     assert "Kanban boards disk footprint" in out
     assert "Bot Chat" in out
+    assert "s_bot_ok" not in out
+    assert "s_norm_cum" in out
     assert "s_done" not in out
     assert "Stuck cron deliveries" in out
     assert "1 undelivered row(s)" in out

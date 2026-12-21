@@ -214,7 +214,7 @@ sudo hermes-ctl /bin/sh -c 'uv tool install --editable "$HOME/dotfiles/agent-kit
    xcodebuild -downloadPlatform iOS
    ```
 
-   Keep all Apple ID sessions, Xcode signing certificates, and App Store Connect keys strictly in `pperanich`. Never sign in to an Apple ID inside `hermes`.
+   Keep all Apple ID sessions, Xcode signing certificates, and App Store Connect keys strictly in `pperanich`. Never sign in to an Apple ID inside `hermes`. For hosted iOS/macOS `XCUITest` CI, see [Gitea CI and Pages](/services/gitea-ci-and-pages/) covering `pp-ms1`'s `feedme-ios-gui` Tart Aqua VM (`pp-ms1-ios-gui:host`, `user/501/com.feedme.tart-ios-gui`) and `pp-wd1`'s Windows NSSM runner (`windows-x64:host`, `windows-latest:host`, Rex `:7298`).
 
 2. **Shared read-only Android SDK** (`/Library/Android/sdk`, owned by `pperanich:wheel`, `0755`):
 

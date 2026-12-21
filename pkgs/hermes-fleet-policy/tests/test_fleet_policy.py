@@ -31,6 +31,7 @@ from fleet_policy.merge_runner import (  # noqa: E402
     inspect_ci_jobs,
     inspect_pr,
     run_merge,
+    submit_pr_review,
 )
 from fleet_policy.merge_tool import (  # noqa: E402
     handle_gitea_get_file_at_ref,
@@ -38,6 +39,7 @@ from fleet_policy.merge_tool import (  # noqa: E402
     handle_gitea_inspect_ci_jobs,
     handle_gitea_inspect_pr,
     handle_gitea_queue_integration_merge,
+    handle_gitea_submit_pr_review,
     is_gitea_read_allowed_for_active_profile,
     is_merge_allowed_for_active_profile,
 )
@@ -181,6 +183,7 @@ def test_multiplex_idempotent_registration(tmp_path: Path) -> None:
     assert ("gitea_get_file_at_ref", "fleet_gitea_read") in tools
     assert ("gitea_inspect_ci_jobs", "fleet_gitea_read") in tools
     assert ("gitea_queue_integration_merge", "fleet_merge") in tools
+    assert ("gitea_submit_pr_review", "fleet_merge") in tools
 
 
 def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
@@ -760,6 +763,144 @@ def test_read_only_gitea_tools_lockfiles_pagination_secrets_and_ci_logs(
         assert "ghp_abcdef123456" not in tail
         assert "\x1b[" not in tail
         assert "[REDACTED]" in tail
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_submit_pr_review_fail_closed_and_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Profile without allow_integration_merge is rejected before calling review_fn.
+    ops_home = tmp_path / "ops"
+    ops_home.mkdir()
+    (ops_home / "config.yaml").write_text(
+        "plugins:\n  enabled: [fleet-policy]\n  entries:\n    fleet-policy:\n      settings:\n"
+        "        allow_gitea_read: true\n",
+        encoding="utf-8",
+    )
+    called: list[tuple[Any, ...]] = []
+    denied = json.loads(
+        handle_gitea_submit_pr_review(
+            {"repo": "pperanich/feed-me", "pr_number": 12, "head_sha": "aaaa1111", "event": "APPROVED", "body": "ok"},
+            hermes_home=ops_home,
+            review_fn=lambda *a: called.append(a) or {"ok": True},
+        )
+    )
+    assert denied["ok"] is False
+    assert called == []
+
+    critic_home = tmp_path / "critic"
+    critic_home.mkdir()
+    (critic_home / "config.yaml").write_text(
+        "plugins:\n  enabled: [fleet-policy]\n  entries:\n    fleet-policy:\n      settings:\n"
+        "        allow_integration_merge: true\n",
+        encoding="utf-8",
+    )
+    # Empty body on REQUEST_CHANGES and em dashes are rejected.
+    assert (
+        json.loads(
+            handle_gitea_submit_pr_review(
+                {
+                    "repo": "pperanich/feed-me",
+                    "pr_number": 12,
+                    "head_sha": "aaaa1111",
+                    "event": "REQUEST_CHANGES",
+                    "body": "   ",
+                },
+                hermes_home=critic_home,
+                review_fn=lambda *a: called.append(a) or {"ok": True},
+            )
+        )["ok"]
+        is False
+    )
+    assert (
+        json.loads(
+            handle_gitea_submit_pr_review(
+                {
+                    "repo": "pperanich/feed-me",
+                    "pr_number": 12,
+                    "head_sha": "aaaa1111",
+                    "event": "COMMENT",
+                    "body": "no \u2014 dashes",
+                },
+                hermes_home=critic_home,
+                review_fn=lambda *a: called.append(a) or {"ok": True},
+            )
+        )["ok"]
+        is False
+    )
+    assert called == []
+
+    # Missing critic token fails closed even when HERMES_GITEA_TOKEN (hermes-bot) is present.
+    monkeypatch.delenv("HERMES_GITEA_CRITIC_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("HERMES_GITEA_CRITIC_TOKEN", raising=False)
+    no_critic_tok = submit_pr_review(
+        "pperanich/feed-me",
+        12,
+        "aaaa1111bbbb2222",
+        "APPROVED",
+        "Verified.",
+        env={"HERMES_GITEA_URL": "https://gitea.example", "HERMES_GITEA_TOKEN": "bot-should-not-be-used"},
+    )
+    assert no_critic_tok["ok"] is False
+    assert "HERMES_GITEA_CRITIC_TOKEN" in no_critic_tok["error"]
+
+    # Roundtrip against local fake Gitea server.
+    posted: list[tuple[str, dict[str, Any], str]] = []
+    head_sha = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+    state = {"state": "open", "sha": head_sha}
+    critic_tok = "critic-secret-token-xyz"
+    tok_file = tmp_path / "critic-token"
+    tok_file.write_text(critic_tok + "\n", encoding="utf-8")
+
+    class ReviewHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            if self.path == "/api/v1/repos/pperanich/feed-me/pulls/12":
+                body = json.dumps({"state": state["state"], "head": {"sha": state["sha"]}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            auth = self.headers.get("Authorization", "")
+            posted.append((self.path, json.loads(raw), auth))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"id": 99}).encode())
+
+    srv = HTTPServer(("127.0.0.1", 0), ReviewHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base_env = {"HERMES_GITEA_URL": f"http://127.0.0.1:{port}", "HERMES_GITEA_CRITIC_TOKEN_FILE": str(tok_file)}
+        ok = submit_pr_review("pperanich/feed-me", 12, head_sha[:12], "APPROVED", "LGTM.", env=base_env)
+        assert ok["ok"] is True and ok["status"] == "submitted" and ok["review_id"] == 99
+        assert posted == [
+            (
+                "/api/v1/repos/pperanich/feed-me/pulls/12/reviews",
+                {"event": "APPROVED", "body": "LGTM.", "commit_id": head_sha},
+                f"token {critic_tok}",
+            )
+        ]
+
+        # SHA mismatch rejected before POST.
+        mismatch = submit_pr_review("pperanich/feed-me", 12, "deadbeef1234", "APPROVED", "stale", env=base_env)
+        assert mismatch["ok"] is False and len(posted) == 1
+
+        # Closed PR rejected before POST.
+        state["state"] = "closed"
+        closed = submit_pr_review("pperanich/feed-me", 12, head_sha, "COMMENT", "late", env=base_env)
+        assert closed["ok"] is False and len(posted) == 1
     finally:
         srv.shutdown()
         srv.server_close()

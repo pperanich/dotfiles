@@ -95,7 +95,15 @@ Every LAN client and tailnet peer resolving through `pp-router1` traverses two l
 1. **Blocky (`:53`, `modules/router/blocky.nix`)**: First-hop DNS for all VLANs and `tailscale0` (`100.64.0.1`, `fd7a:115c:a1e0::1`). Applies ad/malware blocklists globally (`default`, `10.0.30.0/24`) plus telemetry blocking on `iot` (`10.0.20.0/24`), resolves `/etc/hosts` (`filterLoopback = true`), and forwards `home.arpa`, `prestonperanich.com`, private reverse zones, and default recursion to Unbound.
 2. **Unbound (`127.0.0.1:5335`, `modules/router/dns.nix`)**: Validates DNSSEC over TLS (`1.1.1.1@853`, `1.0.0.1@853`, `9.9.9.9@853`, `149.112.112.112@853`) and serves three internal namespaces:
    - **`home.arpa.`**: Static host reservations plus dynamic Kea leases synced by `kea-unbound-sync` (`modules/router/ddns.nix`). Includes `pp-wsl1.home.arpa. CNAME pp-wd1.home.arpa.` for mirrored WSL networking.
-   - **Split-horizon `*.prestonperanich.com` (`A`)**: Points NAS apps to `10.0.0.105` and router apps (plus `hs.prestonperanich.com`) to `10.0.0.1` so LAN traffic skips tailnet re-proxying. See [Networking and Exposure](/architecture/networking-and-exposure/).
-   - **`pp-ts.`**: Forwards MagicDNS queries to `pp-router1`'s local `tailscaled` resolver (`100.100.100.100`).
+
+## CI Runners Across the Fleet
+
+For full runner configuration, labels, and isolation details, see [Gitea CI and Pages](/services/gitea-ci-and-pages/):
+
+- **`pp-wsl1`**: Linux/Docker/KVM Actions runner (`capacity = 8`) plus Rex worker (`:7297`).
+- **`pp-ms1`**: Headless macOS Actions runner (`_gitea-runner`, `user/503`) plus the `feedme-ios-gui` Tart Aqua VM runner (`user/501/com.feedme.tart-ios-gui`, label `pp-ms1-ios-gui:host`) for hosted `XCUITest`.
+- **`pp-wd1`**: Native Windows NSSM Actions runner (`windows-x64:host`, `windows-latest:host`, `capacity = 1`) plus Rex (`:7298`).
+  - **Split-horizon `*.prestonperanich.com` (`A`)**: Points NAS apps to `10.0.0.105` and router apps (plus `hs.prestonperanich.com`) to `10.0.0.1` so LAN traffic skips tailnet re-proxying. See [Networking and Exposure](/architecture/networking-and-exposure/).
+  - **`pp-ts.`**: Forwards MagicDNS queries to `pp-router1`'s local `tailscaled` resolver (`100.100.100.100`).
 
 Public DNS for internal services carries `AAAA`-only records pointing to `pp-router1`'s tailnet IPv6 (`fd7a:115c:a1e0::1`), while Headscale keeps `override_local_dns = false` so tailnet clients never receive LAN-only `10.0.0.105` answers.

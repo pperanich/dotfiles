@@ -266,7 +266,8 @@ def check_bloated_sessions(
             in_int = int(in_tok or 0)
             cache_int = int(cache_tok or 0)
             avg_per_turn = (in_int + cache_int) // calls
-            if avg_per_turn > max_tokens_per_turn or in_int > max_input_tokens:
+            is_bot_chat = str(title or "").strip() == "Bot Chat"
+            if avg_per_turn > max_tokens_per_turn or (not is_bot_chat and in_int > max_input_tokens):
                 findings.append(
                     {
                         "profile": prof_name,

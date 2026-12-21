@@ -14,11 +14,13 @@ if __package__:
         INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
         PR_FILE_DIFF_TOOL_SCHEMA,
+        SUBMIT_REVIEW_TOOL_SCHEMA,
         handle_gitea_get_file_at_ref,
         handle_gitea_get_pr_file_diff,
         handle_gitea_inspect_ci_jobs,
         handle_gitea_inspect_pr,
         handle_gitea_queue_integration_merge,
+        handle_gitea_submit_pr_review,
         is_gitea_read_allowed_for_active_profile,
         is_merge_allowed_for_active_profile,
     )
@@ -30,11 +32,13 @@ else:
         INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
         PR_FILE_DIFF_TOOL_SCHEMA,
+        SUBMIT_REVIEW_TOOL_SCHEMA,
         handle_gitea_get_file_at_ref,
         handle_gitea_get_pr_file_diff,
         handle_gitea_inspect_ci_jobs,
         handle_gitea_inspect_pr,
         handle_gitea_queue_integration_merge,
+        handle_gitea_submit_pr_review,
         is_gitea_read_allowed_for_active_profile,
         is_merge_allowed_for_active_profile,
     )
@@ -103,5 +107,12 @@ def register(ctx: Any) -> None:
         toolset="fleet_merge",
         schema=MERGE_TOOL_SCHEMA,
         handler=lambda params, **_: handle_gitea_queue_integration_merge(params),
+        check_fn=is_merge_allowed_for_active_profile,
+    )
+    ctx.register_tool(
+        name="gitea_submit_pr_review",
+        toolset="fleet_merge",
+        schema=SUBMIT_REVIEW_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_gitea_submit_pr_review(params),
         check_fn=is_merge_allowed_for_active_profile,
     )

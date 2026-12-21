@@ -974,6 +974,143 @@ def run_merge(
         }
 
 
+_VALID_REVIEW_EVENTS = frozenset({"APPROVED", "REQUEST_CHANGES", "COMMENT"})
+
+
+def _load_critic_token(env: Mapping[str, str]) -> str:
+    token_file = env.get("HERMES_GITEA_CRITIC_TOKEN_FILE", "").strip()
+    if token_file:
+        try:
+            token = Path(token_file).read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+        if token:
+            return token
+    return env.get("HERMES_GITEA_CRITIC_TOKEN", "").strip()
+
+
+def submit_pr_review(
+    repo: str,
+    pr_number: int,
+    head_sha: str,
+    event: str,
+    body: str,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Post a Gitea PR review using exclusively the critic review token (never falls back to hermes-bot)."""
+    source = os.environ if env is None else env
+    base_url = source.get("HERMES_GITEA_URL", "").strip().rstrip("/")
+    token = _load_critic_token(source)
+    if not base_url or not token:
+        return {
+            "ok": False,
+            "status": "error",
+            "error": "HERMES_GITEA_URL or HERMES_GITEA_CRITIC_TOKEN_FILE/HERMES_GITEA_CRITIC_TOKEN missing",
+        }
+    norm_event = str(event or "").strip().upper()
+    if norm_event not in _VALID_REVIEW_EVENTS:
+        return {
+            "ok": False,
+            "status": "rejected",
+            "error": f"invalid review event {event!r}; expected APPROVED, REQUEST_CHANGES, or COMMENT",
+        }
+    clean_body = str(body or "").strip()
+    if norm_event == "REQUEST_CHANGES" and not clean_body:
+        return {
+            "ok": False,
+            "status": "rejected",
+            "error": "body is required when event is REQUEST_CHANGES",
+        }
+
+    ctx = ssl.create_default_context()
+    pr_url = f"{base_url}/api/v1/repos/{repo}/pulls/{pr_number}"
+    try:
+        pr_data = _get_json(pr_url, token, ctx)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
+        return {
+            "ok": False,
+            "status": "rejected",
+            "http_status": int(exc.code),
+            "repo": repo,
+            "pr_number": pr_number,
+            "error": f"PR lookup failed: {_sanitize_error(err_body, token) or f'HTTP {exc.code}'}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "pr_number": pr_number,
+            "error": f"PR lookup failed: {_sanitize_error(str(exc), token)}",
+        }
+
+    if not isinstance(pr_data, dict):
+        return {"ok": False, "status": "error", "error": "PR lookup returned unexpected payload"}
+    if str(pr_data.get("state") or "").strip().lower() != "open":
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "pr_number": pr_number,
+            "error": f"PR #{pr_number} is not open",
+        }
+    actual_head = str((pr_data.get("head") or {}).get("sha") or "").strip()
+    if not _sha_matches(actual_head, head_sha):
+        return {
+            "ok": False,
+            "status": "rejected",
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": actual_head,
+            "error": f"PR #{pr_number} head SHA {actual_head[:12]} does not match reviewed {head_sha[:12]}",
+        }
+
+    review_url = f"{base_url}/api/v1/repos/{repo}/pulls/{pr_number}/reviews"
+    payload = {"event": norm_event, "body": clean_body, "commit_id": actual_head}
+    req = urllib.request.Request(
+        review_url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers=_headers(token, content_type="application/json"),
+    )
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=20) as resp:
+            raw = resp.read(32768).decode("utf-8", errors="replace").strip()
+            data = json.loads(raw) if raw else {}
+            return {
+                "ok": True,
+                "status": "submitted",
+                "http_status": int(resp.status),
+                "repo": repo,
+                "pr_number": pr_number,
+                "head_sha": actual_head,
+                "event": norm_event,
+                "review_id": data.get("id") if isinstance(data, dict) else None,
+            }
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
+        return {
+            "ok": False,
+            "status": "rejected",
+            "http_status": int(exc.code),
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": actual_head,
+            "error": f"review submission failed: {_sanitize_error(err_body, token) or f'HTTP {exc.code}'}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": actual_head,
+            "error": f"review submission failed: {_sanitize_error(str(exc), token)}",
+        }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Queue a guarded Gitea integration branch merge.")
     parser.add_argument("--repo", required=True)

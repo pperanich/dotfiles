@@ -20,6 +20,7 @@ from .merge_runner import (
     inspect_ci_jobs,
     inspect_pr,
     run_merge,
+    submit_pr_review,
 )
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -136,6 +137,29 @@ MERGE_TOOL_SCHEMA: dict[str, Any] = {
             "message": {"type": "string", "description": "Optional squash commit message body."},
         },
         "required": ["repo", "pr_number", "head_sha"],
+    },
+}
+
+SUBMIT_REVIEW_TOOL_SCHEMA: dict[str, Any] = {
+    "name": "gitea_submit_pr_review",
+    "description": (
+        "Submit a formal Gitea PR review (APPROVED, REQUEST_CHANGES, or COMMENT) bound to the exact "
+        "reviewed head_sha using the dedicated critic account token (never falls back to hermes-bot)."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo": {"type": "string", "description": "Gitea repository in owner/name format."},
+            "pr_number": {"type": "integer", "minimum": 1, "description": "Pull request number on Gitea."},
+            "head_sha": {"type": "string", "description": "Exact reviewed 7-40 char commit SHA."},
+            "event": {
+                "type": "string",
+                "enum": ["APPROVED", "REQUEST_CHANGES", "COMMENT"],
+                "description": "Gitea review event type.",
+            },
+            "body": {"type": "string", "description": "Review summary (required for REQUEST_CHANGES)."},
+        },
+        "required": ["repo", "pr_number", "head_sha", "event", "body"],
     },
 }
 
@@ -400,3 +424,37 @@ def handle_gitea_queue_integration_merge(
         **kwargs,
     )
     return json.dumps(result)
+
+
+def handle_gitea_submit_pr_review(
+    params: dict[str, Any],
+    *,
+    hermes_home: Path | None = None,
+    review_fn: Callable[..., dict[str, Any]] = submit_pr_review,
+) -> str:
+    if not is_merge_allowed_for_active_profile(hermes_home=hermes_home):
+        return json.dumps({"ok": False, "error": "PR review submission is disabled for this profile"})
+
+    repo = str(params.get("repo") or "").strip()
+    if not _REPO_RE.fullmatch(repo):
+        return json.dumps({"ok": False, "error": f"invalid repo {repo!r}; expected owner/name"})
+
+    raw_pr = params.get("pr_number")
+    if isinstance(raw_pr, bool) or not isinstance(raw_pr, int) or raw_pr < 1:
+        return json.dumps({"ok": False, "error": "pr_number must be a positive integer"})
+
+    head_sha = str(params.get("head_sha") or "").strip()
+    if not _SHA_RE.fullmatch(head_sha):
+        return json.dumps({"ok": False, "error": "head_sha must be a 7-40 character hex commit SHA"})
+
+    event = str(params.get("event") or "").strip().upper()
+    if event not in {"APPROVED", "REQUEST_CHANGES", "COMMENT"}:
+        return json.dumps({"ok": False, "error": "event must be APPROVED, REQUEST_CHANGES, or COMMENT"})
+
+    body = str(params.get("body") or "")
+    if "\u2014" in body:
+        return json.dumps({"ok": False, "error": "review body must not contain em dashes"})
+    if event == "REQUEST_CHANGES" and not body.strip():
+        return json.dumps({"ok": False, "error": "body is required when event is REQUEST_CHANGES"})
+
+    return json.dumps(review_fn(repo, raw_pr, head_sha, event, body))

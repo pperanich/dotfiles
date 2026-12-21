@@ -409,16 +409,16 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1796719243,
-        "narHash": "sha256-DAvIGKmC5QLYesRq8jNy/gkuBkl+O+XkZoCOc0BXlRo=",
+        "lastModified": 1797748423,
+        "narHash": "sha256-XPBY/+2rEMFjb7LDEuLmRB6KKmWOGb8NNS7LJlBf6wM=",
         "owner": "NousResearch",
         "repo": "hermes-agent",
-        "rev": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+        "rev": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
         "type": "github"
       },
       "original": {
         "owner": "NousResearch",
-        "ref": "v1.0.0",
+        "ref": "v1.0.8",
         "repo": "hermes-agent",
         "type": "github"
       }
@@ -426,11 +426,11 @@
     "hermes-rex-cockpit": {
       "flake": false,
       "locked": {
-        "lastModified": 1797793590,
-        "narHash": "sha256-3qvXkf3GkA18kttT0+jxxMnVQzQ0mhFLTs/JaUKBOgY=",
+        "lastModified": 1797815135,
+        "narHash": "sha256-aADUA1iRmspcmxBJR4JKOxH0M00BJuR9TJ7Yxy19N+4=",
         "ref": "main",
-        "rev": "31779da64d48f36cdad48820c45b8364b5ba693e",
-        "revCount": 35,
+        "rev": "516ab035915add2be7c505bf07294c08249f67b9",
+        "revCount": 36,
         "type": "git",
         "url": "ssh://git@gitea.prestonperanich.com/pperanich/hermes-rex-cockpit.git"
       },

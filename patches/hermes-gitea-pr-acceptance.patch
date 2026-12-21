@@ -1,0 +1,479 @@
+diff --git a/hermes_cli/kanban_db.py b/hermes_cli/kanban_db.py
+index 0f326ad..4dcddcb 100644
+--- a/hermes_cli/kanban_db.py
++++ b/hermes_cli/kanban_db.py
+@@ -2649,9 +2649,10 @@ def complete_task(
+                        claim_expires= NULL,
+                        worker_pid   = NULL,
+                        block_kind   = NULL,
+-                       block_recurrences = 0
++                       block_recurrences = 0,
++                       scheduled_until = NULL
+                  WHERE id = ?
+-                   AND status IN ('running', 'ready', 'blocked', 'review')
++                   AND status IN ('running', 'ready', 'blocked', 'review', 'scheduled')
+                 """
+         params: tuple = (result, now, task_id)
+         if expected_run_id is not None:
+diff --git a/hermes_cli/kanban_pr_acceptance.py b/hermes_cli/kanban_pr_acceptance.py
+index 73ea1a5..3f824cb 100644
+--- a/hermes_cli/kanban_pr_acceptance.py
++++ b/hermes_cli/kanban_pr_acceptance.py
+@@ -11,21 +11,89 @@ org's private repos (#122689).
+ from __future__ import annotations
+ 
+ import json
++import os
+ import re
++import ssl
+ import subprocess
++import urllib.error
++import urllib.request
+ from pathlib import Path
+-from urllib.parse import quote
++from urllib.parse import quote, urlparse
+ 
+ _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+ _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
++_GITEA_REPO = re.compile(r"gitea:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
++_GITEA_PR_PATH = re.compile(r"/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/([1-9][0-9]*)")
++_FULL_SHA = re.compile(r"[0-9a-f]{40}")
++_SHA_PREFIX = re.compile(r"[0-9a-fA-F]{7,40}")
++
++
++def _configured_gitea_base(env: dict[str, str] | None = None) -> str:
++    source = os.environ if env is None else env
++    return str(source.get("HERMES_GITEA_URL") or "").strip().rstrip("/")
++
++
++def _origin_tuple(url: str) -> tuple[str, str, int | None] | None:
++    try:
++        parsed = urlparse(url)
++    except ValueError:
++        return None
++    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
++        return None
++    try:
++        port = parsed.port
++    except ValueError:
++        return None
++    default_port = 443 if parsed.scheme == "https" else 80
++    return (parsed.scheme.lower(), parsed.hostname.lower(), port or default_port)
++
++
++def match_gitea_pr(url: str | None, *, env: dict[str, str] | None = None) -> tuple[str, int] | None:
++    """Return ``(repo, number)`` iff *url* matches the configured first-party ``HERMES_GITEA_URL``."""
++    if not isinstance(url, str) or not url.strip():
++        return None
++    base = _configured_gitea_base(env)
++    if not base:
++        return None
++    base_origin = _origin_tuple(base)
++    pr_origin = _origin_tuple(url.strip())
++    if base_origin is None or pr_origin is None or pr_origin != base_origin:
++        return None
++    parsed = urlparse(url.strip())
++    if parsed.query or parsed.fragment or parsed.username or parsed.password:
++        return None
++    match = _GITEA_PR_PATH.fullmatch(parsed.path)
++    if not match:
++        return None
++    return (match[1], int(match[2]))
++
++
++def is_gitea_contract(value: str | None, *, env: dict[str, str] | None = None) -> bool:
++    if not isinstance(value, str):
++        return False
++    return bool(_GITEA_REPO.fullmatch(value) or match_gitea_pr(value, env=env) is not None)
+ 
+ 
+ def validate_contract(value: str | None) -> str:
+     if value is None or value == "local-only":
+         return "local-only"
+-    if not isinstance(value, str) or not (_REPO.fullmatch(value) or _PR.fullmatch(value)):
+-        raise ValueError("completion_contract must be local-only, OWNER/REPO, or an exact GitHub PR URL")
+-    return value
++    if not isinstance(value, str):
++        raise ValueError(
++            "completion_contract must be local-only, OWNER/REPO, gitea:OWNER/REPO, "
++            "an exact GitHub PR URL, or a first-party Gitea PR URL matching HERMES_GITEA_URL"
++        )
++    if _REPO.fullmatch(value) or _PR.fullmatch(value):
++        return value
++    if _GITEA_REPO.fullmatch(value):
++        if not _configured_gitea_base():
++            raise ValueError("gitea:OWNER/REPO completion_contract requires HERMES_GITEA_URL")
++        return value
++    if match_gitea_pr(value) is not None:
++        return value
++    raise ValueError(
++        "completion_contract must be local-only, OWNER/REPO, gitea:OWNER/REPO, "
++        "an exact GitHub PR URL, or a first-party Gitea PR URL matching HERMES_GITEA_URL"
++    )
+ 
+ 
+ def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
+@@ -80,6 +148,8 @@ _GH_GITHUB_LOGIN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR")
+ # (a proxy in .env is documented; a routed child loses the launcher's .env copy).
+ _GH_TRANSPORT_KEYS = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy",
+                       "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR")
++_GITEA_CRED_KEYS = ("HERMES_GITEA_URL", "HERMES_GITEA_READ_TOKEN_FILE", "HERMES_GITEA_TOKEN_FILE",
++                    "HERMES_GITEA_READ_TOKEN", "HERMES_GITEA_TOKEN")
+ 
+ 
+ def _gh_env(profile_home: str | None) -> dict[str, str] | None:
+@@ -121,6 +191,280 @@ def _gh_env(profile_home: str | None) -> dict[str, str] | None:
+     return env
+ 
+ 
++
++def _gitea_env(profile_home: str | None) -> dict[str, str]:
++    """Resolve scoped Gitea read credentials for the card's assignee profile."""
++    if not profile_home:
++        return {
++            key: os.environ[key]
++            for key in (*_GITEA_CRED_KEYS, *_GH_TRANSPORT_KEYS)
++            if key in os.environ
++        }
++    from agent.secret_scope import build_profile_secret_scope
++    from terminal_backends.local import _is_routed_home, hermes_subprocess_env, served_profile_child_env
++    base = hermes_subprocess_env(inherit_credentials=False)
++    if _is_routed_home(profile_home):
++        for key in _GITEA_CRED_KEYS:
++            base.pop(key, None)
++    env = served_profile_child_env(base=base, target_home=profile_home, inherit_credentials=False)
++    scope = build_profile_secret_scope(Path(profile_home))
++    env.update((key, scope[key]) for key in _GITEA_CRED_KEYS if scope.get(key))
++    env.update((key, scope[key]) for key in _GH_TRANSPORT_KEYS if key in scope)
++    return env
++
++
++def _read_gitea_token(env: dict[str, str]) -> str:
++    for file_key in ("HERMES_GITEA_READ_TOKEN_FILE", "HERMES_GITEA_TOKEN_FILE"):
++        raw_path = str(env.get(file_key) or "").strip()
++        if raw_path:
++            try:
++                tok = Path(raw_path).read_text(encoding="utf-8").strip()
++            except OSError:
++                return ""
++            if tok:
++                return tok
++    for tok_key in ("HERMES_GITEA_READ_TOKEN", "HERMES_GITEA_TOKEN"):
++        tok = str(env.get(tok_key) or "").strip()
++        if tok:
++            return tok
++    return ""
++
++
++def _gitea_get_json(base_url: str, endpoint: str, token: str, *, timeout: int = 20):
++    url = f"{base_url.rstrip('/')}/api/v1/{endpoint.lstrip('/')}"
++    req = urllib.request.Request(
++        url,
++        headers={"Authorization": f"token {token}", "Accept": "application/json"},
++    )
++    ctx = ssl.create_default_context() if url.startswith("https://") else None
++    try:
++        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
++            return json.loads(resp.read(524_288).decode("utf-8", errors="replace"))
++    except urllib.error.HTTPError as exc:
++        if exc.code in {401, 403, 404}:
++            raise _GateAuthError(f"HTTP {exc.code} on {endpoint.split('?')[0]}") from None
++        raise ValueError(f"Gitea HTTP {exc.code} on {endpoint.split('?')[0]}") from None
++
++
++def _sha_matches(actual_sha: str, expected_sha: str) -> bool:
++    actual = actual_sha.strip().lower()
++    expected = expected_sha.strip().lower()
++    if not actual or not expected or not _SHA_PREFIX.fullmatch(expected):
++        return False
++    return actual == expected or (len(expected) >= 7 and actual.startswith(expected))
++
++
++def _evaluate_gitea_reviews(reviews: list[dict], sha: str, protection: dict) -> tuple[str, str]:
++    """Return ``(classification, detail)`` enforcing branch-protection review rules."""
++    req_approvals = int(protection.get("required_approvals") or 0)
++    block_rejected = bool(protection.get("block_on_rejected_reviews"))
++    dismiss_stale = bool(protection.get("dismiss_stale_approvals"))
++    whitelist_on = bool(protection.get("enable_approvals_whitelist"))
++    whitelist = {
++        str(u).strip().lower()
++        for u in (protection.get("approvals_whitelist_username") or [])
++        if str(u).strip()
++    }
++    if req_approvals <= 0 and not block_rejected:
++        return "success", ""
++
++    latest_by_user: dict[str, dict] = {}
++    for item in sorted(reviews, key=lambda r: int(r.get("id") or 0)):
++        if not isinstance(item, dict) or item.get("dismissed") is True:
++            continue
++        state = str(item.get("state") or "").strip().upper()
++        if state not in {"APPROVED", "REQUEST_CHANGES"}:
++            continue
++        user = str((item.get("user") or {}).get("login") or "").strip().lower()
++        if not user:
++            continue
++        commit_id = str(item.get("commit_id") or "").strip().lower()
++        if dismiss_stale and commit_id and commit_id != sha:
++            continue
++        latest_by_user[user] = item
++
++    if block_rejected:
++        rejecting = sorted(
++            u for u, r in latest_by_user.items()
++            if str(r.get("state") or "").strip().upper() == "REQUEST_CHANGES"
++        )
++        if rejecting:
++            return "review_rejected", f"Active REQUEST_CHANGES review(s) from: {', '.join(rejecting)}."
++
++    if req_approvals > 0:
++        approvers = [
++            u for u, r in latest_by_user.items()
++            if str(r.get("state") or "").strip().upper() == "APPROVED"
++            and (not whitelist_on or u in whitelist)
++        ]
++        if len(approvers) < req_approvals:
++            return (
++                "review_missing",
++                f"Required {req_approvals} approval(s) on exact head {sha[:12]}; found {len(approvers)}.",
++            )
++    return "success", ""
++
++
++def _collect_gitea_acceptance(
++    contract: str,
++    published_pr: str | None,
++    assignee: str | None = None,
++    expected_head_sha: str | None = None,
++) -> dict:
++    receipt = {
++        "ok": False,
++        "forge": "gitea",
++        "classification": "missing",
++        "head_sha": None,
++        "pr_url": published_pr,
++        "checks": [],
++        "recovery": (
++            "Fix required failures, wait for pending checks or required reviews, then retry completion. "
++            "Use kanban_block if human input is needed; receipts remain on the task event log."
++        ),
++    }
++    try:
++        profile_home = _assignee_profile_home(assignee)
++        env = _gitea_env(profile_home)
++        base_url = _configured_gitea_base(env)
++        if not base_url:
++            raise _GateAuthError("HERMES_GITEA_URL is not configured for this profile")
++        token = _read_gitea_token(env)
++        if not token:
++            raise _GateAuthError("no Gitea read token configured for this profile")
++
++        declared_repo = _GITEA_REPO.fullmatch(contract)
++        declared_pr = match_gitea_pr(contract, env=env)
++        url = contract if declared_pr else published_pr
++        matched_pr = match_gitea_pr(url, env=env)
++        if (
++            matched_pr is None
++            or (declared_repo and matched_pr[0] != declared_repo[1])
++            or (declared_pr and published_pr and published_pr != contract)
++        ):
++            receipt["detail"] = "Supply metadata.published_pr matching the persisted Gitea completion contract."
++            return receipt
++
++        repo, number = matched_pr
++        receipt["pr_url"] = url
++        pr = _gitea_get_json(base_url, f"repos/{repo}/pulls/{number}", token)
++        if not isinstance(pr, dict):
++            raise ValueError("unexpected PR payload")
++        sha = str((pr.get("head") or {}).get("sha") or "").strip().lower()
++        branch = str((pr.get("base") or {}).get("ref") or "").strip()
++        pr_state = str(pr.get("state") or "").strip().lower()
++        pr_merged = bool(pr.get("merged"))
++        receipt["head_sha"] = sha or None
++        if not _FULL_SHA.fullmatch(sha) or not branch or (pr_state not in {"open", "merged"} and not pr_merged):
++            raise ValueError("PR is closed or current head is unavailable")
++        if expected_head_sha and not _sha_matches(sha, expected_head_sha):
++            receipt.update(
++                classification="stale",
++                detail=f"PR head {sha[:12]} does not match expected_head_sha {expected_head_sha[:12]}.",
++            )
++            return receipt
++
++        protections = _gitea_get_json(base_url, f"repos/{repo}/branch_protections", token)
++        if not isinstance(protections, list):
++            raise ValueError("unexpected branch_protections payload")
++        rule = next(
++            (r for r in protections if isinstance(r, dict) and str(r.get("branch_name") or "") == branch),
++            None,
++        )
++        required_contexts = [
++            str(c).strip()
++            for c in ((rule or {}).get("status_check_contexts") or [])
++            if str(c).strip()
++        ]
++        receipt["required"] = [{"context": c} for c in sorted(set(required_contexts))]
++        if not rule or not rule.get("enable_status_check") or not required_contexts:
++            receipt["detail"] = (
++                "No repository-required status checks are configured on Gitea; "
++                "explicitly use a local-only contract for non-CI tasks."
++            )
++            return receipt
++
++        status_payload = _gitea_get_json(base_url, f"repos/{repo}/commits/{sha}/status", token)
++        if not isinstance(status_payload, dict):
++            raise ValueError("unexpected commit status payload")
++        raw_statuses = [s for s in (status_payload.get("statuses") or []) if isinstance(s, dict)]
++
++        outcomes = []
++        for context in sorted(set(required_contexts)):
++            observed = [s for s in raw_statuses if str(s.get("context") or "").strip() == context]
++            if not observed:
++                outcomes.append("missing")
++                receipt["checks"].append({"name": context, "classification": "missing", "head_sha": sha})
++                continue
++            latest = max(observed, key=lambda s: int(s.get("id") or 0))
++            raw_state = str(latest.get("status") or latest.get("state") or "").strip().lower()
++            classification = {
++                "success": "success",
++                "failure": "failure",
++                "error": "infra",
++                "pending": "pending",
++                "queued": "pending",
++                "running": "pending",
++            }.get(raw_state, "infra")
++            outcomes.append(classification)
++            receipt["checks"].append({
++                "name": context,
++                "id": latest.get("id"),
++                "url": latest.get("target_url"),
++                "head_sha": sha,
++                "classification": classification,
++                "conclusion": raw_state,
++            })
++
++        review_class = "success"
++        review_detail = ""
++        if int(rule.get("required_approvals") or 0) > 0 or bool(rule.get("block_on_rejected_reviews")):
++            reviews_payload = _gitea_get_json(base_url, f"repos/{repo}/pulls/{number}/reviews", token)
++            if not isinstance(reviews_payload, list):
++                raise ValueError("unexpected reviews payload")
++            review_class, review_detail = _evaluate_gitea_reviews(reviews_payload, sha, rule)
++
++        current = _gitea_get_json(base_url, f"repos/{repo}/pulls/{number}", token)
++        cur_sha = str((current.get("head") or {}).get("sha") or "").strip().lower()
++        cur_branch = str((current.get("base") or {}).get("ref") or "").strip()
++        cur_state = str(current.get("state") or "").strip().lower()
++        cur_merged = bool(current.get("merged"))
++        if cur_sha != sha or cur_branch != branch or (cur_state == "closed" and not cur_merged):
++            receipt.update(classification="stale", detail="PR head/base changed while collecting evidence; retry.")
++            return receipt
++
++        bad_ci = next((x for x in outcomes if x != "success"), None)
++        if bad_ci is not None:
++            bad_names = [c["name"] for c in receipt["checks"] if c["classification"] != "success"]
++            receipt.update(
++                classification=bad_ci,
++                detail=f"Required check(s) not passing on {sha[:12]}: {', '.join(bad_names)}.",
++            )
++            return receipt
++        if review_class != "success":
++            receipt.update(classification=review_class, detail=review_detail)
++            return receipt
++
++        receipt["classification"] = "success"
++        receipt["ok"] = True
++        return receipt
++    except _GateAuthError as exc:
++        login = f"assignee profile {assignee!r}'s Gitea login" if assignee else "the ambient Gitea login"
++        receipt.update(
++            classification="auth",
++            detail=(
++                f"Gitea refused the acceptance read ({exc}) as {login}; "
++                "fix that profile's Gitea read credentials/access, then retry completion."
++            ),
++        )
++        return receipt
++    except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError, IndexError):
++        receipt.update(
++            classification="infra",
++            detail="Gitea acceptance evidence unavailable or incomplete; check API access and retry.",
++        )
++        return receipt
++
+ def _assignee_profile_home(assignee: str | None) -> str | None:
+     """Home whose ``gh`` login must read the contract repo — the assignee's, resolved
+     exactly as the dispatcher resolves the worker's home — or None (unassigned) so the
+@@ -135,8 +479,19 @@ def _assignee_profile_home(assignee: str | None) -> str | None:
+         raise _GateAuthError(f"assignee profile {assignee!r} cannot be resolved") from None
+ 
+ 
+-def collect_acceptance(contract: str, published_pr: str | None,
+-                       assignee: str | None = None) -> dict:
++def collect_acceptance(
++    contract: str,
++    published_pr: str | None,
++    assignee: str | None = None,
++    expected_head_sha: str | None = None,
++) -> dict:
++    if is_gitea_contract(contract) or match_gitea_pr(published_pr) is not None:
++        return _collect_gitea_acceptance(
++            contract,
++            published_pr,
++            assignee=assignee,
++            expected_head_sha=expected_head_sha,
++        )
+     receipt = {"ok": False, "classification": "missing", "head_sha": None,
+                "pr_url": published_pr, "checks": [],
+                "recovery": "Fix required failures, rerun infrastructure checks or wait, then retry completion. "
+diff --git a/hermes_cli/kanban_pr_acceptance_store.py b/hermes_cli/kanban_pr_acceptance_store.py
+index bbc56b6..ea245f4 100644
+--- a/hermes_cli/kanban_pr_acceptance_store.py
++++ b/hermes_cli/kanban_pr_acceptance_store.py
+@@ -2,7 +2,7 @@
+ from __future__ import annotations
+ 
+ from hermes_cli.kanban_db_connect import write_txn
+-from hermes_cli.kanban_pr_acceptance import _PR, collect_acceptance
++from hermes_cli.kanban_pr_acceptance import _GITEA_REPO, _PR, collect_acceptance, match_gitea_pr
+ 
+ 
+ def _snapshot(conn, task_id):
+@@ -17,22 +17,34 @@ def prepare_acceptance(conn, task_id, expected_run_id, metadata):
+     run_id, status, contract = snapshot
+     if not contract or contract == "local-only":
+         return None
+-    if status not in {"running", "ready", "blocked", "review"} or (expected_run_id is not None and run_id != expected_run_id):
++    if status not in {"running", "ready", "blocked", "review", "scheduled"} or (expected_run_id is not None and run_id != expected_run_id):
+         return False
+     published_pr = metadata.get("published_pr") if isinstance(metadata, dict) else None
++    expected_head_sha = None
++    if isinstance(metadata, dict):
++        raw_sha = metadata.get("expected_head_sha") or metadata.get("head_sha")
++        if isinstance(raw_sha, str) and raw_sha.strip():
++            expected_head_sha = raw_sha.strip()
+     match = _PR.fullmatch(published_pr) if isinstance(published_pr, str) else None
++    gitea_match = match_gitea_pr(published_pr) if isinstance(published_pr, str) else None
++    gitea_contract = _GITEA_REPO.fullmatch(contract) if isinstance(contract, str) else None
+     # Publication binds once. Retrying cannot replace the task's PR with a green sibling.
+-    if match and contract == match[1]:
++    if (match and contract == match[1]) or (gitea_match and gitea_contract and gitea_contract[1] == gitea_match[0]):
+         with write_txn(conn):
+             if _snapshot(conn, task_id) != snapshot:
+                 return False
+             conn.execute("UPDATE tasks SET completion_contract=? WHERE id=?", (published_pr, task_id))
+         snapshot = (run_id, status, published_pr)
+         contract = published_pr
+-    # The assignee profile's gh login owns the repo: acceptance must not run as
++    # The assignee profile's forge login owns the repo: acceptance must not run as
+     # the ambient login of whichever process completes the card (#122689).
+     assignee = conn.execute("SELECT assignee FROM tasks WHERE id=?", (task_id,)).fetchone()["assignee"]
+-    return snapshot, collect_acceptance(contract, published_pr, assignee=assignee)
++    return snapshot, collect_acceptance(
++        contract,
++        published_pr,
++        assignee=assignee,
++        expected_head_sha=expected_head_sha,
++    )
+ 
+ 
+ def record_acceptance(conn, task_id, acceptance):

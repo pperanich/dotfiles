@@ -16,7 +16,7 @@ _: {
         lib.optionalAttrs
           (
             (config.services.vaultwarden.enable or false)
-            && (config.services.vaultwarden.dbBackend or "sqlite") == "sqlite"
+            && lib.hasPrefix "sqlite" (config.services.vaultwarden.dbBackend or "sqlite")
           )
           {
             vaultwarden = "${

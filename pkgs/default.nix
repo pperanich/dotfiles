@@ -23,5 +23,6 @@
     inherit (inputs) uv2nix pyproject-nix pyproject-build-systems;
   };
   hermes-fleet-policy = pkgs.callPackage ./hermes-fleet-policy { };
+  hermes-repo-sync = pkgs.callPackage ./hermes-repo-sync { };
   vaultwarden-recover = pkgs.callPackage ./vaultwarden-recover { };
 }

@@ -263,6 +263,12 @@ in
           }
         ];
       };
+      repoSync.checkouts = map (repo: "${config.my.hermesCoordinator.stateDir}/repos/${repo}") [
+        "feed-me"
+        "ferro"
+        "fuji-recipe-lab"
+        "passage"
+      ];
       extraEnv = {
         HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/pages,pperanich/passage,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
         HERMES_WIKI_DIR = "${config.my.hermesCoordinator.stateDir}/wiki";

@@ -65,8 +65,9 @@ These three scripts remain in `bin/` for ad-hoc historical use and are not wired
 
 ### Internal and Overlay-Only Under `pkgs/`
 
-| Path                       | Role                                                                                                                                     |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `pkgs/dotfiles-sync/`      | `writeShellApplication` used by `homeManager.base` Stow activation to fast-forward `~/dotfiles` cleanly to `inputs.self.rev`.            |
-| `pkgs/rex-project-picker/` | Stow-managed Lua command-palette plugin (`home/.config/rex/rex-project-picker`) verified by `checks.<system>.rex-project-picker-config`. |
-| `pkgs/dmg-app.nix`         | Helper builder for macOS `.dmg` apps (`hdiutil` mount + `codesign` `TeamIdentifier` check); currently unused.                            |
+| Path                       | Role                                                                                                                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pkgs/dotfiles-sync/`      | `writeShellApplication` used by `homeManager.base` Stow activation to fast-forward `~/dotfiles` cleanly to `inputs.self.rev`.                                                    |
+| `pkgs/hermes-repo-sync/`   | `writeShellApplication` that runs `dotfiles-sync` against `origin/main` for each checkout in `my.hermesCoordinator.repoSync`; tested by `checks.<system>.hermes-repo-sync-test`. |
+| `pkgs/rex-project-picker/` | Stow-managed Lua command-palette plugin (`home/.config/rex/rex-project-picker`) verified by `checks.<system>.rex-project-picker-config`.                                         |
+| `pkgs/dmg-app.nix`         | Helper builder for macOS `.dmg` apps (`hdiutil` mount + `codesign` `TeamIdentifier` check); currently unused.                                                                    |

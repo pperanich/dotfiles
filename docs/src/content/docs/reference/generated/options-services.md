@@ -3626,6 +3626,24 @@ Interval in seconds between scheduled QMD collection update and embed runs.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 
+#### `my.hermesCoordinator.repoSync.checkouts`
+
+Absolute paths of Git checkouts to keep fast-forwarded to `origin/main`, because Hermes starts each Kanban worktree from the checkout's current commit.
+
+- **Type**: `list of string`
+- **Default**: `[ ]`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.repoSync.intervalSeconds`
+
+Interval in seconds between checkout sync runs.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `300`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
 #### `my.hermesCoordinator.rex.enable`
 
 Run a persistent Rex server under the Hermes user for local coding sessions.

@@ -1090,6 +1090,18 @@ in
               description = "Markdown collections managed and refreshed by the QMD timer.";
             };
           };
+          repoSync = {
+            checkouts = mkOption {
+              type = types.listOf types.str;
+              default = [ ];
+              description = "Absolute paths of Git checkouts to keep fast-forwarded to `origin/main`, because Hermes starts each Kanban worktree from the checkout's current commit.";
+            };
+            intervalSeconds = mkOption {
+              type = types.ints.positive;
+              default = 300;
+              description = "Interval in seconds between checkout sync runs.";
+            };
+          };
           extraEnv = mkOption {
             type = types.attrsOf types.str;
             default = { };
@@ -1675,6 +1687,23 @@ in
                   ProcessType = "Background";
                   StandardOutPath = "${logDir}/qmd-refresh.stdout.log";
                   StandardErrorPath = "${logDir}/qmd-refresh.stderr.log";
+                  EnvironmentVariables = sharedEnv;
+                };
+              };
+            })
+            (lib.mkIf (cfg.repoSync.checkouts != [ ]) {
+              launchd.daemons.hermes-repo-sync = {
+                command = "${lib.getExe pkgs.hermes-repo-sync} ${lib.escapeShellArgs cfg.repoSync.checkouts}";
+                serviceConfig = {
+                  Label = "org.nixos.hermes-repo-sync";
+                  UserName = cfg.user;
+                  GroupName = cfg.group;
+                  WorkingDirectory = workspaceDir;
+                  RunAtLoad = true;
+                  StartInterval = cfg.repoSync.intervalSeconds;
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/repo-sync.stdout.log";
+                  StandardErrorPath = "${logDir}/repo-sync.stderr.log";
                   EnvironmentVariables = sharedEnv;
                 };
               };

@@ -55,7 +55,7 @@ systemctl status sccache-webdav.service sccache-webdav-prune.timer
 ## Offsite Backups and Windows Keep-Alive
 
 - **Restic to Google Drive (`04:00`)**: Backs up `/home/pperanich` with `metricsDir = null` and Healthchecks.io ping, excluding toolchains and caches (`.cache`, `micromamba`, `.npm`, `.npm-global`, `.rustup`, `.cargo`, `go`, `.*-server`, `target/{debug,release,front}`, `node_modules`, `.venv`, `.direnv`).
-- **Windows Keep-Alive (`bin/wsl-keepalive.ps1`)**: Run once elevated on `pp-wd1` to keep `pp-wsl1` reachable without an interactive Windows login. It sets AC standby/hibernate timeouts to `0` (`powercfg`), pins `vmIdleTimeout=-1` and `instanceIdleTimeout=-1` in `%UserProfile%\.wslconfig`, and registers an `S4U` startup scheduled task running `exec sleep infinity`.
+- **Windows Keep-Alive (`bin/wsl-keepalive.ps1`)**: Run once elevated on `pp-wd1` to keep `pp-wsl1` reachable without an interactive Windows login. It sets AC standby/hibernate timeouts to `0` (`powercfg`), pins `vmIdleTimeout=-1` and `instanceIdleTimeout=-1` in `%UserProfile%\.wslconfig`, registers an `S4U` startup scheduled task running `exec sleep infinity`, and turns off Tailscale DNS (see [`acceptDns` Split](/architecture/tailnet-and-remote-access/#acceptdns-split-modulessystemtailscalenix)).
 
 Deploy from an admin workstation over the tailnet:
 

@@ -154,6 +154,21 @@ _: {
             }) inZoneServices;
           })
 
+          (lib.optionalAttrs hasHeadscale {
+            my.headscale.extraRecords = lib.concatMap (svc: [
+              {
+                name = svc.domain;
+                type = "A";
+                value = config.my.headscale.routerTailscaleIpv4;
+              }
+              {
+                name = svc.domain;
+                type = "AAAA";
+                value = config.my.headscale.routerTailscaleIpv6;
+              }
+            ]) serviceList;
+          })
+
           # Exempt out-of-zone FQDNs from rebind stripping so Blocky/Unbound serve local split-horizon A records.
           (lib.optionalAttrs hasRouter {
             my.router.dns.extraLocalData = map (svc: "${svc.domain}. A ${svc.upstreamIp}") serviceList;

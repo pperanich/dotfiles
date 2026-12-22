@@ -280,6 +280,39 @@ Host-specific ACLs appended to the default Headscale policy.
 - **Platform**: NixOS
 - **Declared in**: `modules/services/headscale.nix`
 
+#### `my.headscale.extraRecords`
+
+Static DNS records pushed to Tailscale clients via `dns.extra_records` with matching empty split-DNS routes.
+
+- **Type**: `list of (submodule)`
+- **Default**: `[ ]`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/headscale.nix`
+
+#### `my.headscale.extraRecords.*.name`
+
+FQDN answered directly by MagicDNS (`100.100.100.100`).
+
+- **Type**: `string`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/headscale.nix`
+
+#### `my.headscale.extraRecords.*.type`
+
+DNS record type (must match nixpkgs `services.headscale.settings.dns.extra_records`).
+
+- **Type**: `one of "A", "AAAA"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/headscale.nix`
+
+#### `my.headscale.extraRecords.*.value`
+
+Target tailnet IPv4 or IPv6 address.
+
+- **Type**: `string`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/headscale.nix`
+
 #### `my.headscale.listenAddress`
 
 Local address for Headscale HTTP listener.

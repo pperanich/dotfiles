@@ -306,6 +306,11 @@ _: {
                       ;
                   })
                 ];
+
+                system.activationScripts.postActivation.text = lib.mkAfter ''
+                  ${pkgs.coreutils}/bin/timeout 3 ${tailscalePkg}/bin/tailscale set --accept-dns=${lib.boolToString cfg.acceptDns} \
+                    || echo "warning: tailscale set --accept-dns=${lib.boolToString cfg.acceptDns} failed; run it by hand" >&2
+                '';
               }
               (lib.mkIf (cfg.authKeySecret != null) {
                 sops.secrets = lib.optionalAttrs (cfg.authKeySecret != null) {

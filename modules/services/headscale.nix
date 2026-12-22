@@ -109,6 +109,10 @@ _: {
       };
 
       policyFile = pkgs.writeText "headscale-policy.json" (builtins.toJSON cfg.policy);
+
+      extraRecords = lib.unique cfg.extraRecords;
+      extraRecordDomains = lib.unique (map (r: lib.removeSuffix "." (lib.toLower r.name)) extraRecords);
+      effectiveSplitDns = (lib.genAttrs extraRecordDomains (_: [ ])) // cfg.splitDns;
     in
     {
       options.my.headscale = {
@@ -182,6 +186,32 @@ _: {
           description = "Split-DNS domain to nameserver map forwarded over Tailscale (`dns.nameservers.split`).";
         };
 
+        extraRecords = lib.mkOption {
+          type = lib.types.listOf (
+            lib.types.submodule {
+              options = {
+                name = lib.mkOption {
+                  type = lib.types.str;
+                  description = "FQDN answered directly by MagicDNS (`100.100.100.100`).";
+                };
+                type = lib.mkOption {
+                  type = lib.types.enum [
+                    "A"
+                    "AAAA"
+                  ];
+                  description = "DNS record type (must match nixpkgs `services.headscale.settings.dns.extra_records`).";
+                };
+                value = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Target tailnet IPv4 or IPv6 address.";
+                };
+              };
+            }
+          );
+          default = [ ];
+          description = "Static DNS records pushed to Tailscale clients via `dns.extra_records` with matching empty split-DNS routes.";
+        };
+
         extraAcls = lib.mkOption {
           type = lib.types.listOf lib.types.attrs;
           default = [ ];
@@ -252,8 +282,11 @@ _: {
               override_local_dns = false;
               nameservers = {
                 global = cfg.nameservers;
-                split = cfg.splitDns;
+                split = effectiveSplitDns;
               };
+            }
+            // lib.optionalAttrs (extraRecords != [ ]) {
+              extra_records = extraRecords;
             };
           };
         };

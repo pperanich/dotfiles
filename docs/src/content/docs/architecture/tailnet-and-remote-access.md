@@ -12,6 +12,7 @@ Configured via `modules/services/headscale.nix` on `pp-router1`:
 - **Public endpoint**: `https://hs.prestonperanich.com:9443` (local daemon `127.0.0.1:8085`, gRPC `127.0.0.1:50443`, Prometheus metrics `127.0.0.1:9095`, SQLite WAL `/var/lib/headscale/db.sqlite`).
 - **DERP relays**: Uses Tailscale's public DERP map (`https://controlplane.tailscale.com/derpmap/default`); `server.enabled = false`. `headscale.service` orders after `unbound.service` and `blocky.service` so DERP fetches succeed across deploys.
 - **Tailnet addressing**: `100.64.0.0/10` and `fd7a:115c:a1e0::/48` (`sequential`), MagicDNS suffix `pp-ts` (`override_local_dns = false`).
+- **Private service DNS (`dns.extra_records`)**: `my.headscale.extraRecords` pushes dual-stack answers (`A 100.64.0.1` + `AAAA fd7a:115c:a1e0::1`) for every private split-horizon FQDN (from `privateSubdomains` in `machines/pp-router1/caddy.nix` and `my.splitHorizonProxy.services`) with matching empty per-FQDN `dns.nameservers.split` routes. Tailscale answers them in memory at `100.100.100.100` (immune to ISP/router DNS rebinding filters and IPv4-only `AI_ADDRCONFIG`) while keeping iOS in scoped Mode A and leaving public/tunnel/control-plane records on local DNS.
 - **Pinned router IPs**: `pp-router1` expects `100.64.0.1` and `fd7a:115c:a1e0::1`. On any host with `modules/system/tailscale.nix`, `tailscale-ip-verify` checks the assigned tailnet IPs every 5 minutes and alerts if they drift.
 
 ### Why Direct WAN `:9443` Instead of Cloudflare Tunnel
@@ -24,10 +25,13 @@ Cloudflare proxy and Cloudflare Tunnel strip Tailscale's `Upgrade: tailscale-con
 
 ### `acceptDns` Split (`modules/system/tailscale.nix`)
 
-| Host Role                                                 | `acceptDns` | How `.pp-ts` Resolves                                 |
-| --------------------------------------------------------- | ----------- | ----------------------------------------------------- |
-| Darwin workstations & NixOS desktops (`systemd-resolved`) | `true`      | `tailscaled` (`100.100.100.100`) directly             |
-| `pp-router1`, `pp-nas1`, `pp-wsl1`, headless LAN servers  | `false`     | Router Unbound forwards `pp-ts.` to `100.100.100.100` |
+| Host Role                                                      | `acceptDns` | How `.pp-ts` & Split-Horizon Resolve                            |
+| -------------------------------------------------------------- | ----------- | --------------------------------------------------------------- |
+| Roaming Darwin workstations (`pp-ml1`), mobile, NixOS desktops | `true`      | `tailscaled` (`100.100.100.100`) directly (`dns.extra_records`) |
+| `pp-router1`, `pp-nas1`, `pp-ms1`, headless LAN hosts          | `false`     | Router Unbound (`A` split-horizon + `pp-ts.` forward zone)      |
+| `pp-wd1` (Windows) and `pp-wsl1`                               | `false`     | Same, through Windows: WSL inherits `pp-wd1`'s DNS setting      |
+
+Nix does not manage `pp-wd1`; `bin/wsl-keepalive.ps1` turns its Tailscale DNS off. Leave it off: `tag:dev` cannot reach `pp-router1` on `:443`, so the tailnet answers for private services would time out on both hosts and stop their Gitea runners.
 
 ## Headplane Admin UI
 
@@ -49,7 +53,7 @@ Key access boundaries:
 - **`tag:admin`** (`pp-ml1`): Full `*:*` reachability across all hosts and ports.
 - **`tag:agent-host`** (`pp-ms1`): Outbound SSH (`22`) to `tag:router`, `tag:nas`, `tag:dev` (for `deploy-rs` and `rex -S ssh://`), HTTPS (`443`) to `tag:router`/`tag:nas`, DNS (`53`) to `tag:router`, and TCP `7297` to `100.64.0.4` (`extraAcls` for `hermes` only) — never admitted to keyless `pperanich` Rex on other hosts.
 - **`tag:mobile`**: Can reach HTTPS (`443`) and Rex (`7297`/`7298`) on admin, agent-host, router, NAS, and dev hosts, plus DNS (`53`) on the router — **no SSH port 22**.
-- **`tag:dev`** (`pp-wsl1`, `pp-wd1`): Only DNS (`53`) and HTTPS (`443`) on `pp-router1`.
+- **`tag:dev`** (`pp-wsl1`, `pp-wd1`): Only DNS (`53`) and the Gitea-only listener (`8444`) on `pp-router1`, plus TCP `8181` and `9095` on `pp-nas1`.
 - **`tag:router` -> `tag:nas` / `tag:agent-host`**: TCP `22` (Borg on NAS) and `443` (Caddy TLS re-proxy to `pp-nas1` and `pp-ms1`).
 
 :::note[Router `tailscale0` Firewall]

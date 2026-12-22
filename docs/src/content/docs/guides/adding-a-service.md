@@ -30,7 +30,7 @@ Follow [Authoring Modules](/tooling/authoring-modules/) so options appear automa
 
 1. Import `modules.nixos.<name>` and enable `my.<name>` in `machines/pp-router1/configuration.nix`.
 2. Add a Caddy vhost (`mkProxy "localhost:<port>"` or `mkVhost`) in `machines/pp-router1/caddy.nix`.
-3. Add `"<sub>"` to `mkDnsRecords` in `machines/pp-router1/caddy.nix` (`AAAA -> fd7a:115c:a1e0::1`).
+3. Add `"<sub>"` to `privateSubdomains` in `machines/pp-router1/caddy.nix` (populates both `my.cloudflareDns.records` `AAAA -> fd7a:115c:a1e0::1` and `my.headscale.extraRecords` `A`+`AAAA`).
 4. Add `"<sub>"` to the router split-horizon list in `my.router.dns.extraLocalData` (`machines/pp-router1/configuration.nix`, `A -> 10.0.0.1`).
 5. Add the systemd unit name to `my.observability.extraJournalUnits` (`machines/pp-router1/configuration.nix`) if it is not already in `modules/services/observability.nix`'s core list.
 
@@ -45,7 +45,7 @@ Follow [Authoring Modules](/tooling/authoring-modules/) so options appear automa
    - Add the systemd unit (or `<svc>-.*` regex) to `my.logShipping.keepUnits` so Alloy ships logs to `10.0.0.1:3100`.
 2. **On `pp-router1`**:
    - Add `mkNasProxy (mkSub "<svc>") ""` (plus matching `request_body` cap if > default) in `machines/pp-router1/caddy.nix`.
-   - Add `"<svc>"` to `mkDnsRecords` in `machines/pp-router1/caddy.nix`.
+   - Add `"<svc>"` to `privateSubdomains` in `machines/pp-router1/caddy.nix` (populates both `my.cloudflareDns.records` and `my.headscale.extraRecords`).
    - Add `"<svc>"` to the NAS split-horizon list in `my.router.dns.extraLocalData` (`machines/pp-router1/configuration.nix`, `A -> 10.0.0.105`).
 
 ### Pathway C: Public via Cloudflare Tunnel (`pp-router1`)

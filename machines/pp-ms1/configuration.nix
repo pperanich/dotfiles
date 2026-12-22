@@ -100,6 +100,9 @@ in
   my = {
     remoteDeploy.enable = true;
 
+    # Stationary LAN host: resolve *.pp-ts and split-horizon A records via router Unbound.
+    tailscale.acceptDns = false;
+
     # M5 Max (36 GB RAM, 1 TB SSD): size Colima above the shared laptop defaults.
     colima = {
       cpus = 6;

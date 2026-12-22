@@ -49,3 +49,7 @@ Gains:
 ## Amendment (2026-11-29)
 
 Added `tag:agent-host` for workstations that also host autonomous AI coordinators (`pp-ms1`). Moving `pp-ms1` off `tag:admin` removes ambient keyless `pperanich` Rex admission on `pp-router1`, `pp-nas1`, and `pp-wsl1` while keeping SSH (`:22`) for `deploy-rs` and `rex -S ssh://` behind `pperanich`'s `0750`-protected SSH key, plus explicit `extraAcls` admission to `hermes` on `pp-wsl1` (`100.64.0.4:7297`) and router Caddy TLS re-proxy (`tag:router` -> `tag:agent-host:443`).
+
+## Amendment (2026-12-22)
+
+Added `my.headscale.extraRecords` so Headscale pushes dual-stack static answers (`A 100.64.0.1` + `AAAA fd7a:115c:a1e0::1`) with matching empty per-FQDN `dns.nameservers.split` routes for private split-horizon services (derived from `privateSubdomains` in `machines/pp-router1/caddy.nix` and `my.splitHorizonProxy.services`). Tailscale clients answer those exact FQDNs in memory at `100.100.100.100`, avoiding ISP/router DNS rebinding filters that strip ULA `AAAA` records and IPv4-only `AI_ADDRCONFIG` quirks while keeping public/tunnel/control-plane records untouched and iOS (`pp-iphone1`) in scoped Mode A. Cloudflare `AAAA` records remain as public fallback. Stationary LAN host `pp-ms1` sets `my.tailscale.acceptDns = false` (matching `pp-router1`, `pp-nas1`, and `pp-wsl1`) so local services stay on router Unbound split-horizon `A` records instead of hairpinning over WireGuard.

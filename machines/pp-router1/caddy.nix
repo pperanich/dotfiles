@@ -34,6 +34,44 @@ let
       content = config.my.headscale.routerTailscaleIpv6;
     }) subdomains;
 
+  # Dual-stack tailnet answers pushed by Headscale so clients bypass ISP DNS rebinding filters.
+  mkTailnetRecords = lib.concatMap (sub: [
+    {
+      name = mkSub sub;
+      type = "A";
+      value = config.my.headscale.routerTailscaleIpv4;
+    }
+    {
+      name = mkSub sub;
+      type = "AAAA";
+      value = config.my.headscale.routerTailscaleIpv6;
+    }
+  ]);
+
+  privateSubdomains = [
+    "ntopng" # network monitoring
+    "unifi" # Ubiquiti controller
+    "immich" # photo/video management (pp-nas1)
+    "nextcloud" # file sync & collaboration (pp-nas1)
+    "opencloud" # file sync trial (pp-nas1)
+    "jellyfin" # media server (pp-nas1)
+    "navidrome" # music server (pp-nas1)
+    "audiobookshelf" # audiobooks & podcasts (pp-nas1)
+    "scan" # scanservjs web UI (pp-nas1)
+    "paperless" # document archive (pp-nas1)
+    "docuseal" # document signing (pp-nas1)
+    "hermes" # coding coordinator (pp-ms1)
+    "dav" # radicale caldav/carddav (pp-nas1)
+    "hass" # home assistant (pp-nas1)
+    "home" # dashboard (pp-router1)
+    "grafana" # observability dashboard
+    "vault-admin" # vaultwarden admin panel (pp-router1)
+    "gitea" # self-hosted git (pp-router1)
+    "pages" # git-pages static sites (pp-router1)
+    "headplane" # headscale web UI (pp-router1)
+    "sunshine" # game streaming host UI (pp-wd1)
+  ];
+
   # Caddy vhost listening on LAN + Tailscale with custom config
   mkVhost = extraConfig: {
     listenAddresses = [
@@ -99,55 +137,33 @@ in
     }
   '';
 
+  my.headscale.extraRecords = mkTailnetRecords privateSubdomains;
+
   my.cloudflareDns = {
     enable = true;
     zone = publicDomain;
-    records =
-      mkDnsRecords [
-        "ntopng" # network monitoring
-        "unifi" # Ubiquiti controller
-        "immich" # photo/video management (pp-nas1)
-        "nextcloud" # file sync & collaboration (pp-nas1)
-        "opencloud" # file sync trial (pp-nas1)
-        "jellyfin" # media server (pp-nas1)
-        "navidrome" # music server (pp-nas1)
-        "audiobookshelf" # audiobooks & podcasts (pp-nas1)
-        "scan" # scanservjs web UI (pp-nas1)
-        "paperless" # document archive (pp-nas1)
-        "docuseal" # document signing (pp-nas1)
-        "hermes" # coding coordinator (pp-ms1)
-        "dav" # radicale caldav/carddav (pp-nas1)
-        "hass" # home assistant (pp-nas1)
-        "home" # dashboard (pp-router1)
-        "grafana" # observability dashboard
-        "vault-admin" # vaultwarden admin panel (pp-router1)
-        "gitea" # self-hosted git (pp-router1)
-        "pages" # git-pages static sites (pp-router1)
-        "headplane" # headscale web UI (pp-router1)
-        "sunshine" # game streaming host UI (pp-wd1)
-      ]
-      ++ [
-        # Mail deliverability (SPF + DKIM + DMARC)
-        {
-          type = "TXT";
-          name = publicDomain;
-          # TODO: Update with Resend-provided SPF after domain verification
-          content = "v=spf1 include:_spf.resend.com ~all";
-        }
-        {
-          type = "TXT";
-          name = "_dmarc.${publicDomain}";
-          content = "v=DMARC1; p=none; rua=mailto:dmarc@${publicDomain}";
-        }
-        # Resend DKIM public key. Was created in Cloudflare but never
-        # declared here; dns sync --prune would have deleted it and broken
-        # outbound mail signing.
-        {
-          type = "TXT";
-          name = "default._domainkey.${publicDomain}";
-          content = "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvnCJ3Oc30P1xR61+fsYkatoEMjENrhXyBCmb6rddMf/6ugdihRoEtZpveJtg/CNtgWx7DZOOMSMhY0vWSKlOXSvC+C8v7zZNIYLTtxMyWqnOu0MtMJvuO+YZVxR9ZmF4vzR3SAWbDw+NTza16Xt2LEjVO1sjlBdhLVPaLNkRRec/86pxsXiD+8BPIaBZV3TziCIHwEkH288xnUG6CB/vNZXBA9nV9NEG78rxXTx4fX6ZGa7VUu5IWxf1RGt6efbKUWMW9C5fJQVFn2lN+KuJI9nwePygSBI7T08tZs+B4KB3XHOXBFDJ9tf3Ah4jksrNxFilFoUjbC2Hd9VqT2NNFQIDAQAB";
-        }
-      ];
+    records = mkDnsRecords privateSubdomains ++ [
+      # Mail deliverability (SPF + DKIM + DMARC)
+      {
+        type = "TXT";
+        name = publicDomain;
+        # TODO: Update with Resend-provided SPF after domain verification
+        content = "v=spf1 include:_spf.resend.com ~all";
+      }
+      {
+        type = "TXT";
+        name = "_dmarc.${publicDomain}";
+        content = "v=DMARC1; p=none; rua=mailto:dmarc@${publicDomain}";
+      }
+      # Resend DKIM public key. Was created in Cloudflare but never
+      # declared here; dns sync --prune would have deleted it and broken
+      # outbound mail signing.
+      {
+        type = "TXT";
+        name = "default._domainkey.${publicDomain}";
+        content = "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvnCJ3Oc30P1xR61+fsYkatoEMjENrhXyBCmb6rddMf/6ugdihRoEtZpveJtg/CNtgWx7DZOOMSMhY0vWSKlOXSvC+C8v7zZNIYLTtxMyWqnOu0MtMJvuO+YZVxR9ZmF4vzR3SAWbDw+NTza16Xt2LEjVO1sjlBdhLVPaLNkRRec/86pxsXiD+8BPIaBZV3TziCIHwEkH288xnUG6CB/vNZXBA9nV9NEG78rxXTx4fX6ZGa7VUu5IWxf1RGt6efbKUWMW9C5fJQVFn2lN+KuJI9nwePygSBI7T08tZs+B4KB3XHOXBFDJ9tf3Ah4jksrNxFilFoUjbC2Hd9VqT2NNFQIDAQAB";
+      }
+    ];
   };
 
   services.caddy.virtualHosts =

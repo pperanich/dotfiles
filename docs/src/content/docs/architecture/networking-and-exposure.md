@@ -5,11 +5,11 @@ description: Three service exposure pathways, split-horizon TLS between pp-route
 
 Services are exposed through **three** pathways depending on who needs access and which wire protocol is required.
 
-| Pathway                   | Transport                         | Access From                  | DNS                                                   | Reverse Proxy                                           | WAN Ports               |
-| ------------------------- | --------------------------------- | ---------------------------- | ----------------------------------------------------- | ------------------------------------------------------- | ----------------------- |
-| **Private Split-Horizon** | Caddy + LAN / Tailnet             | LAN, Tailnet                 | Unbound `A` (LAN) + Cloudflare `AAAA` (Tailnet)       | Router Caddy / NAS Caddy                                | None                    |
-| **Public Tunnel**         | Cloudflare Tunnel (`cloudflared`) | Internet                     | Cloudflare `CNAME` to tunnel                          | `cloudflared` -> Router Caddy (`:8223`/`:8224`/`:8225`) | None                    |
-| **Direct WAN (`:9443`)**  | Caddy TLS + WireGuard             | Internet (Tailscale clients) | Cloudflare gray-cloud DDNS (`hs.prestonperanich.com`) | Router Caddy `:9443` -> Headscale `:8085`               | TCP `9443`, UDP `41641` |
+| Pathway                   | Transport                         | Access From                  | DNS                                                                                           | Reverse Proxy                                           | WAN Ports               |
+| ------------------------- | --------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------------------- |
+| **Private Split-Horizon** | Caddy + LAN / Tailnet             | LAN, Tailnet                 | Unbound `A` (LAN), Headscale `extra_records` `A`+`AAAA` (Tailnet; Cloudflare `AAAA` fallback) | Router Caddy / NAS Caddy                                | None                    |
+| **Public Tunnel**         | Cloudflare Tunnel (`cloudflared`) | Internet                     | Cloudflare `CNAME` to tunnel                                                                  | `cloudflared` -> Router Caddy (`:8223`/`:8224`/`:8225`) | None                    |
+| **Direct WAN (`:9443`)**  | Caddy TLS + WireGuard             | Internet (Tailscale clients) | Cloudflare gray-cloud DDNS (`hs.prestonperanich.com`)                                         | Router Caddy `:9443` -> Headscale `:8085`               | TCP `9443`, UDP `41641` |
 
 See the [Fleet & Service Inventory](/reference/generated/fleet-inventory/#exposed-services-and-vhosts) for the live list of exposed domains, LAN targets, public DNS/tunnel mappings, and Blackbox probes.
 
@@ -18,7 +18,7 @@ See the [Fleet & Service Inventory](/reference/generated/fleet-inventory/#expose
 ```mermaid
 flowchart LR
   LAN["LAN Client\n(Unbound A -> 10.0.0.105 / 10.0.0.1)"]
-  Tail["Tailnet Client\n(Cloudflare AAAA -> fd7a:115c:a1e0::1)"]
+  Tail["Tailnet Client\n(Headscale extra_records -> 100.64.0.1 / fd7a:115c:a1e0::1)"]
   Net["Public Internet\n(Tunnel CNAME / Gray-Cloud DDNS)"]
 
   subgraph Router["pp-router1 (10.0.0.1 / 100.64.0.1)"]
@@ -51,13 +51,14 @@ NAS-hosted services (`jellyfin`, `immich`, `nextcloud`, etc.) and `pp-ms1`'s `he
 
 ### How DNS Splits by Client Location
 
-| Client                                    | Resolver                                  | Answer                                      | Traffic Path                                                              |
-| ----------------------------------------- | ----------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
-| LAN device                                | Router Unbound (from DHCP)                | `A 10.0.0.105` (NAS) or `10.0.0.1` (router) | Direct through switch to NAS or router Caddy `:443`.                      |
-| Tailnet device                            | Public DNS (`override_local_dns = false`) | `AAAA fd7a:115c:a1e0::1`                    | Over `tailscale0` to router Caddy `:443`, then TLS re-proxy to NAS Caddy. |
-| LAN device using external DNS (`8.8.8.8`) | Public DNS                                | `AAAA fd7a:115c:a1e0::1`                    | Unreachable from LAN unless on tailnet (public zone has no `A` record).   |
+| Client                                    | Resolver                                      | Answer                                      | Traffic Path                                                                   |
+| ----------------------------------------- | --------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------ |
+| LAN device                                | Router Unbound (from DHCP)                    | `A 10.0.0.105` (NAS) or `10.0.0.1` (router) | Direct through switch to NAS or router Caddy `:443`.                           |
+| Tailnet device (`acceptDns = true`)       | Headscale `extra_records` (`100.100.100.100`) | `A 100.64.0.1` + `AAAA fd7a:115c:a1e0::1`   | Over `tailscale0` to router Caddy `:443`, then TLS re-proxy to NAS/host Caddy. |
+| Tailnet device (without MagicDNS)         | Public DNS (fallback)                         | `AAAA fd7a:115c:a1e0::1`                    | Over `tailscale0` to router Caddy `:443`, then TLS re-proxy to NAS/host Caddy. |
+| LAN device using external DNS (`8.8.8.8`) | Public DNS                                    | `AAAA fd7a:115c:a1e0::1`                    | Unreachable from LAN unless on tailnet (public zone has no `A` record).        |
 
-Unbound serves the split-horizon `A` records via `my.router.dns.extraLocalData`. Because Unbound uses transparent local-zone semantics, queries for names with local `A` records return `NODATA` for `AAAA`, keeping IPv6-capable LAN clients from routing via the tailnet ULA.
+Unbound serves the split-horizon `A` records via `my.router.dns.extraLocalData`. Because Unbound uses transparent local-zone semantics, queries for names with local `A` records return `NODATA` for `AAAA`, keeping IPv6-capable LAN clients from routing via the tailnet ULA. On the tailnet, Headscale serves the same private FQDNs directly via `dns.extra_records` (`A 100.64.0.1` + `AAAA fd7a:115c:a1e0::1`) paired with empty per-FQDN `dns.nameservers.split` routes, keeping resolution immune to upstream DNS rebinding filters and IPv4-only `AI_ADDRCONFIG` quirks while leaving public/tunnel/control-plane records on normal OS DNS.
 
 ### Binding, Loopback Isolation, and Proxy Trust
 

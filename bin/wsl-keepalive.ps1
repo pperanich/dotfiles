@@ -6,6 +6,7 @@ guest (pp-wsl1) stays reachable for deploys, backups and the Gitea runner.
   1. The PC never sleeps or hibernates on AC power.
   2. WSL never stops the VM or the distro for being idle (%UserProfile%\.wslconfig).
   3. A scheduled task starts the distro at boot, signed in or not, and restarts it if it exits.
+  4. Tailscale DNS is off, so Windows and WSL resolve through the LAN router.
 
 Run once in an elevated PowerShell, as the account that owns the distro:
   powershell -ExecutionPolicy Bypass -File .\wsl-keepalive.ps1 [-Distro NixOS]
@@ -66,6 +67,12 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
   -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Write-Host "Registered scheduled task '$taskName'"
+
+# 4. WSL resolves through Windows, and tag:dev cannot reach the router's tailnet :443 that
+#    Tailscale DNS answers with. The LAN router answers with addresses both can reach.
+& "$env:ProgramFiles\Tailscale\tailscale.exe" set --accept-dns=false
+if ($LASTEXITCODE -ne 0) { throw "tailscale set --accept-dns=false exited with $LASTEXITCODE" }
+Write-Host "Tailscale DNS is off"
 
 # Apply the new .wslconfig now, then start the task.
 wsl.exe --shutdown

@@ -96,6 +96,12 @@ BLOCKED = [
     ("export", "env-dump"),
     ("set", "env-dump"),
     ("set | grep PATH", "env-dump"),
+    ('node check.mjs; pkill -f "guardhome" -u $USER 2>/dev/null; true', "pkill-order"),
+    ("pkill -TERM -u me -f server -x", "pkill-order"),
+    ("pkill -STOP server -u me", "pkill-order"),
+    ("pkill server -9", "pkill-order"),
+    ("timeout 5 /usr/bin/pkill -fu me server -P 12", "pkill-order"),
+    ("pgrep -f server -u $USER | xargs kill", "pkill-order"),
 ]
 
 ALLOWED = [
@@ -166,6 +172,13 @@ ALLOWED = [
     "echo 'run env to list the variables'",
     "rg -n printenv README.md",
     "cat <<'EOF'\nenv\nprintenv\nEOF",
+    'pkill -u "$USER" -f guardhome 2>/dev/null; true',
+    "pkill -9 -f scratch/server.py",
+    "pkill -STOP server",
+    "pkill -fu me server worker",
+    "pkill -f -- -zsh",
+    "pgrep -lf server | head -n 5",
+    "echo 'never pkill -f server -u me'",
 ]
 
 

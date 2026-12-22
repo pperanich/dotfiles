@@ -42,6 +42,8 @@ _GIT_CONFIG_WRITES = {
     "--edit",
     "-e",
 }
+_PKILL_SIGNAL = re.compile(r"^-(\d+|[A-Z][A-Z0-9]+)$")
+_PKILL_VALUE_FLAGS = "FGPUdgtu"
 _FORGE_CLIS = {"gh", "gh-axi"}
 _FORGE_FILE_FLAGS = {"-F", "--body-file", "--input"}
 _SECRET_READ_IGNORE_CMDS = {
@@ -361,6 +363,33 @@ def _sleep_loop(commands: list[Command]) -> str | None:
             "condition, or bound the poll: `timeout 300 bash -c 'until <condition>; do sleep 2; done'`."
         )
     return None
+
+
+# pkill-order
+
+
+def _pkill_order(cmd: Command) -> str | None:
+    tool = os.path.basename(cmd.name)
+    if tool not in ("pkill", "pgrep"):
+        return None
+    args = cmd.argv[1:]
+    if tool == "pkill" and args and _PKILL_SIGNAL.match(args[0]):
+        args = args[1:]
+    i = 0
+    while i < len(args) and args[i].startswith("-") and args[i] != "-":
+        if args[i] == "--":
+            return None
+        value = next((n for n, letter in enumerate(args[i]) if letter in _PKILL_VALUE_FLAGS), None)
+        i += 2 if value == len(args[i]) - 1 else 1  # a value flag at the end of a cluster takes the next word
+    late = next((a for a in args[i + 1 :] if a.startswith("-")), None)
+    if late is None:
+        return None
+    return (
+        f"Put every option of {tool} before the pattern: `{tool} -u \"$USER\" -f '<pattern>'`. macOS {tool} stops reading "
+        f"options at the first pattern, so `{late}` and each word after it become patterns too, and `{tool} -f x -u $USER` "
+        "matches every process with the user name in its command line. List the matches with `pgrep -lf` first, or stop "
+        "your own process by its pid."
+    )
 
 
 # source-text-test and test-cheat
@@ -779,6 +808,11 @@ def test_cheat(event: Event) -> str | None:
 @kit.check("sleep-loop")
 def sleep_loop(event: Event) -> str | None:
     return _sleep_loop(event.commands)
+
+
+@kit.check("pkill-order")
+def pkill_order(event: Event) -> str | None:
+    return next((m for cmd in event.commands if (m := _pkill_order(cmd))), None)
 
 
 @kit.check("hook-bypass")

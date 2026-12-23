@@ -6,7 +6,7 @@
   sqlite,
   flock,
 }:
-(writeShellApplication {
+writeShellApplication {
   name = "sqlite-snapshot";
   runtimeInputs = [
     coreutils
@@ -14,8 +14,7 @@
     flock
   ];
   text = builtins.readFile ./sqlite-snapshot.sh;
-})
-// {
+
   meta = with lib; {
     description = "Snapshot SQLite databases with VACUUM INTO under a lock and a timeout";
     license = licenses.mit;

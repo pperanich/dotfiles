@@ -21,7 +21,6 @@ Open work across the repository. Remove items when complete, and record dropped 
 - Mail: tighten SPF from `~all` and DMARC from `p=none` once Resend delivery is confirmed.
 - Review `enp2s0` on `pp-nas1`'s `br0` bridge (`machines/pp-nas1/configuration.nix`): anything plugged into `enp2s0` joins the main LAN; remove `enp2s0` from `br0` unless a downstream device still needs it.
 - Decide whether hosts get distinct sudo passwords ([decision 0006](/decisions/0006-credentials-left-unrotated/) keeps the current one).
-- Move `permittedInsecurePackages` out of `modules/system/base.nix` into the owning module or machine (design rules 1 and 3 in [Authoring Modules](/tooling/authoring-modules/)).
 
 ## Larger Pieces
 
@@ -34,16 +33,16 @@ Open work across the repository. Remove items when complete, and record dropped 
 Departures from the design rules in [Authoring Modules](/tooling/authoring-modules/), to fix when next touched:
 
 - `modules/flake-parts/hosts.nix` sets `networking.hostId = "8425e349"` (the NAS pool's ID) as the default for every NixOS host; move it to `machines/pp-nas1/configuration.nix` before adding a second ZFS host.
-- Remove dead transition options: `allowUnauthenticated` in `modules/services/scanservjs.nix` and `deploySshPrivateKey` in `modules/users/pperanich.nix`.
+- Remove the dead transition option `deploySshPrivateKey` in `modules/users/pperanich.nix`.
 - Consolidate `my.pperanich.desktop` and `my.desktop.enable` overlap.
-- Eliminate ~22 cross-module `config.my.x or false` probes (`sops.nix`, `tailscale.nix`, `observability.nix`, `borg-client.nix`, `sqlite-snapshot.nix`, `router/dns.nix`, `router/core.nix`, `flake-parts/{deploy,docs}.nix`).
-- Move programs over ~30 lines out of Nix strings into `pkgs/` or `bin/` (`kea-unbound-sync` in `router/ddns.nix`, ProtonVPN verify scripts, netdev drop converter in `observability.nix`, Stow activation in `base.nix`).
+- Eliminate ~16 cross-module `config.my.x or false` probes (`tailscale.nix`, `observability.nix`, `borg-client.nix`, `router/dns.nix`, `router/core.nix`, `flake-parts/{deploy,docs}.nix`).
+- Move programs over ~30 lines out of Nix strings into `pkgs/` or `bin/` (ProtonVPN verify scripts, netdev drop converter in `observability.nix`, Stow activation in `base.nix`).
 - Remove host names from shared modules (`lib/default.nix`, `services/headscale.nix`, `system/tailscale.nix`).
 - Deduplicate repeated literals (`10.0.0.1` across NAS/router, public domain in `observability.nix` and `pp-wsl1` vs `lib.my.homelab`, and `10.0.0.0/8` / `100.64.0.0/10` in four places).
-- Automate per-service registration for router DNS subdomain lists (`caddy.nix`), Blackbox probe lists, and NAS `logShipping.keepUnits`.
+- Automate per-service registration for router-terminated names, which are still listed in `privateSubdomains` (`caddy.nix`), `extraLocalData`, and the Blackbox targets (`configuration.nix`), and for NAS `logShipping.keepUnits`.
 - Replace raw Unbound record string splitting in `modules/router/dns.nix` (`extraLocalData`) with structured records.
-- Prune unused files (`pkgs/dmg-app.nix`, `bin/kproc.sh`, `bin/sunshine-ufw.sh`, `bin/install-gnome-term-profile.sh`).
-- Split large modules (`observability.nix` ~1,360 lines, `protonvpn.nix` ~790 lines, `firewall.nix` ~670 lines).
+- Prune unused files (`bin/kproc.sh`, `bin/sunshine-ufw.sh`, `bin/install-gnome-term-profile.sh`).
+- Split large modules (`observability.nix` ~1,360 lines, `protonvpn.nix` ~790 lines, `firewall.nix` ~630 lines).
 
 ## Tooling
 

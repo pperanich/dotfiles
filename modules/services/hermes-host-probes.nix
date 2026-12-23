@@ -6,6 +6,7 @@ _: {
       config,
       lib,
       pkgs,
+      utils,
       ...
     }:
     let
@@ -153,21 +154,21 @@ _: {
                 "${pkgs.hermes-automation}/bin/hermes-webhook-relay"
                 "glitchtip-watch"
                 "--glitchtip-url"
-                (lib.escapeShellArg gt.glitchtipUrl)
+                (utils.escapeSystemdExecArg gt.glitchtipUrl)
               ]
               ++ lib.optionals (gt.hostHeader != "") [
                 "--host-header"
-                (lib.escapeShellArg gt.hostHeader)
+                (utils.escapeSystemdExecArg gt.hostHeader)
               ]
               ++ lib.optionals (gt.orgSlug != "") [
                 "--org-slug"
-                (lib.escapeShellArg gt.orgSlug)
+                (utils.escapeSystemdExecArg gt.orgSlug)
               ]
               ++ [
                 "--token-file"
                 "%d/api-token"
                 "--target-url"
-                (lib.escapeShellArg gt.targetUrl)
+                (utils.escapeSystemdExecArg gt.targetUrl)
                 "--secret-file"
                 "%d/webhook-secret"
                 "--state-file"
@@ -207,25 +208,25 @@ _: {
                 "${pkgs.hermes-automation}/bin/hermes-webhook-relay"
                 "backup-audit"
                 "--host-label"
-                (lib.escapeShellArg ba.hostLabel)
+                (utils.escapeSystemdExecArg ba.hostLabel)
                 "--max-unit-age-hours"
                 (toString ba.maxUnitAgeHours)
                 "--target-url"
-                (lib.escapeShellArg ba.targetUrl)
+                (utils.escapeSystemdExecArg ba.targetUrl)
                 "--secret-file"
                 "%d/webhook-secret"
               ]
               ++ lib.concatMap (u: [
                 "--unit"
-                (lib.escapeShellArg u)
+                (utils.escapeSystemdExecArg u)
               ]) ba.units
               ++ lib.concatMap (g: [
                 "--fresh-glob"
-                (lib.escapeShellArg g)
+                (utils.escapeSystemdExecArg g)
               ]) ba.freshGlobs
               ++ lib.concatMap (d: [
                 "--disk-path"
-                (lib.escapeShellArg d)
+                (utils.escapeSystemdExecArg d)
               ]) ba.diskPaths
               ++ lib.optional ba.alwaysSend "--always-send"
             );

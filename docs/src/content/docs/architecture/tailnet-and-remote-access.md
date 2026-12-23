@@ -9,7 +9,7 @@ Remote access across the fleet uses a self-hosted **Headscale** control plane (`
 
 Configured via `modules/services/headscale.nix` on `pp-router1`:
 
-- **Public endpoint**: `https://hs.prestonperanich.com:9443` (local daemon `127.0.0.1:8085`, gRPC `127.0.0.1:50443`, Prometheus metrics `127.0.0.1:9095`, SQLite WAL `/var/lib/headscale/db.sqlite`).
+- **Public endpoint**: `https://hs.prestonperanich.com:9443` (local daemon `127.0.0.1:8085`, Prometheus metrics `127.0.0.1:9095`, SQLite WAL `/var/lib/headscale/db.sqlite`).
 - **DERP relays**: Uses Tailscale's public DERP map (`https://controlplane.tailscale.com/derpmap/default`); `server.enabled = false`. `headscale.service` orders after `unbound.service` and `blocky.service` so DERP fetches succeed across deploys.
 - **Tailnet addressing**: `100.64.0.0/10` and `fd7a:115c:a1e0::/48` (`sequential`), MagicDNS suffix `pp-ts` (`override_local_dns = false`).
 - **Private service DNS (`dns.extra_records`)**: `my.headscale.extraRecords` pushes dual-stack answers (`A 100.64.0.1` + `AAAA fd7a:115c:a1e0::1`) for every private split-horizon FQDN (from `privateSubdomains` in `machines/pp-router1/caddy.nix` and `my.splitHorizonProxy.services`) with matching empty per-FQDN `dns.nameservers.split` routes. Tailscale answers them in memory at `100.100.100.100` (immune to ISP/router DNS rebinding filters and IPv4-only `AI_ADDRCONFIG`) while keeping iOS in scoped Mode A and leaving public/tunnel/control-plane records on local DNS.

@@ -22,6 +22,16 @@ _: {
           description = "GCS Restic repository URI (bucket protected by Object Versioning + 30d Soft Delete + IAM delete deny).";
         };
 
+        initialize = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Create the repository if none exists at `repository`. Leave off once it exists: a mistyped
+            bucket path would otherwise start a new empty repository and keep succeeding. Initialise
+            by hand instead, with `restic-gcs-worm init` on the host.
+          '';
+        };
+
         passwordSecret = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
@@ -115,11 +125,11 @@ _: {
         services.restic.backups.gcs-worm = {
           inherit (cfg.gcsWorm)
             repository
+            initialize
             paths
             exclude
             timerConfig
             ;
-          initialize = true;
           passwordFile = lib.mkIf (
             cfg.gcsWorm.passwordSecret != null
           ) config.sops.secrets.${cfg.gcsWorm.passwordSecret}.path;

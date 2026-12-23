@@ -3,7 +3,9 @@ _: {
     {
       config,
       lib,
+      options,
       pkgs,
+      utils,
       ...
     }:
     let
@@ -232,6 +234,10 @@ _: {
           };
         };
 
+        my = lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
+          backup.sqliteDatabases.gitea = config.services.gitea.database.path;
+        };
+
         # NixOS gitea module only auto-creates users.users when `user == "gitea"`.
         # We rename to `git` for clean clone URLs, so create the user/group here.
         users.users.${cfg.user} = lib.mkIf (cfg.user != "gitea") {
@@ -306,7 +312,7 @@ _: {
             Restart = "on-failure";
             RestartSec = "5s";
             LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.webhookBridge.secretSecret}.path}";
-            ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay gitea-bridge --listen 127.0.0.1:${toString cfg.webhookBridge.listenPort} --target-url ${lib.escapeShellArg cfg.webhookBridge.targetUrl} --secret-file %d/webhook-secret --debounce-seconds ${toString cfg.webhookBridge.debounceSeconds} --max-wait-seconds ${toString cfg.webhookBridge.maxWaitSeconds} --min-interval-seconds ${toString cfg.webhookBridge.minIntervalSeconds}";
+            ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay gitea-bridge --listen 127.0.0.1:${toString cfg.webhookBridge.listenPort} --target-url ${utils.escapeSystemdExecArg cfg.webhookBridge.targetUrl} --secret-file %d/webhook-secret --debounce-seconds ${toString cfg.webhookBridge.debounceSeconds} --max-wait-seconds ${toString cfg.webhookBridge.maxWaitSeconds} --min-interval-seconds ${toString cfg.webhookBridge.minIntervalSeconds}";
           };
         };
       };

@@ -92,6 +92,9 @@ _: {
           redis.createInstance = "ntopng";
 
           extraConfig = ''
+            # Loopback only: the httpPort option takes no address, and the last --http-port wins
+            --http-port=127.0.0.1:${toString monCfg.httpPort}
+
             # Local networks (recognized as internal traffic)
             ${lib.concatMapStringsSep "\n" (net: "--local-networks=${net}") monCfg.localNetworks}
 

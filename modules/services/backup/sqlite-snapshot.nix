@@ -12,58 +12,7 @@ _: {
       cfg = config.my.backup;
       sqliteSnapshot = pkgs.callPackage ../../../pkgs/sqlite-snapshot { };
 
-      autoDetectedSqliteDatabases = lib.optionalAttrs cfg.autoDetectSqlite (
-        lib.optionalAttrs
-          (
-            (config.services.vaultwarden.enable or false)
-            && lib.hasPrefix "sqlite" (config.services.vaultwarden.dbBackend or "sqlite")
-          )
-          {
-            vaultwarden = "${
-              config.services.vaultwarden.config.DATA_FOLDER or "/var/lib/vaultwarden"
-            }/db.sqlite3";
-          }
-        //
-          lib.optionalAttrs
-            (
-              (config.services.gitea.enable or false) && (config.services.gitea.database.type or "") == "sqlite3"
-            )
-            {
-              gitea = config.services.gitea.database.path;
-            }
-        // lib.optionalAttrs (config.services.headscale.enable or false) {
-          headscale =
-            config.services.headscale.settings.database.sqlite.path or "/var/lib/headscale/db.sqlite";
-        }
-        //
-          lib.optionalAttrs
-            (
-              (config.services.grafana.enable or false)
-              && (config.services.grafana.settings.database.type or "sqlite3") == "sqlite3"
-            )
-            {
-              grafana =
-                config.services.grafana.settings.database.path
-                  or "${config.services.grafana.dataDir}/data/grafana.db";
-            }
-        // lib.optionalAttrs (config.services.home-assistant.enable or false) {
-          home-assistant = "${config.services.home-assistant.configDir}/home-assistant_v2.db";
-        }
-        // lib.optionalAttrs (config.services.navidrome.enable or false) {
-          navidrome = "${config.services.navidrome.settings.DataFolder or "/var/lib/navidrome"}/navidrome.db";
-        }
-        // lib.optionalAttrs (config.services.audiobookshelf.enable or false) {
-          audiobookshelf = "/var/lib/${config.services.audiobookshelf.dataDir}/config/absdatabase.sqlite";
-        }
-        // lib.optionalAttrs (config.services.docuseal.enable or false) {
-          docuseal = "/var/lib/docuseal/db.sqlite3";
-        }
-      );
-
-      # Auto-detected entries are merged into sqliteDatabases with mkDefault below, so this is the effective set.
-      effectiveSqliteDatabases = cfg.sqliteDatabases;
-
-      sqliteSnapshotCommand = lib.optionalString (effectiveSqliteDatabases != { }) (
+      sqliteSnapshotCommand = lib.optionalString (cfg.sqliteDatabases != { }) (
         lib.escapeShellArgs (
           [
             (lib.getExe sqliteSnapshot)
@@ -72,7 +21,7 @@ _: {
             "--timeout"
             cfg.sqliteSnapshotTimeout
           ]
-          ++ lib.mapAttrsToList (name: path: "${name}=${path}") effectiveSqliteDatabases
+          ++ lib.mapAttrsToList (name: path: "${name}=${path}") cfg.sqliteDatabases
         )
       );
     in
@@ -89,11 +38,9 @@ _: {
           };
           description = ''
             Mapping of logical database names to live SQLite database file paths to snapshot online before backups.
-            With autoDetectSqlite, detected databases are added here; an explicit entry of the same name wins.
+            Each service module adds its own database here when the service is enabled.
           '';
         };
-
-        autoDetectSqlite = lib.mkEnableOption "auto-snapshotting enabled homelab SQLite databases before backup";
 
         sqliteBackupDir = lib.mkOption {
           type = lib.types.path;
@@ -116,19 +63,15 @@ _: {
         };
       };
 
-      config = lib.mkMerge [
-        { my.backup.sqliteDatabases = lib.mapAttrs (_: lib.mkDefault) autoDetectedSqliteDatabases; }
+      config = lib.mkIf (cfg.sqliteDatabases != { }) {
+        assertions = lib.mapAttrsToList (name: _: {
+          assertion = builtins.match "[a-zA-Z0-9._-]+" name != null;
+          message = "my.backup.sqliteDatabases key '${name}' contains invalid characters; use [a-zA-Z0-9._-]+.";
+        }) cfg.sqliteDatabases;
 
-        (lib.mkIf (effectiveSqliteDatabases != { }) {
-          assertions = lib.mapAttrsToList (name: _: {
-            assertion = builtins.match "[a-zA-Z0-9._-]+" name != null;
-            message = "my.backup.sqliteDatabases key '${name}' contains invalid characters; use [a-zA-Z0-9._-]+.";
-          }) effectiveSqliteDatabases;
-
-          systemd.tmpfiles.rules = [
-            "d ${cfg.sqliteBackupDir} 0700 root root -"
-          ];
-        })
-      ];
+        systemd.tmpfiles.rules = [
+          "d ${cfg.sqliteBackupDir} 0700 root root -"
+        ];
+      };
     };
 }

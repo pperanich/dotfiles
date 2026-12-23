@@ -9,7 +9,7 @@
   nodejs,
   webos-devmode-renew,
 }:
-(writeShellApplication {
+writeShellApplication {
   name = "webos-tv";
   runtimeInputs = [
     ares-cli
@@ -20,8 +20,7 @@
     webos-devmode-renew
   ];
   text = builtins.readFile ./webos-tv.sh;
-})
-// {
+
   meta = with lib; {
     description = "Pair an LG webOS TV and manage Moonlight via ares-cli";
     license = licenses.mit;

@@ -7,7 +7,7 @@
   gawk,
   git,
 }:
-(writeShellApplication {
+writeShellApplication {
   name = "hermes-repo-sync";
   runtimeInputs = [
     coreutils
@@ -16,8 +16,7 @@
     git
   ];
   text = builtins.readFile ./hermes-repo-sync.sh;
-})
-// {
+
   meta = with lib; {
     description = "Fast-forward clean checkouts to origin/main";
     license = licenses.mit;

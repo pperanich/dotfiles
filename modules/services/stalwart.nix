@@ -4,6 +4,7 @@ _: {
       config,
       lib,
       pkgs,
+      utils,
       ...
     }:
     let
@@ -210,7 +211,7 @@ _: {
               let
                 fmt = if lib.hasInfix ":" addr then "[${addr}]" else addr;
               in
-              "--listen ${lib.escapeShellArg "${fmt}:${toString cfg.webhookIngress.listenPort}"}"
+              "--listen ${utils.escapeSystemdExecArg "${fmt}:${toString cfg.webhookIngress.listenPort}"}"
             ) cfg.webhookIngress.listenAddresses;
           in
           lib.mkIf cfg.webhookIngress.enable {
@@ -223,7 +224,7 @@ _: {
               Restart = "on-failure";
               RestartSec = "5s";
               LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.webhookIngress.secretSecret}.path}";
-              ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay mail-bridge ${listenFlags} --target-url ${lib.escapeShellArg cfg.webhookIngress.targetUrl} --secret-file %d/webhook-secret";
+              ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay mail-bridge ${listenFlags} --target-url ${utils.escapeSystemdExecArg cfg.webhookIngress.targetUrl} --secret-file %d/webhook-secret";
             };
           };
       };

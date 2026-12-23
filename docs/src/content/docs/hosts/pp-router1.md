@@ -37,7 +37,7 @@ See [Router Module](/services/router/) for sub-module details and [Router Option
 
 Configured in `machines/pp-router1/{caddy.nix,configuration.nix}`:
 
-- **Internal Caddy (`:443`)**: Listens on `10.0.0.1`, `100.64.0.1`, and `fd7a:115c:a1e0::1` with `auto_https disable_redirects` (port 80 stays closed) and DNS-01 TLS via `my.caddyDns01`. Re-proxies 13 NAS services via `mkNasProxy` (`https://pp-nas1.home.arpa` with `header_up Host {host}` + `tls_server_name`) and serves router-hosted vhosts (`personal-site`, `home`, `grafana`, `ntopng`, `vault`, `vault-admin`, `gitea`, `pages`, `headplane`, `unifi`, and `sunshine` on `pp-wd1.home.arpa:47990` with injected Basic Auth).
+- **Internal Caddy (`:443`)**: Listens on `10.0.0.1`, `100.64.0.1`, and `fd7a:115c:a1e0::1` with `auto_https disable_redirects` (port 80 stays closed) and DNS-01 TLS via `my.caddyDns01`. Re-proxies the services on `pp-nas1` and `pp-ms1` via `my.splitHorizonProxy` (`https://<host>.home.arpa` with `header_up Host {host}` + `tls_server_name`) and serves router-hosted vhosts (`personal-site`, `home`, `grafana`, `ntopng`, `vault`, `vault-admin`, `gitea`, `pages`, `headplane`, `unifi`, and `sunshine` on `pp-wd1.home.arpa:47990` with injected Basic Auth).
 - **Cloudflare DNS**: `my.cloudflareDns` declares 22 `AAAA` records (`fd7a:115c:a1e0::1`) plus 3 mail `TXT` records (SPF, DMARC, Resend DKIM).
 - **Cloudflare Tunnel (`homelab`)**: Exposes loopback listeners `http://:8224` (`prestonperanich.com`, `www`) and `http://:8223` (`vault.prestonperanich.com`, returning `403` on `/admin*`) with CrowdSec middleware.
 - **Headscale & Headplane**: Headscale (`:8085`) exposed publicly via Caddy wildcard `https://hs.prestonperanich.com:9443`; Headplane UI at `https://headplane.prestonperanich.com/admin` (`127.0.0.1:3002`).
@@ -64,7 +64,7 @@ See [Networking and Exposure](/architecture/networking-and-exposure/) and [Expos
 
 ## Backups and Deployment
 
-- **SQLite snapshots**: `autoDetectSqlite = true` snapshots `vaultwarden`, `gitea`, `headscale`, and `grafana` into `/var/backups/sqlite` before backup runs.
+- **SQLite snapshots**: The service modules register the `gitea`, `grafana`, `headscale`, and `vaultwarden` databases in `my.backup.sqliteDatabases`; each backup run first snapshots them into `/var/backups/sqlite` and excludes the live files.
 - **Borg (`02:00`)**: Pushes to `ssh://borg@pp-nas1.home.arpa/tank/backups/borg/pp-router1`.
 - **Restic to Google Drive (`04:00`)**: Pushes the same paths offsite and pings Healthchecks.io. See [Backups and Recovery](/guides/backups-and-recovery/).
 

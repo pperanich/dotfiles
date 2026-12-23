@@ -6,7 +6,7 @@
   curl,
   jq,
 }:
-(writeShellApplication {
+writeShellApplication {
   name = "webos-devmode-renew";
   runtimeInputs = [
     coreutils
@@ -14,8 +14,7 @@
     jq
   ];
   text = builtins.readFile ./webos-devmode-renew.sh;
-})
-// {
+
   meta = with lib; {
     description = "Renew and verify an LG webOS Developer Mode session";
     license = licenses.mit;

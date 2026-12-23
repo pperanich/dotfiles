@@ -14,7 +14,6 @@
         overlays = builtins.attrValues (import "${inputs.upstream}/overlays" { inherit inputs; });
         config = {
           allowUnfree = true;
-          allowBroken = true;
         };
       };
     };

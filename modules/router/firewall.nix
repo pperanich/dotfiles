@@ -10,7 +10,7 @@ _: {
       fwCfg = cfg.firewall;
       networksCfg = cfg.networks;
       internal = cfg._internal;
-      inherit (cfg.lan) subnet bridgeName;
+      inherit (cfg.lan) bridgeName;
       wan = cfg.wan.interface;
 
       # L3 interface for the main LAN (per-VLAN bridge, e.g. br-main).
@@ -68,46 +68,6 @@ _: {
       # Build open ports rules
       tcpPortsStr = lib.concatMapStringsSep ", " toString fwCfg.openPorts.tcp;
       udpPortsStr = lib.concatMapStringsSep ", " toString fwCfg.openPorts.udp;
-
-      # Build port forward rules from machines
-      machinesByName = lib.listToAttrs (map (m: lib.nameValuePair m.name m) cfg.machines);
-
-      forwardRules = lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (
-          _: machine:
-          lib.concatStringsSep "\n" (
-            map (
-              pf:
-              "iifname \"${wan}\" oifname \"${lanIface}\" ip daddr ${subnet}.${toString machine.ip} ${pf.protocol} dport ${toString pf.port} accept"
-            ) machine.portForwards
-          )
-        ) machinesByName
-      );
-
-      dnatRules = lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (
-          _: machine:
-          lib.concatStringsSep "\n" (
-            map (
-              pf:
-              "iifname \"${wan}\" ${pf.protocol} dport ${toString pf.port} dnat to ${subnet}.${toString machine.ip}"
-            ) machine.portForwards
-          )
-        ) machinesByName
-      );
-
-      # Hairpin NAT: DNAT rules for LAN clients accessing port-forwarded services via the public IP
-      hairpinDnatRules = lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (
-          _: machine:
-          lib.concatStringsSep "\n" (
-            map (
-              pf:
-              "iifname \"${lanIface}\" ${pf.protocol} dport ${toString pf.port} dnat to ${subnet}.${toString machine.ip} comment \"Hairpin DNAT\""
-            ) machine.portForwards
-          )
-        ) machinesByName
-      );
     in
     {
       options.my.router.firewall = {
@@ -376,9 +336,6 @@ _: {
                     iifname @trusted_ifaces oifname @trusted_ifaces accept comment "VPN peer-to-peer"
                     iifname @trusted_ifaces oifname "${wan}" accept''}
 
-                  # Port forwarding rules
-                  ${forwardRules}
-
                   # SSDP relay forwarding rules (injected from ssdp-relay.nix)
                   ${ssdpFw.forwardRules}
 
@@ -395,9 +352,6 @@ _: {
               content = ''
                 chain prerouting {
                   type nat hook prerouting priority -100;
-                  ${dnatRules}
-                  # Hairpin NAT: DNAT for LAN clients accessing port-forwarded services via public IP
-                  ${lib.optionalString fwCfg.hairpinNat.enable hairpinDnatRules}
                 }
                 chain postrouting {
                   type nat hook postrouting priority 100;

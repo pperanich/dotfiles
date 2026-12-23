@@ -81,8 +81,6 @@ _: {
           '';
         };
 
-        allowUnauthenticated = lib.mkEnableOption "serving scanservjs without basicAuthHashSecret (transitional opt-out only)";
-
         basicAuthHashEnvVar = lib.mkOption {
           type = lib.types.str;
           readOnly = true;
@@ -123,14 +121,10 @@ _: {
           {
             assertions = [
               {
-                assertion = cfg.basicAuthHashSecret != null || cfg.allowUnauthenticated;
-                message = "my.scanservjs.basicAuthHashSecret is unset; set a sops bcrypt hash secret or explicitly set my.scanservjs.allowUnauthenticated = true.";
+                assertion = cfg.basicAuthHashSecret != null;
+                message = "my.scanservjs.basicAuthHashSecret is unset; scanservjs has no login of its own and requires proxy authentication.";
               }
             ];
-
-            warnings =
-              lib.optional (cfg.basicAuthHashSecret == null && cfg.allowUnauthenticated)
-                "my.scanservjs.allowUnauthenticated is enabled; scan vhost has no Caddy basic_auth until my.scanservjs.basicAuthHashSecret is configured.";
 
             # scanservjs 3.1.0 (nixos-26.05) ships the built Vue UI at
             # $out/lib/client (express-configurer.js patched via @client@) and the

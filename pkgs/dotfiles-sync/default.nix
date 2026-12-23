@@ -6,7 +6,7 @@
   git,
   openssh,
 }:
-(writeShellApplication {
+writeShellApplication {
   name = "dotfiles-sync";
   runtimeInputs = [
     coreutils
@@ -14,8 +14,7 @@
     openssh
   ];
   text = builtins.readFile ./dotfiles-sync.sh;
-})
-// {
+
   meta = with lib; {
     description = "Fast-forward the dotfiles checkout to the deployed flake revision";
     license = licenses.mit;

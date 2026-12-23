@@ -1,6 +1,5 @@
 # Host configuration for pp-rpi1 (Raspberry Pi 3B+ GPIO debugger host)
 {
-  config,
   inputs,
   lib,
   modules,
@@ -40,6 +39,7 @@ in
     base
     sops
     tailscale
+    wirelessClient
 
     # User setup (headless — no desktop apps/fonts)
     pperanich
@@ -91,20 +91,8 @@ in
 
   # Networking configuration
   networking.hostName = "pp-rpi1";
-  sops.templates."wireless.conf" = {
-    content = "psk_passphrase=${config.sops.placeholder.wifi_passphrase}";
-    # wpa_supplicant runs as the wpa_supplicant user in a sandboxed service,
-    # so the secrets file must be readable by that user.
-    owner = "wpa_supplicant";
-    group = "wpa_supplicant";
-    mode = "0400";
-    restartUnits = [ "wpa_supplicant.service" ];
-  };
-  networking.wireless = {
-    enable = true;
-    secretsFile = config.sops.templates."wireless.conf".path;
-    networks."PS-Net" = {
-      pskRaw = "ext:psk_passphrase";
-    };
+  my.wirelessClient = {
+    ssid = "PS-Net";
+    passphraseSecret = "wifi_passphrase";
   };
 }

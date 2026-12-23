@@ -141,6 +141,26 @@ Override Colima VM memory in GiB (null uses colima.yaml default).
 - **Platform**: Darwin
 - **Declared in**: `modules/services/colima.nix`
 
+### `my.wirelessClient`
+
+#### `my.wirelessClient.passphraseSecret`
+
+sops key holding the network's WPA passphrase.
+
+- **Type**: `string`
+- **Example**: `"wifi_passphrase"`
+- **Platform**: NixOS
+- **Declared in**: `modules/system/wireless-client.nix`
+
+#### `my.wirelessClient.ssid`
+
+SSID of the WPA network to join.
+
+- **Type**: `string`
+- **Example**: `"HomeNet"`
+- **Platform**: NixOS
+- **Declared in**: `modules/system/wireless-client.nix`
+
 ## Tailnet, VPN and Cloudflare
 
 ### `my.tailscale`
@@ -911,11 +931,12 @@ Cloudflare zone (domain) to manage records in.
 
 ### `my.cloudflareTunnel`
 
-#### `my.cloudflareTunnel.credentialsFile`
+#### `my.cloudflareTunnel.credentialsSecret`
 
-Path to the cloudflared tunnel credentials JSON file
+sops secret holding the cloudflared tunnel credentials JSON. The tunnel restarts when it changes.
 
-- **Type**: `absolute path`
+- **Type**: `string`
+- **Example**: `"cloudflared-tunnel-credentials"`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/cloudflare-tunnel.nix`
 
@@ -1122,6 +1143,15 @@ Split-horizon services hosted on LAN peers and re-proxied over TLS for tailnet c
 - **Platform**: NixOS
 - **Declared in**: `modules/services/split-horizon-proxy.nix`
 
+#### `my.splitHorizonProxy.services.<name>.blackboxAuth`
+
+The service answers 401 without a login, so its Blackbox probe expects a 401.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/split-horizon-proxy.nix`
+
 #### `my.splitHorizonProxy.services.<name>.blackboxPath`
 
 HTTP path probed by Blackbox (empty string probes root; null disables probing).
@@ -1220,7 +1250,7 @@ Envelope sender for alert emails; domain must be accepted by the local SMTP rela
 
 #### `my.observability.alerts.email.to`
 
-Deliver Prometheus alerts to this address via Alertmanager (null disables Alertmanager)
+Deliver Prometheus alerts to this address via Alertmanager (null sends no email)
 
 - **Type**: `null or string`
 - **Default**: `null`
@@ -1773,16 +1803,6 @@ Tailnet IPv6 ULA prefix classified as tailnet.
 
 ### `my.backup`
 
-#### `my.backup.autoDetectSqlite`
-
-Whether to enable auto-snapshotting enabled homelab SQLite databases before backup.
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/backup/sqlite-snapshot.nix`
-
 #### `my.backup.borgClient.enable`
 
 Whether to enable append-only Borg client that pushes this host's data to a Borg server.
@@ -1954,6 +1974,17 @@ sops secret key containing the GCP service account JSON credentials.
 - **Type**: `null or string`
 - **Default**: `null`
 - **Example**: `"gcs-worm-sa-key"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/backup/restic-gcs.nix`
+
+#### `my.backup.gcsWorm.initialize`
+
+Create the repository if none exists at `repository`. Leave off once it exists: a mistyped
+bucket path would otherwise start a new empty repository and keep succeeding. Initialise
+by hand instead, with `restic-gcs-worm init` on the host.
+
+- **Type**: `boolean`
+- **Default**: `false`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/backup/restic-gcs.nix`
 
@@ -2261,7 +2292,7 @@ Root-only directory holding consistent SQLite snapshots.
 #### `my.backup.sqliteDatabases`
 
 Mapping of logical database names to live SQLite database file paths to snapshot online before backups.
-With autoDetectSqlite, detected databases are added here; an explicit entry of the same name wins.
+Each service module adds its own database here when the service is enabled.
 
 - **Type**: `attribute set of string`
 - **Default**: `{ }`
@@ -5298,16 +5329,6 @@ Address for scanservjs to bind to
 
 - **Type**: `string`
 - **Default**: `"127.0.0.1"`
-- **Platform**: NixOS
-- **Declared in**: `modules/services/scanservjs.nix`
-
-#### `my.scanservjs.allowUnauthenticated`
-
-Whether to enable serving scanservjs without basicAuthHashSecret (transitional opt-out only).
-
-- **Type**: `boolean`
-- **Default**: `false`
-- **Example**: `true`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/scanservjs.nix`
 

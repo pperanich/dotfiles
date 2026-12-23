@@ -48,24 +48,6 @@ in
             # YubiKey support for system-level secrets
             age.plugins = [ pkgs.age-plugin-yubikey ];
           }
-          # WiFi passphrase secret for hostapd AP mode or wpa_supplicant client mode
-          (lib.mkIf
-            ((config.my.router.hostapd.enable or false) || (config.networking.wireless.enable or false))
-            {
-              secrets.wifi_passphrase = {
-                mode = "0400";
-              };
-            }
-          )
-          # Additional WiFi passphrases for network segmentation (IoT, Guest SSIDs)
-          (lib.mkIf (config.my.router.networks.enable or false) {
-            secrets.wifi_passphrase_iot = {
-              mode = "0400";
-            };
-            secrets.wifi_passphrase_guest = {
-              mode = "0400";
-            };
-          })
         ];
         environment.systemPackages = [ pkgs.sops ];
       };

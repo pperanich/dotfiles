@@ -9,6 +9,7 @@ _: {
       config,
       lib,
       pkgs,
+      utils,
       ...
     }:
     let
@@ -142,11 +143,11 @@ _: {
               "--paperless-url"
               "http://${cfg.address}:${toString cfg.port}"
               "--host-header"
-              (lib.escapeShellArg cfg.domain)
+              (utils.escapeSystemdExecArg cfg.domain)
               "--token-file"
               "%d/api-token"
               "--target-url"
-              (lib.escapeShellArg cfg.webhookDigest.targetUrl)
+              (utils.escapeSystemdExecArg cfg.webhookDigest.targetUrl)
               "--secret-file"
               "%d/webhook-secret"
               "--state-file"

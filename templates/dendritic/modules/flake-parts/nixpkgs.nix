@@ -23,7 +23,6 @@ in
         overlays = builtins.attrValues overlays;
         config = {
           allowUnfree = true;
-          allowBroken = true;
         };
       };
     };

@@ -182,12 +182,8 @@ _: {
               }
             ];
 
-            sops = lib.mkIf (cfg.tokenSecret != null) {
-              secrets.${cfg.tokenSecret} = { };
-              templates."gitea-runner.env" = {
-                content = "TOKEN=${config.sops.placeholder.${cfg.tokenSecret}}";
-                restartUnits = [ unitName ];
-              };
+            sops.secrets = lib.mkIf (cfg.tokenSecret != null) {
+              ${cfg.tokenSecret}.restartUnits = [ unitName ];
             };
 
             systemd.tmpfiles.rules = map (m: "d ${m.hostPath} ${m.mode} root root -") cfg.containerMounts;
@@ -226,7 +222,7 @@ _: {
                     valid_volumes = effectiveValidVolumes;
                   };
               };
-              tokenFile = lib.mkIf (cfg.tokenSecret != null) config.sops.templates."gitea-runner.env".path;
+              tokenFile = lib.mkIf (cfg.tokenSecret != null) config.sops.secrets.${cfg.tokenSecret}.path;
               # Upstream defaults plus nix, so `native:host` jobs can run `nix build`.
               hostPackages = with pkgs; [
                 bash

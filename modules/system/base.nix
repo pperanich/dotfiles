@@ -5,7 +5,6 @@
     # NixOS Nix configuration
     nixos.base =
       {
-        config,
         lib,
         pkgs,
         options,
@@ -63,18 +62,6 @@
             config = {
               allowUnfree = true;
               allowUnfreePredicate = _: true;
-              allowBroken = true;
-              permittedInsecurePackages =
-                lib.optionals config.my.desktop.enable [
-                  # TODO: drop once nixos-26.05 bumps bitwarden-desktop off EOL electron 39
-                  "electron-39.8.10"
-                ]
-                ++ lib.optionals (config.services.immich.enable or false) [
-                  # TODO: drop at the 26.11 bump (Immich 3). 26.05 only ships 2.7.5, which
-                  # is end-of-life and flagged for CVE-2026-59258 / CVE-2026-82272.
-                  # Scoped strictly to hosts enabling services.immich (pp-nas1).
-                  "immich-2.7.5"
-                ];
             };
           };
 
@@ -463,7 +450,6 @@
             config = {
               allowUnfree = true;
               allowUnfreePredicate = _: true;
-              allowBroken = true;
             };
           };
         };
@@ -527,7 +513,6 @@
           config = {
             allowUnfree = true;
             allowUnfreePredicate = _: true;
-            allowBroken = true;
           };
         };
 

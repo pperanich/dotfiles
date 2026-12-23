@@ -3,7 +3,7 @@
   lib,
   writeShellApplication,
 }:
-(writeShellApplication {
+writeShellApplication {
   name = "update-display";
 
   text = ''
@@ -48,8 +48,7 @@
       esac
     done < <(tmux list-panes -s -F $'#{pane_id}\t#{pane_current_command}\t#{pane_in_mode}')
   '';
-})
-// {
+
   meta = with lib; {
     description = "Update DISPLAY env variable.";
     license = licenses.mit;

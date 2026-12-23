@@ -11,47 +11,6 @@ _: {
 
       # Validated types
       octetType = types.ints.between 1 254;
-      portType = types.ints.between 1 65535;
-      macType = types.strMatching "^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$";
-
-      machineSubmodule = types.submodule {
-        options = {
-          name = mkOption {
-            type = types.str;
-            description = "Machine hostname";
-          };
-          ip = mkOption {
-            type = octetType;
-            description = "Static IP address (last octet, 1-254)";
-          };
-          mac = mkOption {
-            type = macType;
-            description = "MAC address for DHCP reservation (format: XX:XX:XX:XX:XX:XX)";
-          };
-          portForwards = mkOption {
-            type = types.listOf (
-              types.submodule {
-                options = {
-                  port = mkOption {
-                    type = portType;
-                    description = "Port to forward (1-65535)";
-                  };
-                  protocol = mkOption {
-                    type = types.enum [
-                      "tcp"
-                      "udp"
-                    ];
-                    default = "tcp";
-                    description = "Protocol to forward";
-                  };
-                };
-              }
-            );
-            default = [ ];
-            description = "Port forwarding rules for this machine";
-          };
-        };
-      };
 
       serviceSubmodule = types.submodule {
         options = {
@@ -146,12 +105,6 @@ _: {
           };
         };
 
-        machines = mkOption {
-          type = types.listOf machineSubmodule;
-          default = [ ];
-          description = "Machines with static IPs and port forwarding";
-        };
-
         services = mkOption {
           type = types.listOf serviceSubmodule;
           default = [ ];
@@ -161,7 +114,6 @@ _: {
         # Sub-module toggles
         dhcp.enable = mkEnableOption "DHCP server (Kea)";
         dns.enable = mkEnableOption "DNS server (Unbound)";
-        nginx.enable = mkEnableOption "nginx reverse proxy";
         upnp.enable = mkEnableOption "UPnP/NAT-PMP for automatic port forwarding (gaming, P2P)";
         # monitoring.enable is defined in routerMonitoring module with additional options
 
@@ -188,24 +140,18 @@ _: {
           dhcpStart = "${cfg.lan.subnet}.${toString cfg.lan.dhcpRange.start}";
           dhcpEnd = "${cfg.lan.subnet}.${toString cfg.lan.dhcpRange.end}";
           staticHostReservations =
-            (map (m: {
-              hostname = lib.toLower m.name;
-              ip = "${cfg.lan.subnet}.${toString m.ip}";
-            }) cfg.machines)
-            ++ (
-              if cfg.networks.enable or false then
-                lib.concatLists (
-                  lib.mapAttrsToList (
-                    _: seg:
-                    map (r: {
-                      hostname = lib.toLower r.hostname;
-                      ip = "${seg.subnet}.${toString r.ip}";
-                    }) seg.reservations
-                  ) cfg.networks.segments
-                )
-              else
-                [ ]
-            );
+            if cfg.networks.enable or false then
+              lib.concatLists (
+                lib.mapAttrsToList (
+                  _: seg:
+                  map (r: {
+                    hostname = lib.toLower r.hostname;
+                    ip = "${seg.subnet}.${toString r.ip}";
+                  }) seg.reservations
+                ) cfg.networks.segments
+              )
+            else
+              [ ];
         };
 
         # Build-time warnings for security-sensitive configurations
@@ -224,45 +170,6 @@ _: {
           {
             assertion = cfg.lan.dhcpRange.start < cfg.lan.dhcpRange.end;
             message = "router: DHCP range start must be less than end";
-          }
-          {
-            assertion = builtins.all (
-              m: m.ip < cfg.lan.dhcpRange.start || m.ip > cfg.lan.dhcpRange.end
-            ) cfg.machines;
-            message = "router: Static machine IPs must be outside DHCP range";
-          }
-          {
-            assertion = builtins.all (m: m.ip != 1) cfg.machines;
-            message = "router: Machine IP .1 is reserved for the router";
-          }
-          # Prevent duplicate port forward collisions (same port+protocol across machines)
-          {
-            assertion =
-              let
-                allPorts = lib.concatMap (
-                  m: map (pf: "${toString pf.port}/${pf.protocol}") m.portForwards
-                ) cfg.machines;
-              in
-              allPorts == lib.unique allPorts;
-            message = "router: Duplicate port forwards detected — each (port, protocol) pair must be unique across all machines";
-          }
-          # Prevent duplicate machine IPs
-          {
-            assertion =
-              let
-                ips = map (m: m.ip) cfg.machines;
-              in
-              ips == lib.unique ips;
-            message = "router: Duplicate machine IPs detected — each machine must have a unique IP";
-          }
-          # Prevent duplicate machine names
-          {
-            assertion =
-              let
-                names = map (m: m.name) cfg.machines;
-              in
-              names == lib.unique names;
-            message = "router: Duplicate machine names detected — each machine must have a unique name";
           }
         ];
       };

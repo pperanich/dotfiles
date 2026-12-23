@@ -1,7 +1,7 @@
 # Custom packages, that can be defined similarly to ones from nixpkgs
-# You can build them using 'nix build .#example' or (legacy) 'nix-build -A example'
+# You can build them using 'nix build .#example'
 {
-  pkgs ? (import ../nixpkgs.nix) { },
+  pkgs,
   inputs ? { },
 }:
 {
@@ -24,5 +24,6 @@
   };
   hermes-fleet-policy = pkgs.callPackage ./hermes-fleet-policy { };
   hermes-repo-sync = pkgs.callPackage ./hermes-repo-sync { };
+  kea-unbound-sync = pkgs.callPackage ./kea-unbound-sync { };
   vaultwarden-recover = pkgs.callPackage ./vaultwarden-recover { };
 }

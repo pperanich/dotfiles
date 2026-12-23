@@ -5,7 +5,8 @@
 # Records point to private IPs — unreachable from the public internet.
 # LAN clients resolve via Unbound (10.0.0.1), tailnet clients via public DNS +
 # Tailscale. Synced every 12h via systemd timer. Manual: systemctl start
-# cf-dns-sync. When adding a new virtualHost, add a matching record.
+# cf-dns-sync. When adding a new virtualHost, add its name to
+# privateSubdomains; my.splitHorizonProxy entries need nothing else here.
 {
   config,
   pkgs,
@@ -14,13 +15,25 @@
 }:
 let
   routerIp = config.my.router.lan.address;
-  nasHost = "pp-nas1.${config.my.router.dhcp.domainName}";
-  ms1Host = "pp-ms1.${config.my.router.dhcp.domainName}";
+  nas = {
+    upstreamHost = "pp-nas1.${config.my.router.dhcp.domainName}";
+    upstreamIp = "10.0.0.105";
+  };
+  ms1 = {
+    upstreamHost = "pp-ms1.${config.my.router.dhcp.domainName}";
+    upstreamIp = "10.0.0.50";
+  };
   inherit (lib.my.homelab) publicDomain mkSub;
   caddyCrowdsecEnabled = config.my.router.ids.enable && config.my.router.ids.caddyBouncer.enable;
   mkLogFile = filename: ''
     output file /var/log/caddy/${filename}.log {
       mode 0640
+    }
+  '';
+  # Gitea runners send their token in this header; Caddy redacts only standard credential headers.
+  dropRunnerToken = ''
+    format filter {
+      request>headers>X-Runner-Token delete
     }
   '';
 
@@ -51,18 +64,6 @@ let
   privateSubdomains = [
     "ntopng" # network monitoring
     "unifi" # Ubiquiti controller
-    "immich" # photo/video management (pp-nas1)
-    "nextcloud" # file sync & collaboration (pp-nas1)
-    "opencloud" # file sync trial (pp-nas1)
-    "jellyfin" # media server (pp-nas1)
-    "navidrome" # music server (pp-nas1)
-    "audiobookshelf" # audiobooks & podcasts (pp-nas1)
-    "scan" # scanservjs web UI (pp-nas1)
-    "paperless" # document archive (pp-nas1)
-    "docuseal" # document signing (pp-nas1)
-    "hermes" # coding coordinator (pp-ms1)
-    "dav" # radicale caldav/carddav (pp-nas1)
-    "hass" # home assistant (pp-nas1)
     "home" # dashboard (pp-router1)
     "grafana" # observability dashboard
     "vault-admin" # vaultwarden admin panel (pp-router1)
@@ -91,27 +92,6 @@ let
     mkVhost ''
       reverse_proxy ${backend}
     '';
-
-  # Proxy to a LAN host's local Caddy over TLS (split-horizon: LAN clients reach
-  # it directly, this vhost carries the tailnet/hairpin path). Dial the stable
-  # .home.arpa name and verify the upstream cert against the public name.
-  mkUpstreamTlsProxy =
-    host: fqdn: extra:
-    mkVhost ''
-      reverse_proxy https://${host} {
-        # Caddy >= 2.9 rewrites Host to the upstream dial address on HTTPS upstreams.
-        header_up Host {host}
-        transport http {
-          tls_server_name ${fqdn}
-        }
-      }
-      ${extra}
-    ''
-    // {
-      logFormat = mkLogFile "reproxy-${fqdn}";
-    };
-
-  mkNasProxy = mkUpstreamTlsProxy nasHost;
 in
 {
   my.caddyDns01 = {
@@ -138,6 +118,39 @@ in
   '';
 
   my.headscale.extraRecords = mkTailnetRecords privateSubdomains;
+
+  # Services on other LAN hosts, which terminate TLS and cap uploads themselves. LAN clients
+  # bypass these vhosts through split-horizon DNS.
+  my.splitHorizonProxy = {
+    enable = true;
+    services = {
+      # --- NAS (pp-nas1) ---
+      "${mkSub "immich"}" = nas; # photo/video management
+      "${mkSub "nextcloud"}" = nas; # file sync & collaboration
+      "${mkSub "opencloud"}" = nas; # file sync trial
+      "${mkSub "jellyfin"}" = nas; # media server
+      "${mkSub "navidrome"}" = nas; # music server
+      "${mkSub "audiobookshelf"}" = nas; # audiobooks & podcasts
+      "${mkSub "paperless"}" = nas; # document archive
+      "${mkSub "docuseal"}" = nas; # document signing
+      "${mkSub "hass"}" = nas; # home assistant
+      # scanservjs web UI
+      "${mkSub "scan"}" = nas // {
+        blackboxAuth = true;
+      };
+      # radicale caldav/carddav
+      "${mkSub "dav"}" = nas // {
+        blackboxAuth = true;
+      };
+
+      # --- Mac Studio (pp-ms1) ---
+      # coding coordinator
+      "${mkSub "hermes"}" = ms1 // {
+        blackboxPath = "/api/status";
+        giteaWebhook = true;
+      };
+    };
+  };
 
   my.cloudflareDns = {
     enable = true;
@@ -166,6 +179,12 @@ in
     ];
   };
 
+  # Error entries carry the request headers of every vhost.
+  services.caddy.logFormat = ''
+    level ERROR
+    ${dropRunnerToken}
+  '';
+
   services.caddy.virtualHosts =
     lib.mapAttrs (name: vhost: { logFormat = mkLogFile "access-${name}"; } // vhost)
       {
@@ -186,14 +205,18 @@ in
         "${mkSub "vault-admin"}" = mkProxy "localhost:${toString config.my.vaultwarden.port}";
 
         # Gitea web UI + HTTPS clone. LFS uploads benefit from a high body cap.
-        "${mkSub "gitea"}" = mkVhost ''
-          reverse_proxy http://localhost:${toString config.my.gitea.port} {
-            header_up X-Forwarded-Proto {scheme}
-          }
-          request_body {
-            max_size 5G
-          }
-        '';
+        "${mkSub "gitea"}" =
+          mkVhost ''
+            reverse_proxy http://localhost:${toString config.my.gitea.port} {
+              header_up X-Forwarded-Proto {scheme}
+            }
+            request_body {
+              max_size 5G
+            }
+          ''
+          // {
+            logFormat = mkLogFile "access-${mkSub "gitea"}" + dropRunnerToken;
+          };
 
         # Dedicated Gitea-only HTTPS port so confined hosts never reach other :443 vhosts.
         "https://${mkSub "gitea"}:${toString config.my.headscale.devGiteaPort}" = {
@@ -202,7 +225,7 @@ in
             config.my.headscale.routerTailscaleIpv4
             config.my.headscale.routerTailscaleIpv6
           ];
-          logFormat = mkLogFile "access-gitea-dev";
+          logFormat = mkLogFile "access-gitea-dev" + dropRunnerToken;
           extraConfig = ''
             header Strict-Transport-Security "max-age=31536000"
             reverse_proxy http://localhost:${toString config.my.gitea.port} {
@@ -259,52 +282,6 @@ in
             header_up Host {host}
           }
         '';
-
-        # --- NAS services (pp-nas1) ---
-        # TLS re-proxy to the NAS's local Caddy; body caps live NAS-side.
-        # LAN clients bypass these vhosts entirely via split-horizon DNS.
-        "${mkSub "immich"}" = mkNasProxy (mkSub "immich") ''
-          request_body {
-            max_size 50G
-          }
-        '';
-        "${mkSub "nextcloud"}" = mkNasProxy (mkSub "nextcloud") ''
-          request_body {
-            max_size 16G
-          }
-        '';
-        "${mkSub "opencloud"}" = mkNasProxy (mkSub "opencloud") ''
-          request_body {
-            max_size 16G
-          }
-        '';
-        "${mkSub "audiobookshelf"}" = mkNasProxy (mkSub "audiobookshelf") ''
-          request_body {
-            max_size 10G
-          }
-        '';
-        "${mkSub "paperless"}" = mkNasProxy (mkSub "paperless") ''
-          request_body {
-            max_size 1G
-          }
-        '';
-        "${mkSub "docuseal"}" = mkNasProxy (mkSub "docuseal") ''
-          request_body {
-            max_size 1G
-          }
-        '';
-        # Radicale CalDAV/CardDAV — auth happens at the NAS Caddy (basic auth)
-        "${mkSub "dav"}" = mkNasProxy (mkSub "dav") "";
-        # scanservjs — Canon TR4500 web scan UI
-        "${mkSub "scan"}" = mkNasProxy (mkSub "scan") "";
-        # Home Assistant (websockets proxied automatically)
-        "${mkSub "hass"}" = mkNasProxy (mkSub "hass") "";
-        # Media servers
-        "${mkSub "jellyfin"}" = mkNasProxy (mkSub "jellyfin") "";
-        "${mkSub "navidrome"}" = mkNasProxy (mkSub "navidrome") "";
-
-        # --- Mac Studio services (pp-ms1) ---
-        "${mkSub "hermes"}" = mkUpstreamTlsProxy ms1Host (mkSub "hermes") "";
 
         # --- Headscale control plane (public WAN :9443 via gray-cloud DDNS) ---
         # Unbound listenAddresses so WAN clients reach :9443 directly while all

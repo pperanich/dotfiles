@@ -8,6 +8,7 @@ _: {
     {
       config,
       lib,
+      options,
       pkgs,
       ...
     }:
@@ -250,8 +251,6 @@ _: {
           settings = {
             server_url = "https://${cfg.domain}:${toString cfg.publicPort}";
             metrics_listen_addr = "127.0.0.1:${toString cfg.metricsPort}";
-            grpc_listen_addr = "127.0.0.1:50443";
-            grpc_allow_insecure = false;
             noise.private_key_path = "/var/lib/headscale/noise_private.key";
             prefixes = {
               v4 = "100.64.0.0/10";
@@ -268,8 +267,6 @@ _: {
             derp = {
               server.enabled = false;
               urls = [ "https://controlplane.tailscale.com/derpmap/default" ];
-              auto_update_enabled = true;
-              update_frequency = "24h";
             };
             logtail.enabled = false;
             policy = {
@@ -289,6 +286,10 @@ _: {
               extra_records = extraRecords;
             };
           };
+        };
+
+        my = lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
+          backup.sqliteDatabases.headscale = config.services.headscale.settings.database.sqlite.path;
         };
 
         environment.systemPackages = [ config.services.headscale.package ];

@@ -64,7 +64,7 @@ nh darwin build . -H pp-ms1
 
 # Evaluation checks (Linux closures build on their targets, not on the Mac)
 nix flake check --no-build
-nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval,install-script-test,hermes-automation-test,claude-skills-linked,antigravity-skills-linked,docs-reference-fresh,docs-hygiene}
+nix build --no-link .#checks.aarch64-darwin.{treefmt,hosts-eval,deploy-nodes-eval,backup-module-eval,service-units-eval,kea-unbound-sync-test,crowdsec-caddy-key-test,install-script-test,hermes-automation-test,claude-skills-linked,antigravity-skills-linked,docs-reference-fresh,docs-hygiene}
 ```
 
 Deploy nodes are defined in `modules/flake-parts/deploy.nix`. `pp-rpi1` is powered off until it is re-imaged, so it has no node; its configuration still evaluates. `docs-reference-fresh` verifies `docs/src/content/docs/reference/generated/` matches `bin/gen-docs-reference.sh` (without evaluating `pp-nas1` or `feed-me`); `docs-hygiene` validates `docs/scripts/check-docs.mjs` in sandboxed `bun`.
@@ -170,7 +170,7 @@ imports = with modules.darwin; [ base rust ];
   router/           # NixOS router framework (firewall, DHCP, DNS, VLANs)
   services/         # Self-hosted services (immich, nextcloud, vaultwarden, etc.)
   shell/            # Shell environment (nvim, rex, rust, tools, ai-tools, api-keys)
-  system/           # Core system configs (base, sops, tailscale)
+  system/           # Core system configs (base, sops, tailscale, wireless client)
   users/            # User account modules (pperanich)
 /machines/          # Host-specific configurations
 /home-profiles/     # User environment compositions

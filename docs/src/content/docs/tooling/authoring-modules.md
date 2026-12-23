@@ -31,7 +31,7 @@ _: {
 
 - **Naming**: Lowercase kebab-case filenames (`cloudflare-dns.nix`), camelCase export names (`cloudflareDns`), and `my.*` custom option namespaces (`my.cloudflareDns.*`, `my.router.*`).
 - **Aggregators vs leaf modules**: Most modules are independent leaves. Exceptions are `modules/router/default.nix` (aggregates all 15 `router*` modules into `flake.modules.nixos.router`) and `modules/users/pperanich.nix` (imports `modules.<class>.rex`).
-- **Library helpers (`lib/default.nix`)**: Available as `lib.my.*`: `relativeToRoot`, `sshKeys`, `deploySshKeys`, `sshHostKeys`, `mkKnownHosts`, `homelab`, `getHomeDirs`, and `mkHomeConfigurations`.
+- **Library helpers (`lib/default.nix`)**: Available as `lib.my.*`: `relativeToRoot`, `sshKeys`, `deploySshKeys`, `sshHostKeys`, `mkKnownHosts`, `forgeLogin`, `homelab`, `getHomeDirs`, and `mkHomeConfigurations`.
 
 ## The Eight Design Rules
 

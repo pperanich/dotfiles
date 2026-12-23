@@ -126,14 +126,17 @@ _: {
                       "::1"
                     ]
                   else
-                    [
-                      "127.0.0.1"
-                      "::1"
-                      address
-                    ]
-                    ++ lib.optional cfg.ipv6.enable "${ulaPrefix}::1"
-                    ++ dnsCfg.extraInterfaces
-                    ++ vlanIps;
+                    # The main VLAN's routerIp is also the LAN address
+                    lib.unique (
+                      [
+                        "127.0.0.1"
+                        "::1"
+                        address
+                      ]
+                      ++ lib.optional cfg.ipv6.enable "${ulaPrefix}::1"
+                      ++ dnsCfg.extraInterfaces
+                      ++ vlanIps
+                    );
 
                 access-control =
                   if blockyEnabled then

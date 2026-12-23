@@ -54,6 +54,12 @@ _: {
               description = "HTTP path probed by Blackbox (empty string probes root; null disables probing).";
             };
 
+            blackboxAuth = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "The service answers 401 without a login, so its Blackbox probe expects a 401.";
+            };
+
             giteaWebhook = lib.mkOption {
               type = lib.types.bool;
               default = false;
@@ -131,6 +137,7 @@ _: {
                     mode 0640
                   }
                 '';
+                # Without header_up, Caddy sends the dialed address as Host and the upstream answers an empty 200.
                 extraConfig = ''
                   header Strict-Transport-Security "max-age=31536000"
                   reverse_proxy https://${svc.upstreamHost} {
@@ -176,9 +183,17 @@ _: {
           })
 
           (lib.optionalAttrs hasObservability {
-            my.observability.blackbox.httpTargets = lib.concatMap (
-              svc: lib.optional (svc.blackboxPath != null) "https://${svc.domain}${svc.blackboxPath}"
-            ) serviceList;
+            my.observability.blackbox =
+              let
+                probed = lib.partition (svc: svc.blackboxAuth) (
+                  lib.filter (svc: svc.blackboxPath != null) serviceList
+                );
+                mkUrl = svc: "https://${svc.domain}${svc.blackboxPath}";
+              in
+              {
+                httpTargets = map mkUrl probed.wrong;
+                authHttpTargets = map mkUrl probed.right;
+              };
           })
 
           (lib.optionalAttrs hasGitea {

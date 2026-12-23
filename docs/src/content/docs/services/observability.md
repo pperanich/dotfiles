@@ -17,7 +17,7 @@ flowchart LR
     NasExp["pp-nas1 Exporters\nnode :9640\nsmartctl :9633\ncaddy :9641"]
     NasLogs["pp-nas1 Shippers\nAlloy logShipping\nAlloy caddyLogShipping\n(21+ journal + feedmeOps units)"]
     DropMon["dropMonitor + nftables\nbpftrace kfree_skb -> .prom\nnft --json counters -> .prom"]
-    Blackbox["Blackbox Exporter :9115\nICMP · TCP :853 · DNS :53\n22 HTTP + 1 Auth HTTP\nIPv6 proxyCanary"]
+    Blackbox["Blackbox Exporter :9115\nICMP · TCP :853 · DNS :53\n23 HTTP + 2 Auth HTTP\nIPv6 proxyCanary"]
   end
 
   subgraph Core["pp-router1 Core (10.0.0.1)"]
@@ -78,7 +78,7 @@ Blackbox Exporter (`127.0.0.1:9115`) runs five probe jobs:
 - **`blackbox-icmp`** (`icmp_v4`): `1.1.1.1`, `9.9.9.9`
 - **`blackbox-tcp`** (`tcp_connect`): `1.1.1.1:853`, `9.9.9.9:853` (DNS-over-TLS reachability)
 - **`blackbox-dns`** (`dns_udp`): `127.0.0.1:53` querying `google.com`
-- **`blackbox-http`**: 22 `httpTargets` using `http_2xx` with `fail_if_body_not_matches_regexp = ["(?s)."]` (catches Caddy returning an empty `200` on unmatched vhosts), plus `authHttpTargets` (`https://scan.prestonperanich.com`) expecting `401` (`http_401`)
+- **`blackbox-http`**: 23 `httpTargets` using `http_2xx` with `fail_if_body_not_matches_regexp = ["(?s)."]` (catches Caddy returning an empty `200` on unmatched vhosts), plus `authHttpTargets` (`https://scan.prestonperanich.com`, `https://dav.prestonperanich.com`) expecting `401` (`http_401`). Services in `my.splitHorizonProxy` register their own target; `blackboxAuth = true` selects `authHttpTargets`
 - **`blackbox-proxy-canary`** (`http_via_proxy`): probes `https://[fd7a:115c:a1e0::1]/web/` with `Host` and TLS SNI `jellyfin.prestonperanich.com` over IPv6 to verify router-to-NAS split-horizon Caddy re-proxying
 
 ## Loki and Alloy Log Shipping
@@ -114,7 +114,7 @@ Systemd `tmpfiles` symlink 8 built-in dashboards from `modules/services/observab
 Alertmanager (`127.0.0.1:9093`) groups alerts by `alertname` (`group_wait = 30s`, `group_interval = 5m`, `repeat_interval = 4h`, `send_resolved = true`) and delivers via local Stalwart (`127.0.0.1:25`, `smtp_require_tls = false`) to `pperanich+alerts@gmail.com`. Because outbound alerts leave `pp-router1` directly over WAN, delivery stays independent of the LAN trunk.
 
 - **Prometheus rules**: cover target health (`ObservabilityTargetDown`), WAN/DNS probes (`RouterIcmpProbeFailing`, `RouterTcpProbeFailing`, `RouterDnsProbeFailing`), resource/hardware limits (`HostLowMemory` accounting for `node_zfs_arc_size`, `HostLowDiskSpace` below 15%, `HostHighCpu` above 90%, `HostCpuHot` above 85 C, `HostMemoryDimmHot` above 55 C on `spd5118`, `DiskSmartFailure`, `DiskMediaErrors`, `DiskSpareLow`, `DiskTemperatureHigh`), ZFS/backups (`ZfsPoolUnhealthy`, `BackupStale`, `BackupMetricMissing`, `ResticBackupStale`, `ResticSnapshotsDropped`), TLS/HTTP (`CertExpiringSoon` under 14 days, `HttpProbeFailing`, `NasProxyPathBroken`), router interfaces (`RouterCoreServiceFailed`, `RouterConntrackHigh`, `RouterInterfaceRxDrops`, `RouterInterfaceTxDrops`, `RouterInterfaceDropReasons`, `InterfaceCarrierLost` on `enp1s0f1np1`, `InterfaceFlapping`, `DhcpPoolNearlyFull`), and `CrowdSecCapiEmpty`.
-- **Loki Ruler rules** (when `alerts.email.to != null`, symlinked to `/var/lib/loki/rules/fake/observability.yaml`): `UnexpectedInternalSiteClient` (critical), `InternalSiteAuthFailureBurst` (warning), and `IsolatedVlanProbingInternalHttps` (warning on `br-iot` / `br-guest`).
+- **Loki Ruler rules** (when an email address or the webhook is set, symlinked to `/var/lib/loki/rules/fake/observability.yaml`): `UnexpectedInternalSiteClient` (critical), `InternalSiteAuthFailureBurst` (warning), and `IsolatedVlanProbingInternalHttps` (warning on `br-iot` / `br-guest`).
 - **Healthchecks.io deadman**: `deadman-ping.timer` fires `2m` after boot and every `5m`, curling `sops.secrets.healthchecks-ping-url` (when `https://*`).
 
 ## Drop Monitor, Textfile Exporters, and `ntopng`

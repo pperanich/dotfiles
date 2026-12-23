@@ -602,10 +602,6 @@ in
     linux-firmware
   ];
 
-  # Keep zfs-auto-snapshot off so sanoid is the sole local ZFS snapshot
-  # scheduler on pp-nas1.
-  services.zfs.autoSnapshot.enable = lib.mkForce false;
-
   # Tier 1 local ZFS snapshots across rpool datasets (disko.nix)
   services.sanoid = {
     enable = true;

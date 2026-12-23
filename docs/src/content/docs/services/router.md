@@ -78,7 +78,7 @@ flowchart LR
 
 ### Core & Interfaces (`core.nix`, `interfaces.nix`, `vlans.nix`)
 
-- `core.nix` declares base LAN/WAN options, `machines` (legacy static IP + port-forward entries), `services`, and computed read-only helpers (`lan.address`, `lan.cidr`, `lan.bridgeName`).
+- `core.nix` declares base LAN/WAN options, `services`, and computed read-only helpers (`lan.address`, `lan.cidr`, `lan.bridgeName`).
 - `interfaces.nix` enables `systemd-networkd` (`networking.useNetworkd = true`), disables NixOS's built-in firewall and `systemd-resolved`, creates `br-lan` (`MulticastSnooping = false`), configures `chrony` NTP for LAN/VLANs/ULA, optional `miniupnpd` (`upnp.enable`, ports `1024-65535` only), optional `debugUplink` (SSH-only rescue uplink), and sysctl/conntrack tuning (`nf_conntrack_max = 262144`, `rp_filter = 1`).
 - `vlans.nix` keeps `br-lan` as an L2 `VLANFiltering = true` trunk with no IP address and attaches each L3 VLAN bridge (`br-<name>`) to `br-lan` via a veth pair (`v-<name>` / `v-<name>-br`). Per-segment `reservations` (`hostname`, `mac`, `ip`) feed Kea DHCP and DNS.
 
@@ -94,13 +94,13 @@ flowchart LR
 - **Kea (`dhcp.nix`)**: `domainName` defaults to `"home.arpa"` (RFC 8375) and supports `searchDomains` (DHCP option 119). Leases are written to `/var/lib/kea/dhcp4-leases.csv` with a UNIX control socket.
 - **Unbound (`dns.nix`)**: `localZone` defaults to `"home.arpa."` and `upstreamServers` defaults to Cloudflare (`1.1.1.1@853`, `1.0.0.1@853`) plus Quad9 (`9.9.9.9@853`, `149.112.112.112@853`) over DoT. Supports `privateDomains`, `extraInterfaces`, `extraAccessControl`, `extraLocalData`, `extraLocalZones`, and `magicDnsForwardZone.*`. When `blocky.enable = true`, Unbound retreats to `127.0.0.1:5335`.
 - **Blocky (`blocky.nix`)**: Listens on `:53` in front of Unbound (`127.0.0.1:5335`). Conditional mappings forward `localZone`, `privateDomains`, and RFC 1918 / ULA / link-local reverse zones straight to Unbound. `clientGroupsBlock` applies per-VLAN denylists (`ads`, `malware`, and `telemetry` on `isolation = "internet"` segments by default; `pp-router1` configures `default`, `10.0.20.0/24`, and `10.0.30.0/24`). `caching.enable` defaults to `false` so Unbound handles caching and DDNS updates stay fresh. Exposes Prometheus metrics on `127.0.0.1:4000/metrics`, Extended DNS Errors (`ede.enable = true`), and 7-day query logs under `/var/log/blocky`.
-- **DDNS (`ddns.nix`)**: `kea-unbound-sync` (`CAP_DAC_READ_SEARCH`, running as `unbound`) parses Kea lease CSVs via an inotify path unit, a 5-minute timer, and Unbound `ExecStartPost`/`ExecStopPost` hooks. `isolatedSegmentMode` defaults to `"subdomain"` (`<host>.<seg>.home.arpa`, or `"exclude"`), guards protected static/router hostnames against DHCP hijacking, and asserts `"${cfg.dhcp.domainName}." == dnsCfg.localZone`.
+- **DDNS (`ddns.nix`)**: `kea-unbound-sync` (`CAP_DAC_READ_SEARCH`, running as `unbound`) parses Kea lease CSVs via an inotify path unit, a 5-minute timer, and Unbound `ExecStartPost`/`ExecStopPost` hooks. The last row Kea wrote for an address decides its name, so a rename or a release removes the old record on the next sync. `isolatedSegmentMode` defaults to `"subdomain"` (`<host>.<seg>.home.arpa`, or `"exclude"`), guards protected static/router hostnames against DHCP hijacking, and asserts `"${cfg.dhcp.domainName}." == dnsCfg.localZone`.
 
 ### SQM, Monitoring & IDS (`sqm.nix`, `monitoring.nix`, `ids.nix`)
 
 - **SQM (`sqm.nix`)**: Shapes WAN ingress (via `ifb-wan`) and egress with CAKE (`downloadMbps`, `uploadMbps`, `overhead`).
-- **Monitoring (`monitoring.nix`)**: Runs `ntopng` on `httpPort = 3000` (exposed on `pp-router1` via `https://ntopng.prestonperanich.com`, not direct HTTP).
-- **IDS (`ids.nix`)**: Runs CrowdSec (`lapiPort = 8089`, `metricsPort = 6060`, `bouncerMetricsPort = 60601`), nftables firewall bouncer, optional Caddy HTTP bouncer, Caddy/Vaultwarden log parsing, CAPI blocklist enrollment, and Grafana dashboard `21419`.
+- **Monitoring (`monitoring.nix`)**: Runs `ntopng` on `127.0.0.1` with `httpPort = 3000` (exposed on `pp-router1` via `https://ntopng.prestonperanich.com`, not direct HTTP).
+- **IDS (`ids.nix`)**: Runs CrowdSec (`lapiPort = 8089`, `metricsPort = 6060`, `bouncerMetricsPort = 60601`), nftables firewall bouncer, optional Caddy HTTP bouncer (a new bouncer key restarts Caddy), Caddy/Vaultwarden log parsing, CAPI blocklist enrollment, and Grafana dashboard `21419`.
 
 ### mDNS, SSDP Relay & CUPS AirPrint Broker (`mdns.nix`, `ssdp-relay.nix`, `machines/pp-router1/printing.nix`)
 

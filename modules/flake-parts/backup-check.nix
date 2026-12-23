@@ -92,7 +92,19 @@ let
     lib.assertMsg (
       routerBackupEval.config.services.borgbackup.jobs ? remote
     ) "router Borg job 'remote' is missing"
-    && lib.assertMsg (lib.hasInfix "vaultwarden=/var/lib/vaultwarden/db.sqlite3" routerBackupEval.config.services.borgbackup.jobs.remote.preHook) "router Borg job does not snapshot Vaultwarden's database, and it excludes the live file"
+    # Written out, not read from my.backup.sqliteDatabases, so a missing registration fails.
+    &&
+      lib.all
+        (
+          database:
+          lib.assertMsg (lib.hasInfix (lib.escapeShellArg database) routerBackupEval.config.services.borgbackup.jobs.remote.preHook) "router Borg job does not snapshot ${database}"
+        )
+        [
+          "gitea=/var/lib/gitea/data/gitea.db"
+          "grafana=/var/lib/grafana/data/grafana.db"
+          "headscale=/var/lib/headscale/db.sqlite"
+          "vaultwarden=/var/lib/vaultwarden/db.sqlite3"
+        ]
     && lib.assertMsg (nasRepo.authorizedKeysAppendOnly != [ ]) "NAS Borg repo has no append-only keys"
     && lib.assertMsg (nasRepo.authorizedKeys == [ ]) "NAS Borg repo grants full-access keys"
     && lib.assertMsg (

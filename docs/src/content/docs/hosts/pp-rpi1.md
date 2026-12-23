@@ -33,7 +33,7 @@ sudo systemctl start openocd-gpio-swd@stm32f4x
 
 ## Wi-Fi and SOPS Wiring
 
-`modules/system/sops.nix` automatically declares `sops.secrets.wifi_passphrase` whenever `networking.wireless.enable = true`. `pp-rpi1` renders `sops.templates."wireless.conf"` (`owner = "wpa_supplicant"`, `group = "wpa_supplicant"`, `mode = "0400"`, `restartUnits = [ "wpa_supplicant.service" ]`) and connects to SSID `PS-Net` using `pskRaw = "ext:psk_passphrase"`.
+`modules/system/wireless-client.nix` (`modules.nixos.wirelessClient`) joins the network named in `my.wirelessClient.ssid` (`PS-Net`) with the passphrase in the sops key named in `my.wirelessClient.passphraseSecret` (`wifi_passphrase`). It renders `sops.templates."wireless.conf"` (owner and group `wpa_supplicant`, mode `0400`) and restarts `wpa_supplicant.service` when the passphrase changes.
 
 ## Re-Image Checklist
 

@@ -3,7 +3,9 @@ _: {
     {
       config,
       lib,
+      options,
       pkgs,
+      utils,
       ...
     }:
     let
@@ -140,7 +142,11 @@ _: {
       }
       ++ cfg.extraLokiAlertRules;
 
-      lokiRulerEnabled = cfg.alerts.email.to != null && lokiAlertRules != [ ];
+      emailEnabled = cfg.alerts.email.to != null;
+      alertmanagerEnabled = emailEnabled || cfg.alerts.webhook.enable;
+      alertReceiver = if emailEnabled then "email" else "webhook";
+
+      lokiRulerEnabled = alertmanagerEnabled && lokiAlertRules != [ ];
 
       lokiAlertRulesFile = (pkgs.formats.yaml { }).generate "loki-alert-rules.yaml" {
         groups = [
@@ -359,7 +365,7 @@ _: {
             to = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
               default = null;
-              description = "Deliver Prometheus alerts to this address via Alertmanager (null disables Alertmanager)";
+              description = "Deliver Prometheus alerts to this address via Alertmanager (null sends no email)";
             };
             from = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
@@ -530,6 +536,10 @@ _: {
       };
 
       config = lib.mkIf enabled {
+        my = lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
+          backup.sqliteDatabases.grafana = config.services.grafana.settings.database.path;
+        };
+
         sops.secrets = lib.mkIf cfg.alerts.webhook.enable {
           ${cfg.alerts.webhook.secretSecret} = {
             restartUnits = [ "hermes-alertmanager-bridge.service" ];
@@ -637,7 +647,7 @@ _: {
                 static_configs = [ { targets = [ "127.0.0.1:${toString config.my.headscale.metricsPort}" ]; } ];
               }
             ]
-            ++ lib.optionals (cfg.alerts.email.to != null) [
+            ++ lib.optionals alertmanagerEnabled [
               {
                 job_name = "alertmanager";
                 relabel_configs = friendlyInstance;
@@ -878,7 +888,7 @@ _: {
                         "DHCP subnet {{ $labels.subnet }} is above 90 percent lease utilization."
                       )
                     ]
-                    ++ lib.optionals (cfg.alerts.email.to != null) [
+                    ++ lib.optionals alertmanagerEnabled [
                       # Alertmanager delivers everything above; if Prometheus
                       # loses it, rules keep evaluating and nothing arrives.
                       (mkPromRule "prometheus_notifications_alertmanagers_discovered < 1" "AlertmanagerUnreachable"
@@ -932,7 +942,7 @@ _: {
 
             # Alerts leave via local Stalwart relay over WAN, independent of the
             # LAN path, so delivery survives a dead trunk (local dashboards don't).
-            alertmanager = lib.mkIf (cfg.alerts.email.to != null) {
+            alertmanager = lib.mkIf alertmanagerEnabled {
               enable = true;
               listenAddress = "127.0.0.1";
               port = 9093;
@@ -941,13 +951,13 @@ _: {
               # carries a UI subpath (such as Grafana's /alerting/list).
               extraFlags = [ "--web.route-prefix=/" ];
               configuration = {
-                global = {
+                global = lib.optionalAttrs emailEnabled {
                   smtp_smarthost = "127.0.0.1:25";
                   smtp_from = cfg.alerts.email.from;
                   smtp_require_tls = false;
                 };
                 route = {
-                  receiver = "email";
+                  receiver = alertReceiver;
                   group_by = [ "alertname" ];
                   group_wait = "30s";
                   group_interval = "5m";
@@ -956,7 +966,9 @@ _: {
                 receivers = [
                   (
                     {
-                      name = "email";
+                      name = alertReceiver;
+                    }
+                    // lib.optionalAttrs emailEnabled {
                       email_configs = [
                         {
                           to = cfg.alerts.email.to;
@@ -979,7 +991,7 @@ _: {
                 ];
               };
             };
-            alertmanagers = lib.mkIf (cfg.alerts.email.to != null) [
+            alertmanagers = lib.mkIf alertmanagerEnabled [
               { static_configs = [ { targets = [ "127.0.0.1:9093" ]; } ]; }
             ];
             exporters = {
@@ -1060,7 +1072,7 @@ _: {
                     url = "http://${lokiDialHost}:3100";
                   }
                 ]
-                ++ lib.optional (cfg.alerts.email.to != null) {
+                ++ lib.optional alertmanagerEnabled {
                   name = "Alertmanager";
                   uid = "alertmanager";
                   type = "alertmanager";
@@ -1310,7 +1322,7 @@ _: {
                 Restart = "on-failure";
                 RestartSec = "5s";
                 LoadCredential = "webhook-secret:${config.sops.secrets.${cfg.alerts.webhook.secretSecret}.path}";
-                ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay alertmanager-bridge --listen 127.0.0.1:${toString cfg.alerts.webhook.listenPort} --target-url ${lib.escapeShellArg cfg.alerts.webhook.targetUrl} --secret-file %d/webhook-secret";
+                ExecStart = "${pkgs.hermes-automation}/bin/hermes-webhook-relay alertmanager-bridge --listen 127.0.0.1:${toString cfg.alerts.webhook.listenPort} --target-url ${utils.escapeSystemdExecArg cfg.alerts.webhook.targetUrl} --secret-file %d/webhook-secret";
               };
             };
           };

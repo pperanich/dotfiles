@@ -13,6 +13,7 @@
     nixpkgs-mongodb.url = "github:nixos/nixpkgs/8ce73368d1efd4d657e9064d29b144a52046b4e8";
     hardware = {
       url = "github:nixos/nixos-hardware";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # Built-in schemas for `nix flake check`, extended in modules/flake-parts/schemas.nix.
     flake-schemas.url = "github:DeterminateSystems/flake-schemas";

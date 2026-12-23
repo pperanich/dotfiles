@@ -39,6 +39,9 @@ in
     }
   );
 
+  # Options, scripts and config for the Gitea and GitHub logins of one Hermes module.
+  forgeLogin = import ./forge-login.nix;
+
   # Homelab-wide constants: single source of truth for the public zone
   homelab = rec {
     publicDomain = "prestonperanich.com";
@@ -75,7 +78,7 @@ in
       homePath ? ../home-profiles,
       inputs,
       outputs,
-      lib ? lib,
+      lib,
       home-manager,
       pkgs,
       extraSpecialArgs ? { },

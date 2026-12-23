@@ -40,7 +40,7 @@ User-facing services run either on `pp-router1` (`127.0.0.1` behind router Caddy
 `modules/services/radicale.nix` binds `127.0.0.1:5232` with data under `/tank/appdata/radicale`.
 
 - Requires `PrivateUsers = lib.mkForce false` so the service can traverse ZFS `/tank` ownership cleanly.
-- Uses `auth.type = "http_x_remote_user"` and `web.type = "none"`. NAS Caddy enforces `basic_auth` (`RADICALE_PASSWORD_HASH`), injects `header_up X-Remote-User {http.auth.user.id}`, and redirects `/.well-known/caldav` and `/.well-known/carddav` to `/` (`301`).
+- Uses `auth.type = "http_x_remote_user"` and `web.type = "none"`. NAS Caddy enforces `basic_auth` (`RADICALE_PASSWORD_HASH`), injects `header_up X-Remote-User {http.auth.user.id}`, and redirects `/.well-known/caldav` and `/.well-known/carddav` to `/` (`301`). Blackbox probes it with `http_401`.
 
 ### Nextcloud vs OpenCloud (`nextcloud.prestonperanich.com`, `opencloud.prestonperanich.com`)
 

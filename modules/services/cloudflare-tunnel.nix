@@ -4,12 +4,15 @@ _: {
       config,
       lib,
       pkgs,
+      utils,
       ...
     }:
     let
       cfg = config.my.cloudflareTunnel;
       hostnames = builtins.attrNames cfg.ingress;
-      hostnameFlags = lib.concatMapStringsSep " " (h: "--hostname ${lib.escapeShellArg h}") hostnames;
+      hostnameFlags = lib.concatMapStringsSep " " (
+        h: "--hostname ${utils.escapeSystemdExecArg h}"
+      ) hostnames;
     in
     {
       options.my.cloudflareTunnel = {
@@ -33,9 +36,10 @@ _: {
           example = "example.com";
         };
 
-        credentialsFile = lib.mkOption {
-          type = lib.types.path;
-          description = "Path to the cloudflared tunnel credentials JSON file";
+        credentialsSecret = lib.mkOption {
+          type = lib.types.str;
+          example = "cloudflared-tunnel-credentials";
+          description = "sops secret holding the cloudflared tunnel credentials JSON. The tunnel restarts when it changes.";
         };
 
         environmentFile = lib.mkOption {
@@ -76,7 +80,7 @@ _: {
             message = "my.cloudflareTunnel.tunnelId is still the nil-UUID placeholder. Run: cf tunnel sync --name <name> --apply";
           }
           {
-            # Only the CNAME sync job reads it; the tunnel itself uses credentialsFile
+            # Only the CNAME sync job reads it; the tunnel itself uses credentialsSecret
             assertion = hostnames != [ ] -> cfg.environmentFile != null;
             message = ''
               my.cloudflareTunnel syncs CNAMEs for its ingress hostnames and needs a
@@ -88,10 +92,15 @@ _: {
 
         my.cloudflare.restartUnits = lib.optional (hostnames != [ ]) "cf-tunnel-dns-sync.service";
 
+        # cloudflared reads its credentials only at startup.
+        sops.secrets.${cfg.credentialsSecret}.restartUnits = [
+          "cloudflared-tunnel-${cfg.tunnelId}.service"
+        ];
+
         services.cloudflared = {
           enable = true;
           tunnels.${cfg.tunnelId} = {
-            inherit (cfg) credentialsFile;
+            credentialsFile = config.sops.secrets.${cfg.credentialsSecret}.path;
             inherit (cfg) ingress default;
           };
         };
@@ -119,7 +128,7 @@ _: {
               serviceConfig = {
                 Type = "oneshot";
                 EnvironmentFile = cfg.environmentFile;
-                ExecStart = "${pkgs.cf}/bin/cf tunnel sync-dns --tunnel-id ${lib.escapeShellArg cfg.tunnelId} --zone ${lib.escapeShellArg cfg.zone} ${hostnameFlags} --apply";
+                ExecStart = "${pkgs.cf}/bin/cf tunnel sync-dns --tunnel-id ${utils.escapeSystemdExecArg cfg.tunnelId} --zone ${utils.escapeSystemdExecArg cfg.zone} ${hostnameFlags} --apply";
                 DynamicUser = true;
               };
             };

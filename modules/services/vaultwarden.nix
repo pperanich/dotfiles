@@ -3,6 +3,7 @@ _: {
     {
       config,
       lib,
+      options,
       pkgs,
       ...
     }:
@@ -79,6 +80,12 @@ _: {
           // lib.optionalAttrs (cfg.domain != null) {
             DOMAIN = "https://${cfg.domain}";
           };
+        };
+
+        my = lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
+          backup.sqliteDatabases.vaultwarden = "${
+            config.services.vaultwarden.config.DATA_FOLDER or "/var/lib/vaultwarden"
+          }/db.sqlite3";
         };
 
         systemd.services.vaultwarden.serviceConfig.EnvironmentFile =

@@ -68,25 +68,19 @@ let
       platforms = platforms.darwin;
     };
   };
-
-  runner = writeShellApplication {
-    name = "restic-gdrive-backup";
-    runtimeInputs = [
-      restic
-      rclone
-      coreutils
-      curl
-      sqlite-snapshot
-    ];
-    text = builtins.readFile ./restic-gdrive-backup.sh;
-  };
 in
-runner
-// {
-  inherit launcherApp;
-  passthru = (runner.passthru or { }) // {
-    inherit launcherApp;
-  };
+writeShellApplication {
+  name = "restic-gdrive-backup";
+  runtimeInputs = [
+    restic
+    rclone
+    coreutils
+    curl
+    sqlite-snapshot
+  ];
+  text = builtins.readFile ./restic-gdrive-backup.sh;
+
+  passthru = { inherit launcherApp; };
   meta = with lib; {
     description = "Darwin Google Drive Restic backup runner with SQLite snapshots and safe repo probing";
     license = licenses.mit;

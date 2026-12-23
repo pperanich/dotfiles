@@ -83,7 +83,8 @@ _: {
         ''
         (pingCommand "/start")
         freshnessCommand
-        cfg.sqliteSnapshotCommand
+        # A ZFS snapshot already holds each database at one instant.
+        (lib.optionalString (zfs.datasets == { }) cfg.sqliteSnapshotCommand)
       ];
 
       metricsCommand = lib.optionalString (gdrive.metricsDir != null) ''

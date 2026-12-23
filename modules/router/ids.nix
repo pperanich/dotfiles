@@ -341,8 +341,9 @@ _: {
                   script = ''
                     bouncer=${lib.escapeShellArg idsCfg.caddyBouncer.bouncerName}
                     envFile=${lib.escapeShellArg caddyBouncerEnvFile}
-                    if cscli bouncers list --output json | jq -e --arg name "$bouncer" 'any((. // [])[]; .name == $name)' >/dev/null; then
-                      if [ -s "$envFile" ]; then
+                    bouncers=$(cscli bouncers list --output json)
+                    if jq -e --arg name "$bouncer" 'any((. // [])[]; .name == $name)' <<<"$bouncers" >/dev/null; then
+                      if grep -qs '^CROWDSEC_API_KEY=.' "$envFile"; then
                         exit 0
                       fi
                       cscli bouncers delete "$bouncer" || true
@@ -350,12 +351,23 @@ _: {
                       rm -f "$envFile"
                     fi
                     key=$(cscli bouncers add --output raw -- "$bouncer")
+                    if [ -z "$key" ]; then
+                      echo "cscli returned an empty key for $bouncer" >&2
+                      exit 1
+                    fi
                     printf 'CROWDSEC_API_KEY=%s\n' "$key" > "$envFile.tmp"
                     chmod 0400 "$envFile.tmp"
+                    touch "$envFile.changed"
                     mv "$envFile.tmp" "$envFile"
                   '';
                   serviceConfig = {
                     Type = "oneshot";
+                    # "+" runs as root, which may restart Caddy. Caddy waits for this unit, hence --no-block.
+                    ExecStartPost = "+${pkgs.writeShellScript "restart-caddy-on-new-key" ''
+                      if [ -e ${caddyBouncerEnvFile}.changed ]; then
+                        systemctl try-restart --no-block caddy.service && rm ${caddyBouncerEnvFile}.changed
+                      fi
+                    ''}";
                     User = csUser;
                     Group = csGroup;
                     DynamicUser = true;

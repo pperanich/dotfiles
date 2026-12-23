@@ -127,10 +127,6 @@ in
     gitea = {
       enable = true;
       domain = mkSub "gitea";
-      webhook.allowedHostList = [
-        (mkSub "hermes")
-        "10.0.0.50"
-      ];
       webhookBridge = {
         enable = true;
         targetUrl = "https://${mkSub "hermes"}/p/ops/webhooks/gitea";
@@ -183,7 +179,6 @@ in
         "https://${config.my.observability.grafana.hostname}"
         "https://${mkSub "home"}"
         "https://${config.my.vaultwarden.domain}"
-        "https://${mkSub "hermes"}/api/status"
         # End-to-end probe of the public site through the Cloudflare tunnel
         "https://${publicDomain}"
         # Self-hosted Headscale control plane (:9443 TLS + /health)
@@ -200,22 +195,6 @@ in
       ]
       ++ [
         "https://${config.my.gitPages.domain}/.well-known/git-pages-health"
-      ]
-      # NAS vhosts: resolve to the NAS via split-horizon, exercising the NAS
-      # Caddy's per-name certs and the service behind each one
-      ++ map (sub: "https://${mkSub sub}") [
-        "jellyfin"
-        "immich"
-        "nextcloud"
-        "opencloud"
-        "navidrome"
-        "audiobookshelf"
-        "paperless"
-        "hass"
-        "docuseal"
-      ];
-      blackbox.authHttpTargets = [
-        "https://${mkSub "scan"}"
       ];
       # One probe through the router Caddy → NAS Caddy leg (the tailnet
       # client path). Regular probes resolve via split-horizon straight to
@@ -293,8 +272,6 @@ in
       secretSecret = "hermes-webhooks/backup-audit-secret";
     };
 
-    splitHorizonProxy.enable = true;
-
     # Cloudflare Tunnel — public service exposure without opening WAN ports
     # tunnelId read from cf-tunnel.json (written by: cf tunnel sync --name homelab --apply)
     cloudflareTunnel =
@@ -305,7 +282,7 @@ in
         enable = true;
         inherit (tunnelMeta) tunnelId tunnelName;
         zone = publicDomain;
-        credentialsFile = config.sops.secrets.cloudflared-tunnel-credentials.path;
+        credentialsSecret = "cloudflared-tunnel-credentials";
         ingress = {
           "${publicDomain}" = "http://localhost:8224"; # Personal site
           "${mkSub "www"}" = "http://localhost:8224"; # Redirect to apex
@@ -391,25 +368,6 @@ in
           # Split-horizon for Headscale so LAN clients reach 10.0.0.1:9443 directly
           "${config.my.headscale.domain}. A ${routerIp}"
         ]
-        # Split-horizon: LAN clients resolve NAS services directly to 10.0.0.105 (Unbound returns
-        # NODATA for AAAA); see docs/src/content/docs/architecture/networking-and-exposure.md.
-        ++ map (sub: "${mkSub sub}. A 10.0.0.105") [
-          "jellyfin"
-          "immich"
-          "nextcloud"
-          "opencloud"
-          "navidrome"
-          "audiobookshelf"
-          "scan"
-          "paperless"
-          "docuseal"
-          "dav"
-          "hass"
-        ]
-        # Split-horizon: LAN clients resolve pp-ms1 services directly to 10.0.0.50.
-        ++ map (sub: "${mkSub sub}. A 10.0.0.50") [
-          "hermes"
-        ]
         # Router-terminated vhosts: public DNS is AAAA-only (the tailnet ULA) so
         # off-net tailnet clients aren't poisoned by an unroutable A. LAN
         # clients need a v4 answer though — an AAAA-only name backed by a ULA is
@@ -484,7 +442,7 @@ in
       };
 
       # Network monitoring with ntopng
-      # Access at http://10.0.0.1:3000 (default: admin/admin)
+      # Access at https://ntopng.prestonperanich.com (default: admin/admin)
       monitoring.enable = true;
 
       # Intrusion detection and prevention (CrowdSec + nftables & Caddy bouncers)
@@ -594,7 +552,6 @@ in
 
     # Borg client to the NAS, plus the Google Drive tier
     backup = {
-      autoDetectSqlite = true;
       borgClient = {
         enable = true;
         passphraseSecret = "borg-router-passphrase";
@@ -609,11 +566,8 @@ in
           "/var/lib/headscale"
           "/var/lib/unifi/data/backup"
         ];
-        exclude = [
-          "/var/lib/vaultwarden/db.sqlite3*"
-          "/var/lib/gitea/data/gitea.db*"
-          "/var/lib/headscale/db.sqlite*"
-        ];
+        # The snapshots replace the live files; the glob also covers their -wal and -shm.
+        exclude = map (path: "${path}*") (lib.attrValues config.my.backup.sqliteDatabases);
       };
       # Offsite copy of the same data; Borg stays the LAN copy for restores while the router is down.
       googleDrive = {

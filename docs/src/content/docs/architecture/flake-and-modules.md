@@ -42,22 +42,24 @@ Configured in `modules/system/base.nix`:
 
 Every file in `modules/flake-parts/` owns one flake concern:
 
-| File                     | Flake Outputs & Role                                                                                                                                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `flake-parts.nix`        | Imports `flake-parts.flakeModules.modules` and `home-manager.flakeModules.home-manager`                                                                                                                  |
-| `nixpkgs.nix`            | Sets `systems`, extends `lib` with `lib.my` (`flake.lib`), configures `perSystem.pkgs` with `allowUnfree`, `allowBroken`, and `overlays/default.nix`                                                     |
-| `hosts.nix`              | Discovers `machines/<host>/configuration.nix`, derives class from `nixpkgs.hostPlatform` without forcing `imports`, injects `nixosBaseline`, and exports `checks.hosts-eval`                             |
-| `deploy.nix`             | Exports `flake.deploy` (`pp-ms1`, `pp-router1`, `pp-nas1`, `pp-wsl1`, `remoteBuild = true`, rollback enabled) and `checks.deploy-nodes-eval`                                                             |
-| `home.nix`               | Exposes `flake.homeModules` and `flake.homeConfigurations` (`x86_64-linux` via `lib.my.mkHomeConfigurations`)                                                                                            |
-| `packages.nix`           | Exports custom packages (`cf`, `runmat`, `update-display`, `sqlite-snapshot`, `webos-tv`, `webos-devmode-renew`, `personal-site`, plus platform-gated helpers)                                           |
-| `schemas.nix`            | Extends `flake-schemas` with `deploy`, `lib`, and `modules` schemas                                                                                                                                      |
-| `templates.nix`          | Exports `flake.templates.{dendritic,private,default}` (`default = dendritic`)                                                                                                                            |
-| `fmt.nix`                | Configures `treefmt` (`nixfmt`, `deadnix`, `statix`, `shellcheck`, `shfmt`, `stylua`, `prettier`, `jsonfmt`, `yamlfmt`) with exclusions for `sops/`, `docs/bun.lock`, `docs/dist/**`, and generated docs |
-| `shell.nix`              | Defines `devShells.default` (`sops`, `ssh-to-age`, `age-plugin-yubikey`, `bun`, `deploy-rs`, `nh`, `home-manager`, `treefmt`) and prepends `$PWD/bin/` to `PATH`                                         |
-| `docs.nix`               | Evaluates `my.*` options via `pkgs.nixosOptionsDoc` + `pp-router1` inventory, builds `packages.docs-reference`, and runs `checks.{docs-reference-fresh,docs-hygiene}`                                    |
-| `backup-check.nix`       | Exports `checks.backup-module-eval` (verifies `pp-router1`/`pp-nas1` Borg wiring) and `checks.sqlite-snapshot-test`                                                                                      |
-| `agent-skills-check.nix` | Exports `checks.{claude,antigravity}-skills-linked` verifying skill symlinks under `home/`                                                                                                               |
-| `install-check.nix`      | Exports `checks.install-script-test` running `bin/tests/install-test.sh` in the Nix sandbox                                                                                                              |
+| File                      | Flake Outputs & Role                                                                                                                                                                                     |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flake-parts.nix`         | Imports `flake-parts.flakeModules.modules` and `home-manager.flakeModules.home-manager`                                                                                                                  |
+| `nixpkgs.nix`             | Sets `systems`, extends `lib` with `lib.my` (`flake.lib`), configures `perSystem.pkgs` with `allowUnfree` and `overlays/default.nix`                                                                     |
+| `hosts.nix`               | Discovers `machines/<host>/configuration.nix`, derives class from `nixpkgs.hostPlatform` without forcing `imports`, injects `nixosBaseline`, and exports `checks.hosts-eval`                             |
+| `deploy.nix`              | Exports `flake.deploy` (`pp-ms1`, `pp-router1`, `pp-nas1`, `pp-wsl1`, `remoteBuild = true`, rollback enabled) and `checks.deploy-nodes-eval`                                                             |
+| `home.nix`                | Exposes `flake.homeModules` and `flake.homeConfigurations` (`x86_64-linux` via `lib.my.mkHomeConfigurations`)                                                                                            |
+| `packages.nix`            | Exports custom packages (`cf`, `runmat`, `update-display`, `sqlite-snapshot`, `webos-tv`, `webos-devmode-renew`, `personal-site`, plus platform-gated helpers)                                           |
+| `schemas.nix`             | Extends `flake-schemas` with `deploy`, `lib`, and `modules` schemas                                                                                                                                      |
+| `templates.nix`           | Exports `flake.templates.{dendritic,private,default}` (`default = dendritic`)                                                                                                                            |
+| `fmt.nix`                 | Configures `treefmt` (`nixfmt`, `deadnix`, `statix`, `shellcheck`, `shfmt`, `stylua`, `prettier`, `jsonfmt`, `yamlfmt`) with exclusions for `sops/`, `docs/bun.lock`, `docs/dist/**`, and generated docs |
+| `shell.nix`               | Defines `devShells.default` (`sops`, `ssh-to-age`, `age-plugin-yubikey`, `bun`, `deploy-rs`, `nh`, `home-manager`, `treefmt`) and prepends `$PWD/bin/` to `PATH`                                         |
+| `docs.nix`                | Evaluates `my.*` options via `pkgs.nixosOptionsDoc` + `pp-router1` inventory, builds `packages.docs-reference`, and runs `checks.{docs-reference-fresh,docs-hygiene}`                                    |
+| `backup-check.nix`        | Exports `checks.backup-module-eval` (verifies `pp-router1`/`pp-nas1` Borg wiring) and `checks.sqlite-snapshot-test`                                                                                      |
+| `router-check.nix`        | Exports `checks.kea-unbound-sync-test` (lease names in Unbound) and `checks.crowdsec-caddy-key-test` (the bouncer key script of `pp-router1`)                                                            |
+| `service-units-check.nix` | Exports `checks.service-units-eval`: `ExecStart` escaping, restarts on a changed secret and webhook-only alerting on a synthetic host                                                                    |
+| `agent-skills-check.nix`  | Exports `checks.{claude,antigravity}-skills-linked` verifying skill symlinks under `home/`                                                                                                               |
+| `install-check.nix`       | Exports `checks.install-script-test` running `bin/tests/install-test.sh` in the Nix sandbox                                                                                                              |
 
 ### `nixosBaseline` Injection (`hosts.nix`)
 
@@ -103,6 +105,7 @@ Available via `lib.my.*` across modules and machines:
 - **`relativeToRoot`**: Resolves paths relative to the repository root.
 - **`sshKeys` / `deploySshKeys`**: Interactive user login keys vs root deploy keys (see [Tailnet and Remote Access](/architecture/tailnet-and-remote-access/)).
 - **`sshHostKeys` / `mkKnownHosts`**: Pinned host public keys mapped to `<host>`, `<host>.home.arpa`, `<host>.pp-ts` (and `gitea.prestonperanich.com` for `pp-router1`).
+- **`forgeLogin`**: Options, assertions, `gh` wrapper, and `git` / `tea` config for the Gitea and GitHub logins shared by `hermesCoordinator` and `hermesWorker` (`lib/forge-login.nix`). Each module declares its own SOPS secrets, because their owner and mode differ.
 - **`homelab`**: Shared domain metadata (`publicDomain = "prestonperanich.com"`, `mkSub`) and `rexWorker` target coordinates (`100.64.0.4:7297`).
 - **`getHomeDirs` / `mkHomeConfigurations`**: Discovers `home-profiles/` and builds standalone `homeConfigurations`.
 

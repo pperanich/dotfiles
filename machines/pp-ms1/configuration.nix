@@ -131,6 +131,8 @@ in
         sops
         age
         rustup
+        # zsh resets PATH and drops extraPathDirs, so agents cannot see Homebrew's pnpm.
+        pnpm_10
         hermes-automation
       ];
       extraPythonPackages = pyPkgs: [

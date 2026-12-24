@@ -11,8 +11,8 @@ Auto-generated from `machines/`, `deploy.nodes`, `lib.my.sshHostKeys`, and `nixo
 | --- | --- | --- | --- | --- | --- | --- |
 | `pp-ml1` | darwin | `aarch64-darwin` | - | - | - | - |
 | `pp-ms1` | darwin | `aarch64-darwin` | `pp-ms1.pp-ts` | yes | `10.0.0.50` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGK36nhRsZpwtpIy8xawvMKCa+I77gQYdC4LYftnZhGT` |
-| `pp-nas1` | nixos | `x86_64-linux` | `pp-nas1.home.arpa` | yes | `10.0.0.105` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEgsuBDxHDx8irZVlgID0eevgFTCpbRFKPZRyWFcvgQO` |
-| `pp-router1` | nixos | `x86_64-linux` | `pp-router1.home.arpa` | yes | `10.0.0.1` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINVgI2U5fF7kf1nwwl7RU0GN7K/4XHCk27obtjhCxqNF` |
+| `pp-nas1` | nixos | `x86_64-linux` | `pp-nas1.pp-ts` | yes | `10.0.0.105` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEgsuBDxHDx8irZVlgID0eevgFTCpbRFKPZRyWFcvgQO` |
+| `pp-router1` | nixos | `x86_64-linux` | `pp-router1.pp-ts` | yes | `10.0.0.1` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINVgI2U5fF7kf1nwwl7RU0GN7K/4XHCk27obtjhCxqNF` |
 | `pp-rpi1` | nixos | `aarch64-linux` | - | - | - | - |
 | `pp-wsl1` | nixos | `x86_64-linux` | `pp-wsl1.pp-ts` | yes | - | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIaVwh21k4QUzFQhImOuO5xtRAHsiEyJgX/NlDLU6iUv` |
 

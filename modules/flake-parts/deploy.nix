@@ -54,14 +54,14 @@ in
             self.darwinConfigurations.pp-ms1;
       };
       pp-router1 = {
-        hostname = "pp-router1.home.arpa";
+        hostname = "pp-router1.pp-ts";
         remoteBuild = true;
         profiles.system.path =
           deployPkgs."x86_64-linux".deploy-rs.lib.activate.nixos
             self.nixosConfigurations.pp-router1;
       };
       pp-nas1 = {
-        hostname = "pp-nas1.home.arpa";
+        hostname = "pp-nas1.pp-ts";
         remoteBuild = true;
         profiles.system.path =
           deployPkgs."x86_64-linux".deploy-rs.lib.activate.nixos

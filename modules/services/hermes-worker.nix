@@ -8,6 +8,7 @@
       modules,
       options,
       pkgs,
+      utils,
       ...
     }:
     let
@@ -22,13 +23,17 @@
       inherit (forge) giteaTokenPath githubEnvVars githubGhWrapper;
       teaConfigPath = config.sops.templates."hermes-tea-config.yml".path;
 
-      workerEnv =
+      workerEnvFor =
+        user:
         cfg.extraEnv
         // lib.optionalAttrs cfg.gitea.enable {
           HERMES_GITEA_URL = cfg.gitea.baseUrl;
           HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
         }
-        // lib.optionalAttrs cfg.github.enable githubEnvVars;
+        // lib.optionalAttrs cfg.github.enable githubEnvVars
+        // lib.optionalAttrs cfg.wikiSync.enable {
+          HERMES_WIKI_DIR = "/home/${user}/${cfg.wikiSync.targetSubdir}";
+        };
 
       workerGitConfig = pkgs.writeText "hermes-worker-gitconfig" (
         ''
@@ -89,6 +94,34 @@
 
         inherit (forge.options) gitea github;
 
+        wikiSync = {
+          enable = lib.mkEnableOption "periodic read-only filtered sparse-checkout sync of the Hermes wiki";
+          repoUrl = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "Git HTTPS URL of the wiki repository to sparse-checkout for each worker.";
+          };
+          targetSubdir = mkOption {
+            type = types.strMatching "[A-Za-z0-9._-]+";
+            default = "wiki";
+            description = "Subdirectory under each worker's home directory receiving the filtered wiki checkout.";
+          };
+          interval = mkOption {
+            type = types.str;
+            default = "15m";
+            description = "Systemd timer OnUnitActiveSec interval between wiki sync runs.";
+          };
+          excludePaths = mkOption {
+            type = types.listOf types.str;
+            default = [
+              "personal/"
+              "sources/"
+              "overview/homelab-topology.md"
+            ];
+            description = "Wiki-relative paths excluded from the worker sparse-checkout and verified absent on disk.";
+          };
+        };
+
         egressFirewall = {
           enable = lib.mkEnableOption "per-UID nftables outbound private-network confinement for worker accounts";
           allowedDnsServers = mkOption {
@@ -129,6 +162,10 @@
               {
                 assertion = (!cfg.homeManager.enable) || (options ? home-manager);
                 message = "my.hermesWorker.homeManager.enable requires the NixOS home-manager module (modules.nixos.base).";
+              }
+              {
+                assertion = (!cfg.wikiSync.enable) || (cfg.wikiSync.repoUrl != null && cfg.wikiSync.repoUrl != "");
+                message = "my.hermesWorker.wikiSync.repoUrl must be set when my.hermesWorker.wikiSync.enable is true.";
               }
             ]
             ++ forge.assertions;
@@ -184,7 +221,7 @@
               home-manager = {
                 useUserPackages = lib.mkDefault true;
                 extraSpecialArgs.pkgs = lib.mkDefault pkgs;
-                users = lib.genAttrs cfg.users (_: {
+                users = lib.genAttrs cfg.users (user: {
                   imports = [
                     (
                       { config, lib, ... }:
@@ -197,7 +234,7 @@
                   # Escape workerEnv explicitly so quoted or JSON values stay valid in hm-session-vars.sh.
                   home.packages = lib.optional cfg.github.enable githubGhWrapper;
                   home.sessionVariablesExtra = lib.concatStrings (
-                    lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") workerEnv
+                    lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") (workerEnvFor user)
                   );
                 });
               };
@@ -229,6 +266,67 @@
                 mode = "0440";
               }
             ) cfg.github.owners;
+          })
+          (lib.mkIf cfg.wikiSync.enable {
+            systemd.services = builtins.listToAttrs (
+              map (
+                user:
+                let
+                  wikiDir = "/home/${user}/${cfg.wikiSync.targetSubdir}";
+                in
+                lib.nameValuePair "hermes-wiki-sync-${user}" {
+                  description = "Sync filtered read-only Hermes wiki for ${user}";
+                  after = [
+                    "network-online.target"
+                  ]
+                  ++ lib.optional cfg.egressFirewall.enable "hermes-worker-egress.service";
+                  wants = [ "network-online.target" ];
+                  path = [
+                    pkgs.git
+                    pkgs.coreutils
+                    pkgs.hermes-wiki-sync
+                  ];
+                  environment = {
+                    HOME = "/home/${user}";
+                    HERMES_WIKI_DIR = wikiDir;
+                  }
+                  // lib.optionalAttrs cfg.gitea.enable {
+                    HERMES_GITEA_URL = cfg.gitea.baseUrl;
+                    HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
+                  };
+                  serviceConfig = {
+                    Type = "oneshot";
+                    User = user;
+                    Group = "users";
+                    SupplementaryGroups = lib.optional cfg.gitea.enable "hermes-gitea";
+                    ExecStart = lib.concatMapStringsSep " " utils.escapeSystemdExecArg (
+                      [
+                        (lib.getExe pkgs.hermes-wiki-sync)
+                        cfg.wikiSync.repoUrl
+                        wikiDir
+                      ]
+                      ++ cfg.wikiSync.excludePaths
+                    );
+                  };
+                }
+              ) cfg.users
+            );
+
+            systemd.timers = builtins.listToAttrs (
+              map (
+                user:
+                lib.nameValuePair "hermes-wiki-sync-${user}" {
+                  description = "Periodic filtered read-only Hermes wiki sync for ${user}";
+                  wantedBy = [ "timers.target" ];
+                  timerConfig = {
+                    OnBootSec = "2m";
+                    OnUnitActiveSec = cfg.wikiSync.interval;
+                    RandomizedDelaySec = "1m";
+                    Persistent = true;
+                  };
+                }
+              ) cfg.users
+            );
           })
           (lib.mkIf cfg.egressFirewall.enable (
             let

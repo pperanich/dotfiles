@@ -212,6 +212,15 @@ let
       && builtins.elem "a+ /mnt - - - - u:hermes:---" wslEval.config.systemd.tmpfiles.rules
     ) "pp-wsl1 hermes missing WSL /run/WSL or /mnt ACL confinement"
     && lib.assertMsg (
+      wslEval.config.my.hermesWorker.wikiSync.enable
+      && (wslEval.config.systemd.services ? "hermes-wiki-sync-hermes")
+      && (wslEval.config.systemd.timers ? "hermes-wiki-sync-hermes")
+      && lib.hasInfix "HERMES_WIKI_DIR=" wslEval.config.home-manager.users.hermes.home.sessionVariablesExtra
+    ) "pp-wsl1 hermesWorker must enable filtered wikiSync service/timer and export HERMES_WIKI_DIR"
+    && lib.assertMsg (builtins.any (p: (p.pname or p.name or "") == "hermes-kanban-mcp")
+      ms1Eval.config.my.hermesCoordinator.extraPackages
+    ) "pp-ms1 hermesCoordinator extraPackages must include hermes-kanban-mcp"
+    && lib.assertMsg (
       wslEval.config.services.rex.loginServer.defaults."tailscale:tag:admin" == "pperanich"
       && wslEval.config.services.rex.loginServer.defaults."tailscale:tag:mobile" == "pperanich"
     ) "pp-wsl1 rex loginServer must default admin and mobile principals to pperanich"

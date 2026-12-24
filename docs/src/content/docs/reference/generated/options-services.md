@@ -4381,6 +4381,61 @@ Dedicated unprivileged Linux worker account names.
 ]
 ```
 
+#### `my.hermesWorker.wikiSync.enable`
+
+Whether to enable periodic read-only filtered sparse-checkout sync of the Hermes wiki.
+
+- **Type**: `boolean`
+- **Default**: `false`
+- **Example**: `true`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.wikiSync.excludePaths`
+
+Wiki-relative paths excluded from the worker sparse-checkout and verified absent on disk.
+
+- **Type**: `list of string`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+**Default:**
+
+```nix
+[
+  "personal/"
+  "sources/"
+  "overview/homelab-topology.md"
+]
+```
+
+#### `my.hermesWorker.wikiSync.interval`
+
+Systemd timer OnUnitActiveSec interval between wiki sync runs.
+
+- **Type**: `string`
+- **Default**: `"15m"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.wikiSync.repoUrl`
+
+Git HTTPS URL of the wiki repository to sparse-checkout for each worker.
+
+- **Type**: `null or string`
+- **Default**: `null`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.wikiSync.targetSubdir`
+
+Subdirectory under each worker's home directory receiving the filtered wiki checkout.
+
+- **Type**: `string matching the pattern [A-Za-z0-9._-]+`
+- **Default**: `"wiki"`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
 #### `my.hermesWorker.wslConfinement`
 
 Whether to enable WSL interop (/run/WSL) and Windows drive (/mnt) ACL denial for worker accounts.

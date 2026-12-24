@@ -69,6 +69,10 @@ in
       enable = true;
       tokenSecret = "hermes/gitea-token";
     };
+    wikiSync = {
+      enable = true;
+      repoUrl = "https://${giteaDev.domain}:${toString giteaDev.port}/pperanich/hermes-wiki.git";
+    };
     github = {
       enable = true;
       username = "pperanich";

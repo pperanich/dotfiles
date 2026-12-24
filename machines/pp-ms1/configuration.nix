@@ -134,6 +134,7 @@ in
         # zsh resets PATH and drops extraPathDirs, so agents cannot see Homebrew's pnpm.
         pnpm_10
         hermes-automation
+        hermes-kanban-mcp
       ];
       extraPythonPackages = pyPkgs: [
         (pkgs.honcho-ai.override { targetPythonPackages = pyPkgs; })

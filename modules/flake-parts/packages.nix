@@ -16,6 +16,9 @@
           webos-tv
           hermes-automation
           hermes-fleet-policy
+          hermes-kanban-mcp
+          hermes-mcp-sync
+          hermes-wiki-sync
           vaultwarden-recover
           ;
       }

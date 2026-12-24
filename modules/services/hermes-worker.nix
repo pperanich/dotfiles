@@ -278,6 +278,8 @@
                   description = "Sync filtered read-only Hermes wiki for ${user}";
                   after = [
                     "network-online.target"
+                    "nscd.service"
+                    "tailscaled.service"
                   ]
                   ++ lib.optional cfg.egressFirewall.enable "hermes-worker-egress.service";
                   wants = [ "network-online.target" ];
@@ -319,10 +321,9 @@
                   description = "Periodic filtered read-only Hermes wiki sync for ${user}";
                   wantedBy = [ "timers.target" ];
                   timerConfig = {
-                    OnBootSec = "2m";
+                    OnActiveSec = "2m";
                     OnUnitActiveSec = cfg.wikiSync.interval;
                     RandomizedDelaySec = "1m";
-                    Persistent = true;
                   };
                 }
               ) cfg.users

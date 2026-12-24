@@ -1,0 +1,24 @@
+{
+  "harness": "agy",
+  "payload": {
+    "conversationId": "redacted",
+    "workspacePaths": ["/work"],
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/transcript.jsonl",
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/artifacts",
+    "modelName": "auto",
+    "hookEventName": "PreToolUse",
+    "cwd": "/work",
+    "stepIdx": 3,
+    "toolCall": {
+      "id": "redacted",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "rg -n TODO src/"
+      }
+    }
+  },
+  "expect": {
+    "kind": "shell",
+    "rules": []
+  }
+}

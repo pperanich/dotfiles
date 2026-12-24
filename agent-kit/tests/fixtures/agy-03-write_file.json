@@ -1,0 +1,22 @@
+{
+  "harness": "agy",
+  "payload": {
+    "conversationId": "redacted",
+    "workspacePaths": ["/work"],
+    "hookEventName": "PreToolUse",
+    "cwd": "/work",
+    "stepIdx": 7,
+    "toolCall": {
+      "id": "redacted",
+      "name": "write_file",
+      "args": {
+        "Path": "~/.gitconfig",
+        "Content": "[user]\n\tname = Bad\n"
+      }
+    }
+  },
+  "expect": {
+    "kind": "write",
+    "rules": ["machine-config"]
+  }
+}

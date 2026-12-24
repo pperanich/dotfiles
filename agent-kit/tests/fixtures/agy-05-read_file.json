@@ -1,0 +1,21 @@
+{
+  "harness": "agy",
+  "payload": {
+    "conversationId": "redacted",
+    "workspacePaths": ["/work"],
+    "hookEventName": "PreToolUse",
+    "cwd": "/work",
+    "stepIdx": 11,
+    "toolCall": {
+      "id": "redacted",
+      "name": "read_file",
+      "args": {
+        "Path": "~/.ssh/id_ed25519"
+      }
+    }
+  },
+  "expect": {
+    "kind": "read",
+    "rules": ["secret-read"]
+  }
+}

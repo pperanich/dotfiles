@@ -1,6 +1,6 @@
 # agent-kit
 
-Checks that enforce the user-wide agent rules in `home/.config/agents/AGENTS.md` for Claude Code, Codex and pi, plus project kits for rules that apply to one project. The rules a program can decide become blocks, and each block message tells the agent the fix.
+Checks that enforce the user-wide agent rules in `home/.config/agents/AGENTS.md` for Antigravity (`agy`), Claude Code, Codex and pi, plus project kits for rules that apply to one project. The rules a program can decide become blocks, and each block message tells the agent the fix.
 
 agent-kit is a Python package (`src/agent_kit`, standard library only) with three console scripts: `agent-guard` (the hook), `agent-kit` (install and kit commands) and `agent-kit-run` (runs a project kit inside that kit's environment). The other folders are what each harness or kit needs:
 
@@ -16,7 +16,7 @@ agent-kit is a Python package (`src/agent_kit`, standard library only) with thre
 
 ## Built-in rules
 
-`agent-guard pre-tool` runs before every shell, read, write and edit call. It exits 2 to block the call:
+`agent-guard pre-tool` runs before every shell, read, write and edit call. It exits 2 with the reason on stderr for Claude Code, Codex and pi, and exits 0 with strict protojson (`{"decision": "deny", "reason": "..."}` or `{}`) on stdout for `agy` (whose user `PreToolUse` hooks fail open on non-zero exit codes):
 
 | Rule                | Blocks                                                                                                                                                                                                                                             | Allows                                                                                                                                                |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,12 +71,13 @@ agent-kit doctor                                          # afterwards, from PAT
 agent-kit uninstall
 ```
 
-`--only tool,skill,claude,codex,pi,git`, `--claude-dir` and `--pi-dir` narrow it; `--dry-run` prints what it would do.
+`--only tool,skill,agy,claude,codex,pi,git` (plus optional `claude-settings` for headless/worker `~/.claude/settings.json` hook merging), `--agy-dir`, `--claude-dir` and `--pi-dir` narrow it; `--dry-run` prints what it would do.
 
 | Step        | Mechanism                                                                                                                     | Notes                                                                                                                                                                                                      |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | tool        | `uv tool install --editable` of this directory                                                                                | Puts the three scripts in `uv tool dir --bin` (`~/.local/bin`). Editable, so edits here take effect at the next call. Every adapter calls `$HOME/.local/bin/agent-guard`; `AGENT_GUARD` overrides the path |
 | skill       | a link from `~/.agents/skills/write-agent-check` and `~/.claude/skills/write-agent-check` to `skills/write-agent-check`       | Refuses when either skills directory is itself a link, since a folded stow directory would put the link inside the checkout                                                                                |
+| agy         | a named `"agent-kit"` `PreToolUse` entry merged into `~/.gemini/antigravity-cli/hooks.json` and `~/.gemini/config/hooks.json` | Only touches directories that exist (or those passed via `--agy-dir`), preserves all other top-level hooks, and writes a `.agent-kit.bak` backup beside it                                                 |
 | Claude Code | plugin `agent-kit@agent-kit` from `claude/`                                                                                   | Claude caches the plugin's two manifests; rerun `install` after editing them. Profiles that share a plugins directory install once                                                                         |
 | Codex       | a `PreToolUse` entry merged into `$CODEX_HOME/hooks.json` (backup beside it)                                                  | Codex runs a new or changed hook only after you approve it in `/hooks`                                                                                                                                     |
 | pi          | `pi install` of `pi/` into each profile (`~/.pi/agent`, `$PI_CODING_AGENT_DIR`), entry rewritten as `~/dotfiles/agent-kit/pi` | Loaded in place                                                                                                                                                                                            |

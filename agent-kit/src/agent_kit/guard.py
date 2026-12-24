@@ -1,10 +1,11 @@
 """agent-guard: the hook entry point every harness calls.
 
 pre-tool reads a hook payload on stdin and exits 2 with the reason on stderr to
-block. commit-msg checks a message file and exits 1 to reject the commit. Both
-run agent-kit's built-in rules, then every trusted, synced project kit found
-from the working directory. Any internal error exits 0, so a broken guard never
-stops work.
+block (or exits 0 with protojson on stdout for agy, which fails open on
+non-zero exit codes). commit-msg checks a message file and exits 1 to reject
+the commit. Both run agent-kit's built-in rules, then every trusted, synced
+project kit found from the working directory. Any internal error fails open, so
+a broken guard never stops work.
 """
 
 import argparse
@@ -46,6 +47,10 @@ def pre_tool(harness: str) -> int:
     payload = json.loads(raw) if raw.strip() else {}
     _log(harness, payload)
     lines = evaluate(payload, harness)
+    if harness == "agy":
+        out = {"decision": "deny", "reason": "\n".join(lines)} if lines else {}
+        print(json.dumps(out))
+        return 0
     if not lines:
         return 0
     print("\n".join(lines), file=sys.stderr)
@@ -71,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agent-guard")
     sub = parser.add_subparsers(dest="cmd", required=True)
     pre = sub.add_parser("pre-tool", help="check a pre-tool hook payload read from stdin")
-    pre.add_argument("--harness", required=True, choices=["claude", "codex", "pi"])
+    pre.add_argument("--harness", required=True, choices=["agy", "claude", "codex", "pi"])
     msg = sub.add_parser("commit-msg", help="check a commit message file")
     msg.add_argument("path")
     args = parser.parse_args(argv)
@@ -81,4 +86,6 @@ def main(argv: list[str] | None = None) -> int:
         return commit_msg(args.path)
     except Exception as exc:  # a guard bug must not block the agent or the commit
         print(f"agent-kit: internal error, check skipped: {exc!r}", file=sys.stderr)
+        if args.cmd == "pre-tool" and args.harness == "agy":
+            print("{}")
         return 0

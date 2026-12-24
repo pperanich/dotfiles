@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -5,7 +6,7 @@ import pytest
 
 KIT = Path(__file__).resolve().parent.parent
 # The project's own console script, so the tests never depend on the uv tool install.
-GUARD = Path(sys.executable).parent / "agent-guard"
+GUARD = Path(os.environ.get("AGENT_KIT_TEST_GUARD") or Path(sys.executable).parent / "agent-guard")
 
 
 @pytest.fixture

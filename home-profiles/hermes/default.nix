@@ -22,7 +22,38 @@ in
         { pkgs, ... }:
         {
           home = {
-            packages = [ pkgs.sccache ];
+            packages = [
+              pkgs.agent-kit
+              pkgs.sccache
+            ];
+            sessionVariables.AGENT_GUARD = "${pkgs.agent-kit}/bin/agent-guard";
+            # Merge agent-kit PreToolUse hooks after Rex without touching Rex or user settings.
+            activation.agentKitHooks =
+              lib.hm.dag.entryAfter
+                [
+                  "writeBoundary"
+                  "stowHome"
+                  "stowPrivateHome"
+                  "rexAgentSkill"
+                ]
+                ''
+                  agent_kit_args=(
+                    install
+                    --only agy,codex,claude-settings
+                    --agy-dir "${config.home.homeDirectory}/.gemini/antigravity-cli"
+                    --claude-dir "${config.home.homeDirectory}/.claude"
+                  )
+                  if [ -d "${config.home.homeDirectory}/.gemini/config" ]; then
+                    agent_kit_args+=(--agy-dir "${config.home.homeDirectory}/.gemini/config")
+                  fi
+                  if [[ -v DRY_RUN ]]; then
+                    AGENT_GUARD="${pkgs.agent-kit}/bin/agent-guard" \
+                      "${pkgs.agent-kit}/bin/agent-kit" "''${agent_kit_args[@]}" --dry-run
+                  elif ! AGENT_GUARD="${pkgs.agent-kit}/bin/agent-guard" \
+                      "${pkgs.agent-kit}/bin/agent-kit" "''${agent_kit_args[@]}"; then
+                    warnEcho "agent-kit: hook wiring failed; existing harness hooks left as they were"
+                  fi
+                '';
             # Share compiled Rust dependency artifacts across concurrent Kanban/Rex worktrees.
             file.".cargo/config.toml".text = ''
               [build]

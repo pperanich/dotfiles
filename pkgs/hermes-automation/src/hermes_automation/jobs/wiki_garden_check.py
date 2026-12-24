@@ -16,6 +16,7 @@ from hermes_automation.hermes_store import (
     query_recently_completed_kanban_tasks,
     recent_profile_cron_responses,
 )
+from hermes_automation.jobs.critic_patterns import collect_critic_patterns
 from hermes_automation.state import load_json_state, save_json_state
 
 GARDEN_EXCLUDED_PROFILES = frozenset({"personal", "gardener"})
@@ -107,10 +108,21 @@ def run_check(
         exclude_profiles=GARDEN_EXCLUDED_PROFILES,
     )
     memory_groups = [g for g in approvals.groups if g.subsystem == "memory"][:MAX_MEMORY_CLAIMS]
+    critic_report = collect_critic_patterns(state_root, now_ts=now)
+    has_new_critic = (
+        critic_report.latest_review_ts is not None and critic_report.latest_review_ts > last_check
+    )
 
     save_json_state(state_path, {"last_check_ts": now})
 
-    if valid_ok and not reviews and not completed and not cron_lines and not memory_groups:
+    if (
+        valid_ok
+        and not reviews
+        and not completed
+        and not cron_lines
+        and not memory_groups
+        and not has_new_critic
+    ):
         return "wakeAgent=false"
 
     lines = [
@@ -159,9 +171,13 @@ def run_check(
     lines.append("```")
 
     text = "\n".join(lines)
-    if len(text) > MAX_DIGEST_CHARS:
+    critic_section = critic_report.markdown
+    main_budget = MAX_DIGEST_CHARS - (len(critic_section) + 2 if critic_section else 0)
+    if len(text) > main_budget:
         notice = "\n...[digest truncated to budget]\n```"
-        text = text[: MAX_DIGEST_CHARS - len(notice)].rstrip() + notice
+        text = text[: max(0, main_budget - len(notice))].rstrip() + notice
+    if critic_section:
+        text = f"{text}\n\n{critic_section}"
     return text
 
 

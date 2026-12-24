@@ -1,8 +1,10 @@
-"""agent-kit install, uninstall and doctor for Claude Code, Codex, pi and git.
+"""agent-kit install, uninstall and doctor for Antigravity (agy), Claude Code, Codex, pi and git.
 
-agent-guard itself is a uv tool installed editable from this checkout. Each
-harness then calls it through its own mechanism: a Claude plugin, an entry
-merged into Codex's hooks.json, a pi package, and git's core.hooksPath.
+agent-guard itself is a uv tool installed editable from this checkout (or
+packaged via Nix with AGENT_GUARD). Each harness then calls it through its own
+mechanism: a named entry in agy's hooks.json, a Claude plugin (or direct
+settings.json PreToolUse entry for worker profiles), an entry merged into
+Codex's hooks.json, a pi package, and git's core.hooksPath.
 """
 
 import argparse
@@ -15,14 +17,29 @@ import sys
 import time
 from pathlib import Path
 
-KIT = Path(__file__).resolve().parents[2]
+
+def _find_kit_root() -> Path:
+    here = Path(__file__).resolve()
+    source = here.parents[2]
+    if (source / "skills").is_dir() or (source / "git-hooks").is_dir():
+        return source
+    for parent in here.parents:
+        shared = parent / "share" / "agent-kit"
+        if (shared / "skills").is_dir() or (shared / "git-hooks").is_dir():
+            return shared
+    return source
+
+
+KIT = _find_kit_root()
 HOOKS_DIR = KIT / "git-hooks"
 PLUGIN_ROOT = KIT / "claude"
 PI_PACKAGE = KIT / "pi"
 SKILL_DIR = KIT / "skills" / "write-agent-check"
 SCRIPTS = ("agent-guard", "agent-kit", "agent-kit-run")
 PLUGIN = "agent-kit@agent-kit"
-HARNESSES = ("tool", "skill", "claude", "codex", "pi", "git")
+HARNESSES = ("tool", "skill", "agy", "claude", "codex", "pi", "git")
+OPTIONAL_HARNESSES = ("claude-settings",)
+CLAUDE_PRE_TOOL_MATCHER = "Bash|Read|Write|Edit|MultiEdit|mcp__.*github.*"
 
 
 class Report:
@@ -63,13 +80,26 @@ def _short(path: Path) -> str:
 
 
 def tool_bin() -> Path:
-    result = subprocess.run(["uv", "tool", "dir", "--bin"], capture_output=True, text=True)
-    out = result.stdout.strip()
-    return Path(out) if result.returncode == 0 and out else _home() / ".local" / "bin"
+    try:
+        result = subprocess.run(["uv", "tool", "dir", "--bin"], capture_output=True, text=True)
+        out = result.stdout.strip()
+        if result.returncode == 0 and out:
+            return Path(out)
+    except OSError:
+        pass
+    return _home() / ".local" / "bin"
 
 
 def guard_path() -> Path:
     return Path(os.environ.get("AGENT_GUARD") or tool_bin() / "agent-guard")
+
+
+def agy_command() -> str:
+    return f"{shlex.quote(str(guard_path()))} pre-tool --harness agy"
+
+
+def claude_command() -> str:
+    return f"{shlex.quote(str(guard_path()))} pre-tool --harness claude"
 
 
 def codex_command() -> str:
@@ -81,6 +111,171 @@ def _read_json(path: Path, default):
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return default
+
+
+def _read_json_dict(path: Path) -> dict | None:
+    """Read a JSON object file; returns {} if absent, None if unreadable/invalid/non-dict."""
+    if not path.exists():
+        return {}
+    try:
+        parsed = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+# Antigravity (agy): a named "agent-kit" entry merged into hooks.json
+
+
+def agy_dirs(explicit: list[str]) -> list[Path]:
+    """Antigravity config directories holding hooks.json."""
+    if explicit:
+        return list(dict.fromkeys(Path(os.path.expanduser(d)) for d in explicit))
+    candidates = [_home() / ".gemini" / "antigravity-cli", _home() / ".gemini" / "config"]
+    return list(dict.fromkeys(d for d in candidates if d.is_dir()))
+
+
+def _agy_entry() -> dict:
+    return {
+        "PreToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [{"type": "command", "command": agy_command(), "timeout": 10}],
+            }
+        ]
+    }
+
+
+def agy(action: str, profile: Path, r: Report, *, create_missing: bool = False) -> None:
+    path = profile / "hooks.json"
+    if action == "doctor":
+        if not profile.is_dir():
+            r.todo(f"agy: {_short(profile)} does not exist; skipped")
+            return
+        data = _read_json_dict(path)
+        if data is None:
+            r.bad(f"agy: {_short(path)} is not a valid JSON object")
+            return
+        entry = data.get("agent-kit")
+        if entry is None:
+            r.bad(f"agy: no agent-kit PreToolUse entry in {_short(path)}")
+        elif isinstance(entry, dict) and entry.get("enabled") is False:
+            r.bad(f"agy: agent-kit entry in {_short(path)} is disabled")
+        elif entry != _agy_entry():
+            r.bad(f"agy: the agent-kit entry in {_short(path)} points elsewhere or differs; rerun install")
+        else:
+            r.ok(f"agy: PreToolUse entry present in {_short(path)}")
+        return
+
+    if not profile.is_dir():
+        if action == "install" and create_missing:
+            if not r.dry_run:
+                profile.mkdir(parents=True, exist_ok=True)
+        else:
+            r.todo(f"agy: {_short(profile)} does not exist; skipped")
+            return
+
+    data = _read_json_dict(path)
+    if data is None:
+        r.bad(f"agy: {_short(path)} is not a valid JSON object; left alone")
+        return
+
+    updated = dict(data)
+    if action == "install":
+        updated["agent-kit"] = _agy_entry()
+    else:
+        if "agent-kit" not in updated:
+            return
+        updated.pop("agent-kit", None)
+
+    text = json.dumps(updated, indent=2) + "\n"
+    if path.exists() and path.read_text() == text:
+        r.ok(f"agy: {_short(path)} already up to date")
+        return
+    if r.dry_run:
+        print(f"  would write {_short(path)}")
+        return
+    existed = path.exists()
+    if existed:
+        shutil.copy2(path, path.with_name(path.name + ".agent-kit.bak"))
+    path.write_text(text)
+    suffix = " (backup beside it)" if existed else ""
+    r.ok(f"agy: wrote {_short(path)}{suffix}")
+
+
+# Claude Code direct settings.json PreToolUse merge (optional step for worker profiles)
+
+
+def _is_ours_claude(group: dict) -> bool:
+    if not isinstance(group, dict):
+        return False
+    return any(
+        isinstance(h, dict)
+        and "agent-guard" in str(h.get("command", ""))
+        and "--harness claude" in str(h.get("command", ""))
+        for h in group.get("hooks", [])
+    )
+
+
+def claude_settings(action: str, profile: Path, r: Report) -> None:
+    path = profile / "settings.json"
+    if not profile.is_dir():
+        r.todo(f"Claude settings: {_short(profile)} does not exist; skipped")
+        return
+    if action != "doctor" and path.is_symlink():
+        r.todo(f"Claude settings: {_short(path)} is a symlink; left alone")
+        return
+    data = _read_json_dict(path)
+    if data is None:
+        r.bad(f"Claude settings: {_short(path)} is not a valid JSON object; left alone")
+        return
+    hooks = data.get("hooks")
+    if hooks is not None and not isinstance(hooks, dict):
+        r.bad(f"Claude settings: hooks in {_short(path)} is not a JSON object; left alone")
+        return
+    groups = (hooks or {}).get("PreToolUse", [])
+    if not isinstance(groups, list):
+        r.bad(f"Claude settings: hooks.PreToolUse in {_short(path)} is not a list; left alone")
+        return
+    ours = [g for g in groups if _is_ours_claude(g)]
+    desired = {
+        "matcher": CLAUDE_PRE_TOOL_MATCHER,
+        "hooks": [{"type": "command", "command": claude_command(), "timeout": 10}],
+    }
+    if action == "doctor":
+        if not ours:
+            r.bad(f"Claude settings: no agent-kit PreToolUse entry in {_short(path)}")
+        elif ours[0] != desired:
+            r.bad(f"Claude settings: the agent-kit entry in {_short(path)} points somewhere else; rerun install")
+        else:
+            r.ok(f"Claude settings: PreToolUse entry present in {_short(path)}")
+        return
+    updated = dict(data)
+    updated_hooks = dict(hooks or {})
+    rest = [g for g in groups if not _is_ours_claude(g)]
+    if action == "install":
+        rest.append(desired)
+    if rest:
+        updated_hooks["PreToolUse"] = rest
+    else:
+        updated_hooks.pop("PreToolUse", None)
+    if updated_hooks:
+        updated["hooks"] = updated_hooks
+    else:
+        updated.pop("hooks", None)
+    text = json.dumps(updated, indent=2) + "\n"
+    if path.exists() and path.read_text() == text:
+        r.ok(f"Claude settings: {_short(path)} already up to date")
+        return
+    if r.dry_run:
+        print(f"  would write {_short(path)}")
+        return
+    existed = path.exists()
+    if existed:
+        shutil.copy2(path, path.with_name(path.name + ".agent-kit.bak"))
+    path.write_text(text)
+    suffix = " (backup beside it)" if existed else ""
+    r.ok(f"Claude settings: wrote {_short(path)}{suffix}")
 
 
 # Claude Code: one plugin per profile directory
@@ -391,7 +586,10 @@ def git(action: str, r: Report, force: bool) -> None:
 
 def _tool_source() -> str | None:
     """The checkout an installed agent-kit tool runs from, or None when it is not installed editable."""
-    result = subprocess.run(["uv", "tool", "dir"], capture_output=True, text=True)
+    try:
+        result = subprocess.run(["uv", "tool", "dir"], capture_output=True, text=True)
+    except OSError:
+        return None
     if result.returncode != 0:
         return None
     venv = Path(result.stdout.strip()) / "agent-kit"
@@ -403,6 +601,13 @@ def _tool_source() -> str | None:
 
 
 def tool(action: str, r: Report) -> None:
+    if action == "doctor" and os.environ.get("AGENT_GUARD"):
+        guard = guard_path()
+        if guard.exists():
+            r.ok(f"tool: agent-guard at {_short(guard)} (from AGENT_GUARD)")
+        else:
+            r.bad(f"tool: AGENT_GUARD={_short(guard)} does not exist")
+        return
     source = _tool_source()
     scripts = all((tool_bin() / name).exists() for name in SCRIPTS)
     current = bool(source) and Path(source).resolve() == KIT and scripts
@@ -441,10 +646,35 @@ def _self_test(r: Report) -> None:
         r.ok(f"guard blocks a known-bad command ({elapsed:.0f} ms)")
     else:
         r.bad(f"guard self-test exited {result.returncode}: {result.stderr.strip()[:200]}")
+    agy_payload = json.dumps(
+        {
+            "hookEventName": "PreToolUse",
+            "cwd": "/",
+            "toolCall": {"id": "self-test", "name": "run_command", "args": {"CommandLine": "sed -i '' s/a/b/ f"}},
+        }
+    )
+    agy_result = subprocess.run(
+        [str(guard), "pre-tool", "--harness", "agy"], input=agy_payload, capture_output=True, text=True
+    )
+    try:
+        agy_out = json.loads(agy_result.stdout or "{}")
+    except ValueError:
+        agy_out = {}
+    if agy_result.returncode == 0 and agy_out.get("decision") == "deny" and "gnu-tools" in agy_out.get("reason", ""):
+        r.ok("guard denies a known-bad agy command via exit-0 protojson")
+    else:
+        r.bad(
+            f"guard agy self-test exited {agy_result.returncode}: stdout={agy_result.stdout.strip()[:120]} stderr={agy_result.stderr.strip()[:120]}"
+        )
 
 
 def _harness_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--only", default=",".join(HARNESSES), help="comma-separated subset of: " + ", ".join(HARNESSES))
+    p.add_argument(
+        "--only",
+        default=",".join(HARNESSES),
+        help="comma-separated subset of: " + ", ".join(HARNESSES + OPTIONAL_HARNESSES),
+    )
+    p.add_argument("--agy-dir", action="append", default=[], help="Antigravity (agy) config directory (repeatable)")
     p.add_argument("--claude-dir", action="append", default=[], help="Claude profile directory (repeatable)")
     p.add_argument("--pi-dir", action="append", default=[], help="pi profile directory (repeatable)")
     p.add_argument("--dry-run", action="store_true")
@@ -453,7 +683,7 @@ def _harness_args(p: argparse.ArgumentParser) -> None:
 
 def _harnesses(args, parser) -> int:
     only = {h.strip() for h in args.only.split(",") if h.strip()}
-    unknown = only - set(HARNESSES)
+    unknown = only - set(HARNESSES) - set(OPTIONAL_HARNESSES)
     if unknown:
         parser.error(f"unknown step: {', '.join(sorted(unknown))}")
     r = Report(dry_run=args.dry_run)
@@ -463,10 +693,22 @@ def _harnesses(args, parser) -> int:
     if "skill" in only:
         print("skill")
         skill(args.cmd, r)
+    if "agy" in only:
+        print("Antigravity (agy)")
+        profiles = agy_dirs(args.agy_dir)
+        if not profiles:
+            r.todo("agy: neither ~/.gemini/antigravity-cli nor ~/.gemini/config exists; skipped")
+        for profile in profiles:
+            agy(args.cmd, profile, r, create_missing=bool(args.agy_dir))
     if "claude" in only:
         print("Claude Code")
         for profile in claude_dirs(args.claude_dir):
             claude(args.cmd, profile, r)
+    if "claude-settings" in only:
+        print("Claude Code (settings.json)")
+        profiles = [Path(os.path.expanduser(d)) for d in args.claude_dir] if args.claude_dir else [_home() / ".claude"]
+        for profile in profiles:
+            claude_settings(args.cmd, profile, r)
     if "codex" in only:
         print("Codex")
         codex(args.cmd, r)
@@ -515,7 +757,7 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("check", help="run a shell command through the guard without running it")
     check.add_argument("command")
     check.add_argument("--cwd", default=".")
-    check.add_argument("--harness", default="claude", choices=["claude", "codex", "pi"])
+    check.add_argument("--harness", default="claude", choices=["agy", "claude", "codex", "pi"])
     args = parser.parse_args(argv)
 
     if args.cmd in ("install", "uninstall", "doctor"):
@@ -529,7 +771,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "check":
         from .guard import evaluate
 
-        payload = {"tool_name": "Bash", "tool_input": {"command": args.command}, "cwd": str(Path(args.cwd).resolve())}
+        cwd = str(Path(args.cwd).resolve())
+        if args.harness == "agy":
+            payload = {
+                "hookEventName": "PreToolUse",
+                "cwd": cwd,
+                "toolCall": {"id": "check", "name": "run_command", "args": {"CommandLine": args.command}},
+            }
+        else:
+            payload = {"tool_name": "Bash", "tool_input": {"command": args.command}, "cwd": cwd}
         lines = evaluate(payload, args.harness)
         print("\n".join(lines) if lines else "allowed")
         return 2 if lines else 0

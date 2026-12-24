@@ -14,7 +14,7 @@ from .kit import Violation
 from .rules import check
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
-_IDS = {"session_id", "tool_use_id", "prompt_id", "toolCallId"}
+_IDS = {"session_id", "tool_use_id", "prompt_id", "toolCallId", "conversationId"}
 
 
 def _redact(value, swaps: list[tuple[str, str]]):
@@ -43,9 +43,16 @@ def import_logs(
             payload = _redact(payload, swaps)
             if "transcript_path" in payload:
                 payload["transcript_path"] = "/home/user/.claude/transcript.jsonl"
+            if "transcriptPath" in payload:
+                payload["transcriptPath"] = "/home/user/.gemini/antigravity-cli/transcript.jsonl"
+            if "artifactDirectoryPath" in payload:
+                payload["artifactDirectoryPath"] = "/home/user/.gemini/antigravity-cli/artifacts"
+            if isinstance(payload.get("toolCall"), dict) and "id" in payload["toolCall"]:
+                payload["toolCall"]["id"] = "redacted"
             event = normalize(payload, harness)
             expect = {"kind": event.kind, "rules": sorted({v.rule for v in verdict(event)})}
-            tool = str(payload.get("tool_name") or "tool").lower().replace("/", "_")
+            tool_call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+            tool = str(payload.get("tool_name") or tool_call.get("name") or "tool").lower().replace("/", "_")
             path = out / f"{harness}-{n:02d}-{tool}.json"
             path.write_text(json.dumps({"harness": harness, "payload": payload, "expect": expect}, indent=2) + "\n")
             written.append(path)

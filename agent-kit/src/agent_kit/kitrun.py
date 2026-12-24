@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agent-kit-run")
     sub = parser.add_subparsers(dest="cmd", required=True)
     pre = sub.add_parser("pre-tool")
-    pre.add_argument("--harness", required=True, choices=["claude", "codex", "pi"])
+    pre.add_argument("--harness", required=True, choices=["agy", "claude", "codex", "pi"])
     msg = sub.add_parser("commit-msg")
     msg.add_argument("path")
     sub.add_parser("list")

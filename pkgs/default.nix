@@ -6,6 +6,7 @@
 }:
 {
   # example = pkgs.callPackage ./example { };
+  agent-kit = pkgs.callPackage ./agent-kit { };
   runmat = pkgs.callPackage ./runmat { };
   update-display = pkgs.callPackage ./update-display { };
   udp-broadcast-relay-redux = pkgs.callPackage ./udp-broadcast-relay-redux { };

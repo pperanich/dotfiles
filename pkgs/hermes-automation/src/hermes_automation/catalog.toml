@@ -78,7 +78,7 @@ schedule = "0 21 * * *"
 deliver = "bot-chat:gardener"
 script = "wiki-garden-check.py"
 continuity = true
-prompt = "Inspect the injected wiki validation output, /Users/hermes/wiki/review/ items, the injected Kanban/cron/pending-memory digest, and your own gardener memory/Honcho context. Do NOT call session_search on other profiles. Summarize any schema errors, pending Silver review items, or 1-3 concrete candidate updates for learnings/ or complaints/. Never edit Gold pages unattended; stage drafts in review/ or propose them in chat. If nothing is actionable, reply [SILENT]."
+prompt = "Inspect the injected wiki validation output, /Users/hermes/wiki/review/ items, the injected Kanban/cron/pending-memory and @critic pattern digest, and your own gardener memory/Honcho context. Do NOT call session_search on other profiles. Summarize any schema errors, pending Silver review items, or 1-3 concrete candidate updates for learnings/ or complaints/; distill recurring @critic pattern clusters into learnings/<repo>-critic-patterns.md drafts and call out >=2-hit write-agent-check candidates. Never edit Gold pages unattended; stage drafts in review/ or propose them in chat. If nothing is actionable, reply [SILENT]."
 
 # ---------------------------------------------------------------------------
 # ops profile

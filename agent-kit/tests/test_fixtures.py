@@ -21,4 +21,4 @@ def test_fixture_verdict_holds(home, path):
 
 def test_every_harness_has_fixtures():
     harnesses = {json.loads(p.read_text())["harness"] for p in FIXTURES}
-    assert {"claude", "pi"} <= harnesses
+    assert {"agy", "claude", "pi"} <= harnesses

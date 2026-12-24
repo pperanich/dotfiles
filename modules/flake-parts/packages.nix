@@ -6,6 +6,7 @@
       # We re-export them here as flake outputs (nix build .#<name>).
       packages = {
         inherit (pkgs)
+          agent-kit
           runmat
           update-display
           cf

@@ -51,6 +51,7 @@ class ActiveKanbanTask:
     result: str
     comments: tuple[str, ...]
     completion_contract: str = ""
+    idempotency_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,14 +490,24 @@ def query_marked_kanban_tasks(
 def query_active_kanban_tasks(
     state_root: Path,
     *,
+    board: str | None = None,
     statuses: Sequence[str] = ("blocked", "scheduled", "review", "todo", "ready"),
 ) -> list[ActiveKanbanTask]:
-    """Return active tasks with body, result, comments, and contract across all boards."""
+    """Return active tasks with body, result, comments, and contract across boards or one board."""
     if not statuses:
         return []
+    if board is not None:
+        db_path = (
+            state_root / "kanban.db"
+            if board == "default"
+            else state_root / "kanban" / "boards" / board / "kanban.db"
+        )
+        targets = [(board, db_path)] if db_path.is_file() else []
+    else:
+        targets = find_kanban_dbs(state_root)
     placeholders = ", ".join("?" for _ in statuses)
     found: list[ActiveKanbanTask] = []
-    for board, db_path in find_kanban_dbs(state_root):
+    for board_name, db_path in targets:
         try:
             with open_sqlite_ro(db_path) as conn:
                 tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -509,8 +520,10 @@ def query_active_kanban_tasks(
                 body_expr = "body" if "body" in tcols else "''"
                 result_expr = "result" if "result" in tcols else "''"
                 contract_expr = "completion_contract" if "completion_contract" in tcols else "''"
+                idem_expr = "idempotency_key" if "idempotency_key" in tcols else "''"
                 rows = conn.execute(
-                    f"SELECT id, title, status, {assignee_expr}, {body_expr}, {result_expr}, {contract_expr} "
+                    f"SELECT id, title, status, {assignee_expr}, {body_expr}, {result_expr}, "
+                    f"{contract_expr}, {idem_expr} "
                     f"FROM tasks WHERE status IN ({placeholders}) ORDER BY id ASC",
                     tuple(statuses),
                 ).fetchall()
@@ -518,7 +531,7 @@ def query_active_kanban_tasks(
                 if "task_comments" in tables:
                     ccols = {row[1] for row in conn.execute("PRAGMA table_info(task_comments)")}
                     comment_col = "body" if "body" in ccols else ("content" if "content" in ccols else "")
-                for tid, title, status, assignee, body, result, contract in rows:
+                for tid, title, status, assignee, body, result, contract, idem_key in rows:
                     comments: list[str] = []
                     if comment_col:
                         crows = conn.execute(
@@ -528,7 +541,7 @@ def query_active_kanban_tasks(
                         comments = [str(r[0] or "") for r in crows if r[0]]
                     found.append(
                         ActiveKanbanTask(
-                            board=board,
+                            board=board_name,
                             card_id=str(tid),
                             title=str(title or ""),
                             status=str(status),
@@ -537,6 +550,7 @@ def query_active_kanban_tasks(
                             result=str(result or ""),
                             comments=tuple(comments),
                             completion_contract=str(contract or ""),
+                            idempotency_key=str(idem_key or ""),
                         )
                     )
         except sqlite3.Error:

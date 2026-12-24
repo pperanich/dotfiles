@@ -25,6 +25,7 @@ def test_packaged_catalog_loads_and_validates() -> None:
     assert by_key[("ops", "approvals-weekly-digest")].script == "approvals-digest.py"
     assert by_key[("ops", "redteam-audit-watch")].no_agent is True
     assert by_key[("ops", "redteam-audit-watch")].script == "redteam-audit-watch.py"
+    assert by_key[("ops", "redteam-audit-watch")].schedule == "15 */6 * * *"
     assert "heartbeat=true" in by_key[("feedme", "glitchtip-triage")].prompt
     assert "heartbeat=true" in by_key[("personal", "paperless-action-digest")].prompt
     assert "boot_verify" in by_key[("ops", "backup-audit-triage")].prompt

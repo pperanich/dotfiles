@@ -138,11 +138,11 @@ prompt = "Zero-token weekly pending approvals and Silver wiki review digest"
 [[jobs]]
 profile = "ops"
 name = "redteam-audit-watch"
-schedule = "30 10 * * 0"
+schedule = "15 */6 * * *"
 deliver = "bot-chat:ops"
 script = "redteam-audit-watch.py"
 no_agent = true
-prompt = "Zero-token periodic red-team and crate-seam audit counter"
+prompt = "Zero-token every-5-PR / 5000-LOC deep architectural review & fix watchdog"
 
 # ---------------------------------------------------------------------------
 # personal profile

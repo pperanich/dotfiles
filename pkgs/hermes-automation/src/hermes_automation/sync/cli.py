@@ -91,7 +91,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     rt = sub.add_parser(
         "redteam-check",
-        help="Check merged PR and LOC watermarks and propose read-only red-team audit cards.",
+        help="Check merged PR and LOC watermarks and open ready deep architectural review cards.",
     )
     rt.add_argument("--dry-run", action="store_true", help="Report triggers without creating cards.")
     rt.add_argument("--state-root", type=Path, default=None, help="Override Hermes root state dir.")
@@ -99,13 +99,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--pr-threshold",
         type=int,
         default=None,
-        help="Merged PR threshold since last audit (default 6).",
+        help=f"Merged PR threshold since last review (default {DEFAULT_PR_THRESHOLD}).",
     )
     rt.add_argument(
         "--loc-threshold",
         type=int,
         default=None,
-        help="Changed LOC threshold since last audit (default 5000).",
+        help=f"Changed LOC threshold since last review (default {DEFAULT_LOC_THRESHOLD}).",
     )
     rt.add_argument("--repos", default=None, help="Comma-separated owner/repo list.")
 
@@ -236,7 +236,7 @@ def _cmd_redteam_check(args: argparse.Namespace) -> int:
     if out:
         print(out)
     else:
-        print("No repositories crossed red-team audit thresholds.")
+        print("No repositories crossed architectural review thresholds.")
     return 0
 
 

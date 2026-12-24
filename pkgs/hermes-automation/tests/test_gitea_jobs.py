@@ -922,8 +922,11 @@ def test_gitea_ci_watch_reconciles_tracks_urls_and_commits_without_title_false_p
     assert "t_55555555" not in out2
 
 
-def test_redteam_audit_watch_bootstrap_pr_and_loc_triggers(tmp_path: Path) -> None:
+def test_redteam_audit_watch_bootstrap_5pr_and_loc_triggers(tmp_path: Path) -> None:
     from hermes_automation.jobs import redteam_audit_watch as redteam
+
+    assert redteam.DEFAULT_PR_THRESHOLD == 5
+    assert redteam.DEFAULT_LOC_THRESHOLD == 5000
 
     state_path = tmp_path / "state" / "redteam-audit-watch.json"
     calls: list[tuple[str, list[str]]] = []
@@ -948,77 +951,489 @@ def test_redteam_audit_watch_bootstrap_pr_and_loc_triggers(tmp_path: Path) -> No
     assert out0 == ""
     assert calls == []
 
-    # 2 small merged PRs below threshold stay quiet.
-    small_prs = [
+    # 4 small merged PRs stay below default 5-PR / 5000-LOC thresholds.
+    four_prs = [
         *base_prs,
-        {"number": 2, "title": "A", "merged_at": 1100.0, "additions": 100, "deletions": 10},
-        {"number": 3, "title": "B", "merged_at": 1200.0, "additions": 50, "deletions": 5},
+        {
+            "number": 2,
+            "title": "feat: parser seam",
+            "merged_at": 1100.0,
+            "additions": 100,
+            "deletions": 10,
+            "base": {"sha": "1111111aaaaabbbb"},
+            "merge_commit_sha": "2222222ccccdddd",
+        },
+        {
+            "number": 3,
+            "title": "fix: cache eviction",
+            "merged_at": 1200.0,
+            "additions": 50,
+            "deletions": 5,
+            "merge_commit_sha": "3333333eeeeffff",
+        },
+        {
+            "number": 4,
+            "title": "feat: streaming decoder",
+            "merged_at": 1300.0,
+            "additions": 80,
+            "deletions": 15,
+            "merge_commit_sha": "444444411112222",
+        },
+        {
+            "number": 5,
+            "title": "fix: timeout budget",
+            "merged_at": 1400.0,
+            "additions": 40,
+            "deletions": 10,
+            "merge_commit_sha": "555555533334444",
+        },
     ]
     out1 = redteam.run_redteam_check(
         repos=["pperanich/ferro"],
         state_path=state_path,
         state_root=tmp_path,
-        pr_threshold=6,
-        loc_threshold=5000,
-        fetcher=lambda _r: small_prs,
+        fetcher=lambda _r: four_prs,
         board_repos={"pperanich/ferro": "ferro"},
         kanban_runner=fake_runner,
-        now_ts=1300.0,
+        now_ts=1450.0,
     )
     assert out1 == ""
     assert calls == []
 
-    # Large LOC PR triggers dry-run without mutating state or opening card.
-    big_prs = [
-        *small_prs,
-        {"number": 4, "title": "Big refactor", "merged_at": 1400.0, "additions": 4000, "deletions": 1200},
+    # 5th merged PR triggers dry-run without mutating state or creating a card.
+    five_prs = [
+        *four_prs,
+        {
+            "number": 6,
+            "title": "feat: worker backoff",
+            "merged_at": 1500.0,
+            "additions": 60,
+            "deletions": 20,
+            "merge_commit_sha": "666666655556666",
+        },
     ]
     out_dry = redteam.run_redteam_check(
         repos=["pperanich/ferro"],
         state_path=state_path,
         state_root=tmp_path,
-        pr_threshold=6,
-        loc_threshold=5000,
         dry_run=True,
-        fetcher=lambda _r: big_prs,
+        fetcher=lambda _r: five_prs,
         board_repos={"pperanich/ferro": "ferro"},
         kanban_runner=fake_runner,
-        now_ts=1500.0,
+        now_ts=1550.0,
     )
     assert "dry-run" in out_dry
+    assert "ready" in out_dry
     assert calls == []
 
-    # Real run opens a triage card with idempotency key and advances watermark.
+    # Real run opens a `ready` card directly (no --triage), assigned to project profile.
     out_fire = redteam.run_redteam_check(
         repos=["pperanich/ferro"],
         state_path=state_path,
         state_root=tmp_path,
-        pr_threshold=6,
-        loc_threshold=5000,
-        fetcher=lambda _r: big_prs,
+        fetcher=lambda _r: five_prs,
         board_repos={"pperanich/ferro": "ferro"},
         kanban_runner=fake_runner,
         now_ts=1600.0,
     )
-    assert "opened in `[ferro]` triage" in out_fire
+    assert "opened in `[ferro]` ready" in out_fire
     assert len(calls) == 1
     board, cmd = calls[0]
     assert board == "ferro"
-    assert "--triage" in cmd
-    assert "redteam-pperanich-ferro-4" in cmd
+    assert cmd[0] == "create"
+    assert "--triage" not in cmd
+    assert "--initial-status" not in cmd
+    assert "--parent" not in cmd
+    assert cmd[cmd.index("--assignee") + 1] == "ferro"
+    assert cmd[cmd.index("--idempotency-key") + 1] == "arch-review-pperanich-ferro-6"
 
-    # Repeat run stays silent (watermark advanced).
+    body = cmd[cmd.index("--body") + 1]
+    assert "Commit range: `1111111aaaaa..666666655556`" in body
+    assert "#2: feat: parser seam (`2222222`, +100/-10)" in body
+    assert "#6: feat: worker backoff (`6666666`, +60/-20)" in body
+    assert "rex-cockpit" in body
+    assert "gemini-pro-orchestrator-neon" in body
+    assert "Gemini Neon (XHigh)" in body
+    assert "claude" in body
+    assert "opus" in body
+    assert "effort=high" in body
+    assert "chore(arch-review):" in body
+    assert "mise run verify:agent" in body
+    assert "Critic + CI" in body
+    assert "never force-merge or bypass Critic/CI" in body
+    assert "--triage" in body
+    assert "wiki/learnings/" in body
+    assert "<!-- hermes-arch-review: repo=pperanich/ferro max_pr=6 -->" in body
+
+    # Repeat run stays silent because watermark advanced.
     calls.clear()
     out_after = redteam.run_redteam_check(
         repos=["pperanich/ferro"],
         state_path=state_path,
         state_root=tmp_path,
-        pr_threshold=6,
-        loc_threshold=5000,
-        fetcher=lambda _r: big_prs,
+        fetcher=lambda _r: five_prs,
         board_repos={"pperanich/ferro": "ferro"},
         kanban_runner=fake_runner,
         now_ts=1700.0,
     )
     assert out_after == ""
     assert calls == []
+
+    # Fewer than 5 PRs still trigger when combined LOC >= 5000.
+    big_loc_prs = [
+        *five_prs,
+        {
+            "number": 7,
+            "title": "refactor: rewrite storage engine",
+            "merged_at": 1800.0,
+            "additions": 3800,
+            "deletions": 1400,
+            "merge_commit_sha": "777777788889999",
+        },
+    ]
+    out_loc = redteam.run_redteam_check(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: big_loc_prs,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=fake_runner,
+        now_ts=1900.0,
+    )
+    assert "opened in `[ferro]` ready" in out_loc
+    assert len(calls) == 1
+    loc_body = calls[0][1][calls[0][1].index("--body") + 1]
+    assert "Commit range: `777777788889~1..777777788889`" in loc_body
+
+
+def test_redteam_audit_watch_skips_arch_review_prs_and_parses_gitea_payload(tmp_path: Path) -> None:
+    from hermes_automation.jobs import redteam_audit_watch as redteam
+
+    class FakeClient:
+        def get_json(self, path: str, timeout: float = 15.0) -> Any:
+            return [
+                {
+                    "number": 10,
+                    "title": "chore(arch-review): simplify retry loop",
+                    "merged": True,
+                    "merged_at": "2026-12-20T12:00:00Z",
+                    "additions": 40,
+                    "deletions": 60,
+                    "labels": [{"name": "arch-review"}],
+                    "merge_commit_sha": "aaaa1111bbbb2222",
+                    "base": {"sha": "0000111122223333"},
+                },
+                {
+                    "number": 11,
+                    "title": "Closed unmerged",
+                    "merged": False,
+                    "merged_at": None,
+                },
+            ]
+
+    fetched = redteam.fetch_merged_prs_since("pperanich/feed-me", client=FakeClient())  # type: ignore[arg-type]
+    assert len(fetched) == 1
+    assert fetched[0]["labels"] == ["arch-review"]
+    assert fetched[0]["merge_commit_sha"] == "aaaa1111bbbb2222"
+    assert fetched[0]["base_sha"] == "0000111122223333"
+    assert redteam.is_arch_review_pr(fetched[0]) is True
+
+    state_path = tmp_path / "state" / "redteam-audit-watch.json"
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_runner(board: str, args: list[str]) -> tuple[bool, str]:
+        calls.append((board, list(args)))
+        return True, "ok"
+
+    base = [{"number": 1, "title": "Init", "merged_at": 100.0, "additions": 10, "deletions": 0}]
+    redteam.run_redteam_check(
+        repos=["pperanich/fuji-recipe-lab"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: base,
+        board_repos={"pperanich/fuji-recipe-lab": "brightframe"},
+        kanban_runner=fake_runner,
+        now_ts=1000.0,
+    )
+
+    # 4 feature PRs + 3 arch-review cleanup PRs (including >5000 LOC) must NOT trigger.
+    mixed_prs = [
+        *base,
+        {"number": 2, "title": "feat: one", "merged_at": 1100.0, "additions": 20, "deletions": 5},
+        {"number": 3, "title": "feat: two", "merged_at": 1200.0, "additions": 20, "deletions": 5},
+        {"number": 4, "title": "feat: three", "merged_at": 1300.0, "additions": 20, "deletions": 5},
+        {"number": 5, "title": "feat: four", "merged_at": 1400.0, "additions": 20, "deletions": 5},
+        {
+            "number": 6,
+            "title": "chore(arch-review): tighten seam types",
+            "merged_at": 1410.0,
+            "additions": 3000,
+            "deletions": 2500,
+        },
+        {
+            "number": 7,
+            "title": "refactor: dedupe codec [arch-review]",
+            "merged_at": 1420.0,
+            "additions": 150,
+            "deletions": 100,
+        },
+        {
+            "number": 8,
+            "title": "fix: drop dead fallback",
+            "merged_at": 1430.0,
+            "additions": 50,
+            "deletions": 80,
+            "labels": [{"name": "arch-review"}],
+        },
+    ]
+    out_skip = redteam.run_redteam_check(
+        repos=["pperanich/fuji-recipe-lab"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: mixed_prs,
+        board_repos={"pperanich/fuji-recipe-lab": "brightframe"},
+        kanban_runner=fake_runner,
+        now_ts=1500.0,
+    )
+    assert out_skip == ""
+    assert calls == []
+
+    # 5th real PR triggers and lists only the 5 non-review PRs, assigned to brightframe.
+    mixed_prs.append(
+        {"number": 9, "title": "feat: five", "merged_at": 1600.0, "additions": 30, "deletions": 10}
+    )
+    out_fire = redteam.run_redteam_check(
+        repos=["pperanich/fuji-recipe-lab"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: mixed_prs,
+        board_repos={"pperanich/fuji-recipe-lab": "brightframe"},
+        kanban_runner=fake_runner,
+        now_ts=1700.0,
+    )
+    assert "5 merged PR(s)" in out_fire
+    assert len(calls) == 1
+    board, cmd = calls[0]
+    assert board == "brightframe"
+    assert cmd[cmd.index("--assignee") + 1] == "brightframe"
+    body = cmd[cmd.index("--body") + 1]
+    for n in (2, 3, 4, 5, 9):
+        assert f"#{n}:" in body
+    for skipped in (6, 7, 8):
+        assert f"#{skipped}:" not in body
+
+
+def test_redteam_audit_watch_enforces_max_one_active_card_and_preserves_watermark(tmp_path: Path) -> None:
+    from hermes_automation.jobs import redteam_audit_watch as redteam
+
+    state_root = tmp_path / "hermes"
+    state_path = state_root / "state" / "redteam-audit-watch.json"
+    db_path = state_root / "kanban" / "boards" / "passage" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE tasks (id TEXT, title TEXT, body TEXT, result TEXT, status TEXT, "
+            "assignee TEXT, idempotency_key TEXT)"
+        )
+        # Unrelated triage refactor card and another repo's review card must NOT block passage.
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, '', ?, ?, ?)",
+            (
+                "t_refact",
+                "refactor: split sync state machine",
+                "Identified during arch-review. See src/sync.rs:42.",
+                "triage",
+                "passage",
+                "",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, '', ?, ?, ?)",
+            (
+                "t_other",
+                "Deep Architectural Review (pperanich/ferro, 5 PRs / 500 LOC)",
+                "<!-- hermes-arch-review: repo=pperanich/ferro max_pr=10 -->",
+                "ready",
+                "ferro",
+                "arch-review-pperanich-ferro-10",
+            ),
+        )
+        # Existing open review card for pperanich/passage holds the lock.
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, ?, '', ?, ?, ?)",
+            (
+                "t_open",
+                "Deep Architectural Review (pperanich/passage, 5 PRs / 800 LOC)",
+                "<!-- hermes-arch-review: repo=pperanich/passage max_pr=1 -->",
+                "running",
+                "passage",
+                "arch-review-pperanich-passage-1",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_runner(board: str, args: list[str]) -> tuple[bool, str]:
+        calls.append((board, list(args)))
+        return True, "ok"
+
+    base = [{"number": 1, "title": "Init", "merged_at": 100.0, "additions": 10, "deletions": 0}]
+    redteam.run_redteam_check(
+        repos=["pperanich/passage"],
+        state_path=state_path,
+        state_root=state_root,
+        fetcher=lambda _r: base,
+        board_repos={"pperanich/passage": "passage"},
+        kanban_runner=fake_runner,
+        now_ts=1000.0,
+    )
+
+    five_new = [
+        *base,
+        {"number": 2, "title": "feat: a", "merged_at": 1100.0, "additions": 10, "deletions": 0},
+        {"number": 3, "title": "feat: b", "merged_at": 1200.0, "additions": 10, "deletions": 0},
+        {"number": 4, "title": "feat: c", "merged_at": 1300.0, "additions": 10, "deletions": 0},
+        {"number": 5, "title": "feat: d", "merged_at": 1400.0, "additions": 10, "deletions": 0},
+        {"number": 6, "title": "feat: e", "merged_at": 1500.0, "additions": 10, "deletions": 0},
+    ]
+
+    # Every open status blocks duplicate creation and preserves the watermark.
+    for status in ("ready", "running", "todo", "scheduled", "blocked", "triage"):
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("UPDATE tasks SET status = ? WHERE id = 't_open'", (status,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        out_live = redteam.run_redteam_check(
+            repos=["pperanich/passage"],
+            state_path=state_path,
+            state_root=state_root,
+            fetcher=lambda _r: five_new,
+            board_repos={"pperanich/passage": "passage"},
+            kanban_runner=fake_runner,
+            now_ts=1600.0,
+        )
+        assert out_live == ""
+        assert calls == []
+
+        out_dry = redteam.run_redteam_check(
+            repos=["pperanich/passage"],
+            state_path=state_path,
+            state_root=state_root,
+            dry_run=True,
+            fetcher=lambda _r: five_new,
+            board_repos={"pperanich/passage": "passage"},
+            kanban_runner=fake_runner,
+            now_ts=1600.0,
+        )
+        assert f"skipped (open review card #t_open ({status})" in out_dry
+
+    # Watermark was never advanced while locked.
+    saved = json.loads(state_path.read_text(encoding="utf-8"))
+    assert saved["repos"]["pperanich/passage"]["seen_pr_numbers"] == [1]
+
+    # Legacy red-team card (title only, no arch-review marker) also holds the lock.
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("UPDATE tasks SET status = 'done' WHERE id = 't_open'")
+        conn.execute(
+            "INSERT INTO tasks VALUES (?, ?, '', '', 'triage', 'passage', '')",
+            ("t_legacy", "Read-only Red-Team & Crate-Seam Audit (pperanich/passage, 6 PRs / 5200 LOC)"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    out_legacy = redteam.run_redteam_check(
+        repos=["pperanich/passage"],
+        state_path=state_path,
+        state_root=state_root,
+        dry_run=True,
+        fetcher=lambda _r: five_new,
+        board_repos={"pperanich/passage": "passage"},
+        kanban_runner=fake_runner,
+        now_ts=1650.0,
+    )
+    assert "skipped (open review card #t_legacy (triage)" in out_legacy
+
+    # Another PR merges, then t_legacy finishes (`done`) -> next run opens 1 card with all 6 unreviewed PRs.
+    six_new = [
+        *five_new,
+        {"number": 7, "title": "feat: f", "merged_at": 1700.0, "additions": 10, "deletions": 0},
+    ]
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("UPDATE tasks SET status = 'done' WHERE id = 't_legacy'")
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Injectable checker can also override DB inspection in unit tests.
+    out_injected = redteam.run_redteam_check(
+        repos=["pperanich/passage"],
+        state_path=state_path,
+        state_root=state_root,
+        fetcher=lambda _r: six_new,
+        board_repos={"pperanich/passage": "passage"},
+        kanban_runner=fake_runner,
+        open_review_checker=lambda _b, _r: "#t_injected (blocked)",
+        now_ts=1750.0,
+    )
+    assert out_injected == ""
+    assert calls == []
+
+    # Without the lock, the DB sees t_open is `done` and opens the queued 6-PR review card.
+    out_open = redteam.run_redteam_check(
+        repos=["pperanich/passage"],
+        state_path=state_path,
+        state_root=state_root,
+        fetcher=lambda _r: six_new,
+        board_repos={"pperanich/passage": "passage"},
+        kanban_runner=fake_runner,
+        now_ts=1800.0,
+    )
+    assert "6 merged PR(s)" in out_open
+    assert "opened in `[passage]` ready" in out_open
+    assert len(calls) == 1
+    body = calls[0][1][calls[0][1].index("--body") + 1]
+    for n in range(2, 8):
+        assert f"#{n}:" in body
+    saved_after = json.loads(state_path.read_text(encoding="utf-8"))
+    assert saved_after["repos"]["pperanich/passage"]["last_triggered_pr"] == 7
+
+
+def test_redteam_audit_watch_failed_create_does_not_advance_watermark(tmp_path: Path) -> None:
+    from hermes_automation.jobs import redteam_audit_watch as redteam
+
+    state_path = tmp_path / "state" / "redteam-audit-watch.json"
+    base = [{"number": 1, "title": "Init", "merged_at": 100.0, "additions": 10, "deletions": 0}]
+    redteam.run_redteam_check(
+        repos=["pperanich/feed-me"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: base,
+        board_repos={"pperanich/feed-me": "feedme"},
+        kanban_runner=lambda _b, _a: (True, "ok"),
+        now_ts=1000.0,
+    )
+    prs = [
+        *base,
+        {"number": 2, "title": "Big change", "merged_at": 1200.0, "additions": 5200, "deletions": 0},
+    ]
+    out = redteam.run_redteam_check(
+        repos=["pperanich/feed-me"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: prs,
+        board_repos={"pperanich/feed-me": "feedme"},
+        kanban_runner=lambda _b, _a: (False, "db busy"),
+        now_ts=1300.0,
+    )
+    assert "card create failed (db busy)" in out
+    saved = json.loads(state_path.read_text(encoding="utf-8"))
+    assert saved["repos"]["pperanich/feed-me"]["seen_pr_numbers"] == [1]

@@ -428,11 +428,11 @@
     "hermes-rex-cockpit": {
       "flake": false,
       "locked": {
-        "lastModified": 1798136176,
-        "narHash": "sha256-SdU7O3KJgK+TawejzyIJFfocbVsi5BwVkU/u4bqiK18=",
+        "lastModified": 1798150731,
+        "narHash": "sha256-fIPyW6YzeoRMwsu9KUAAPIAkLSDlczTpvXFY+37e2Ko=",
         "ref": "main",
-        "rev": "797d0aa9efd54167a2e744f540cf5f5a7c00bcf2",
-        "revCount": 38,
+        "rev": "1f5e94e78511c105d75ab813889bde3cf6e942f9",
+        "revCount": 39,
         "type": "git",
         "url": "ssh://git@gitea.prestonperanich.com/pperanich/hermes-rex-cockpit.git"
       },

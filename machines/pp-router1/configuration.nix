@@ -670,10 +670,18 @@ in
     services = {
       "serial-getty@ttyS0".enable = true;
 
-      # Activation restarts networkd and blocky; a DDNS run in that gap fails and aborts the deploy.
-      cloudflare-dyndns.serviceConfig = {
-        Restart = "on-failure";
-        RestartSec = 30;
+      # Only the timer starts this: multi-user.target would pull it in mid-deploy, before DNS is back,
+      # and one failed unit rolls the deploy back. Requisite skips a tick while DNS is down.
+      cloudflare-dyndns = {
+        wantedBy = lib.mkForce [ ];
+        requisite = [
+          "blocky.service"
+          "unbound.service"
+        ];
+        after = [
+          "blocky.service"
+          "unbound.service"
+        ];
       };
 
       # 10G trunk dropped carrier (2026-07-03) and needed a power cycle: bounce

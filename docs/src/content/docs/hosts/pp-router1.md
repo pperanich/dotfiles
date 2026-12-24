@@ -29,7 +29,7 @@ Intel `i40e` defaults to 512 RX descriptors and drops bursts on the 10G trunk (`
 | DNS & DDNS        | `modules/router/{blocky,dns,ddns}.nix`  | Blocky (`:53`, HTTP/metrics `:4000`) -> Unbound (`127.0.0.1:5335` DoT); Kea DHCPv4 + `kea-unbound-sync` (`home.arpa.`)                             |
 | IDS & traffic     | `modules/router/{ids,monitoring}.nix`   | CrowdSec LAPI (`:8089`), metrics (`:6060`), Caddy bouncer (`:60601`); `ntopng` (`127.0.0.1:3000`)                                                  |
 | UniFi controller  | `modules/router/unifi.nix`              | Web `:8443`, inform `:8080`, STUN `3478/udp`, discovery `10001/udp`, speedtest `6789/tcp`; uses pinned `inputs.nixpkgs-mongodb` (MongoDB `7.0.43`) |
-| DDNS (`hs`)       | `cloudflare-dyndns`                     | Updates gray-cloud `A` record for `hs.prestonperanich.com` (`Restart = "on-failure"`)                                                              |
+| DDNS (`hs`)       | `cloudflare-dyndns`                     | Updates gray-cloud `A` record for `hs.prestonperanich.com` every 5 minutes, from its timer only                                                    |
 
 See [Router Module](/services/router/) for sub-module details and [Router Options](/reference/generated/options-router/) for all `my.router.*` options.
 

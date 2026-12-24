@@ -14,6 +14,7 @@ gitea-ci-watch = "hermes_automation.jobs.gitea_ci_watch:main"
 gitea-pr-critic = "hermes_automation.jobs.gitea_pr_critic:main"
 gitea-weekly-digest = "hermes_automation.jobs.gitea_weekly_digest:main"
 hermes-hygiene-watch = "hermes_automation.jobs.hermes_hygiene_watch:main"
+market-research-context = "hermes_automation.jobs.market_research_context:main"
 morning-context = "hermes_automation.jobs.morning_context:main"
 public-tls-watch = "hermes_automation.jobs.public_tls_watch:main"
 redteam-audit-watch = "hermes_automation.jobs.redteam_audit_watch:main"
@@ -29,6 +30,7 @@ cron-scripts = [
   "gitea-pr-critic",
   "gitea-weekly-digest",
   "hermes-hygiene-watch",
+  "market-research-context",
   "morning-context",
   "public-tls-watch",
   "redteam-audit-watch",

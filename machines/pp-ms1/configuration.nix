@@ -200,6 +200,14 @@ in
           "morning-context.py" = "${pkgs.hermes-automation}/share/hermes-scripts/morning-context.py";
         };
         critic."gitea-pr-critic.py" = "${pkgs.hermes-automation}/share/hermes-scripts/gitea-pr-critic.py";
+        ferro."market-research-context.py" =
+          "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+        feedme."market-research-context.py" =
+          "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+        brightframe."market-research-context.py" =
+          "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+        passage."market-research-context.py" =
+          "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
       };
       plugins = {
         # Copy only runtime plugin assets (exclude ui/, tests/, bin/, CI, and dev manifests).
@@ -262,6 +270,11 @@ in
             name = "wiki-complaints";
             path = "${config.my.hermesCoordinator.stateDir}/wiki/complaints";
             context = "Known pain points, friction logs, and recurring issues to avoid.";
+          }
+          {
+            name = "wiki-market";
+            path = "${config.my.hermesCoordinator.stateDir}/wiki/market";
+            context = "Per-project competitive landscape, competitor profiles, UX patterns, and product opportunities for ferro, feedme, brightframe, and passage.";
           }
         ];
       };

@@ -20,6 +20,7 @@ KNOWN_CRON_SCRIPTS = frozenset(
         "gitea-pr-critic.py",
         "gitea-weekly-digest.py",
         "hermes-hygiene-watch.py",
+        "market-research-context.py",
         "morning-context.py",
         "public-tls-watch.py",
         "redteam-audit-watch.py",

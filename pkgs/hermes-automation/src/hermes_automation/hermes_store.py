@@ -29,6 +29,17 @@ class KanbanCard:
 
 
 @dataclass(frozen=True, slots=True)
+class UpcomingKanbanCard:
+    board: str
+    card_id: str
+    title: str
+    status: str
+    priority: int
+    assignee: str
+    summary: str
+
+
+@dataclass(frozen=True, slots=True)
 class MarkedKanbanTask:
     board: str
     card_id: str
@@ -373,6 +384,80 @@ def query_board_tasks(
     except sqlite3.Error:
         return []
     return cards
+
+
+def query_upcoming_board_tasks(
+    state_root: Path,
+    board: str,
+    *,
+    statuses: Sequence[str] = ("ready", "triage"),
+    limit: int = 10,
+    max_summary_chars: int = 160,
+) -> list[UpcomingKanbanCard]:
+    """Return top upcoming tasks in *statuses* on *board*, ordered by priority then status."""
+    if not statuses or limit <= 0:
+        return []
+    db_path = (
+        state_root / "kanban.db"
+        if board == "default"
+        else state_root / "kanban" / "boards" / board / "kanban.db"
+    )
+    if not db_path.is_file():
+        return []
+    placeholders = ", ".join("?" for _ in statuses)
+    status_rank = {status: idx for idx, status in enumerate(statuses)}
+    raw_items: list[tuple[int, int, float, str, UpcomingKanbanCard]] = []
+    try:
+        with open_sqlite_ro(db_path) as conn:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "tasks" not in tables:
+                return []
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+            if "id" not in cols or "status" not in cols:
+                return []
+            title_expr = "title" if "title" in cols else "''"
+            priority_expr = "priority" if "priority" in cols else "0"
+            assignee_expr = "assignee" if "assignee" in cols else "''"
+            body_expr = "body" if "body" in cols else "''"
+            created_expr = "created_at" if "created_at" in cols else "NULL"
+            rows = conn.execute(
+                f"SELECT id, {title_expr}, status, {priority_expr}, {assignee_expr}, "
+                f"{body_expr}, {created_expr} "
+                f"FROM tasks WHERE status IN ({placeholders})",
+                tuple(statuses),
+            ).fetchall()
+            for tid, title, status, priority_raw, assignee, body, created_raw in rows:
+                status_str = str(status or "")
+                try:
+                    priority = int(priority_raw) if priority_raw is not None else 0
+                except (TypeError, ValueError):
+                    priority = 0
+                created_ts = parse_timestamp(created_raw)
+                summary = " ".join(str(body or "").split())
+                if len(summary) > max_summary_chars:
+                    summary = summary[: max(0, max_summary_chars - 3)].rstrip() + "..."
+                card = UpcomingKanbanCard(
+                    board=board,
+                    card_id=str(tid),
+                    title=" ".join(str(title or "").split()),
+                    status=status_str,
+                    priority=priority,
+                    assignee=str(assignee or "unassigned"),
+                    summary=summary,
+                )
+                raw_items.append(
+                    (
+                        -priority,
+                        status_rank.get(status_str, len(status_rank)),
+                        created_ts if created_ts is not None else float("inf"),
+                        card.card_id,
+                        card,
+                    )
+                )
+    except sqlite3.Error:
+        return []
+    raw_items.sort(key=lambda item: item[:4])
+    return [item[4] for item in raw_items[:limit]]
 
 
 def _resolve_implementer_from_events(

@@ -16,7 +16,7 @@ from hermes_automation.sync import reconciler
 
 def test_packaged_catalog_loads_and_validates() -> None:
     catalog = cat_mod.load_catalog()
-    assert len(catalog.jobs) == 20
+    assert len(catalog.jobs) == 24
     assert len(catalog.webhooks) == 6
     by_key = {j.key: j for j in catalog.jobs}
     assert by_key[("critic", "gitea-pr-critic")].enabled is False
@@ -36,6 +36,21 @@ def test_packaged_catalog_loads_and_validates() -> None:
     assert by_key[("personal", "dot-proactive-scan")].schedule == "15 9,14,19 * * *"
     assert by_key[("personal", "dot-proactive-scan")].script == "dot-context.py"
     assert by_key[("personal", "dot-proactive-scan")].reasoning_effort == "medium"
+    expected_market = {
+        "ferro": "0 9 * * 2",
+        "feedme": "0 9 * * 3",
+        "brightframe": "0 9 * * 4",
+        "passage": "0 9 * * 5",
+    }
+    for proj, sched in expected_market.items():
+        job = by_key[(proj, f"market-research-{proj}")]
+        assert job.schedule == sched
+        assert job.deliver == f"bot-chat:{proj}"
+        assert job.script == "market-research-context.py"
+        assert job.continuity is True
+        assert f"/Users/hermes/wiki/market/{proj}/" in job.prompt
+        assert "[SILENT]" in job.prompt
+        assert "\u2014" not in job.prompt
     hooks_by_name = {w.name: w for w in catalog.webhooks}
     assert hooks_by_name["gitea"].signature == "generic"
     assert set(hooks_by_name) == {
@@ -255,7 +270,7 @@ def test_new_webhook_requires_secret_and_redacts_display_command(tmp_path: Path)
 
 def test_sync_cli_validate_and_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert sync_cli.main(["validate"]) == 0
-    assert "20 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
+    assert "24 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
 
     assert sync_cli.main(["list", "--profile", "critic"]) == 0
     out = capsys.readouterr().out

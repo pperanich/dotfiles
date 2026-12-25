@@ -782,7 +782,7 @@ def test_gitea_ci_watch_metadata_and_contract_fail_closed(tmp_path: Path) -> Non
     assert len(comment_calls) == 1
     assert "t_89c4140d" in comment_calls[0][2]
 
-    # Second run stays silent and does not spam another comment.
+    # Second run stays silent and skips both complete and comment to avoid duplicate DB events.
     calls.clear()
     out2 = ci.run_watch(
         repos=["pperanich/ferro"],
@@ -800,7 +800,27 @@ def test_gitea_ci_watch_metadata_and_contract_fail_closed(tmp_path: Path) -> Non
         now_ts=2000.0,
     )
     assert out2 == ""
-    assert not any(args[0] == "comment" for _b, args in calls)
+    assert calls == []
+
+    # A new head SHA retries completion once instead of staying stuck on the old block key.
+    calls.clear()
+    out3 = ci.run_watch(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        fetcher=lambda _r: {"runs": [], "pulls": [], "main_health": {}, "main_commits": []},
+        state_root=tmp_path,
+        pr_status_fetcher=lambda _r, _n: {
+            "merged": True,
+            "state": "closed",
+            "head_sha": "c19c394bbb8cd2984718dd59f4b78bb60d37ecf1",
+            "merge_commit_sha": "d746gg0g3e7c351eeb440557bf549c77e08b5393",
+        },
+        kanban_runner=rejecting_runner,
+        gitea_base_url="https://gitea.prestonperanich.com",
+        now_ts=3000.0,
+    )
+    assert "Contract-blocked" in out3
+    assert any(args[0] == "complete" for _b, args in calls)
 
 
 def test_gitea_ci_watch_reconciles_tracks_urls_and_commits_without_title_false_positives(

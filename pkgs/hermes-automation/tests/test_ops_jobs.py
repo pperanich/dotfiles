@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from hermes_automation import _remote_disk_probe
+from hermes_automation.disk import DiskUsageSnapshot
 from hermes_automation.jobs import hermes_hygiene_watch as hygiene
 from hermes_automation.jobs import public_tls_watch as tls_watch
 from hermes_automation.jobs import upstream_releases as releases
@@ -823,3 +824,183 @@ def test_scorecard_and_weekly_digest_integration(tmp_path: Path) -> None:
     assert "50.0% failure rate" in out
     assert "Webhook drops" in out
     assert "\u2014" not in out
+
+
+def test_clean_merged_dirty_worktree_targets_preserves_proof_and_cleans_caches(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    old = now - 4 * 3600.0
+
+    repo = tmp_path / "repos" / "ferro"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    (repo / "Cargo.toml").write_text("[package]\nname='ferro'\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    wt_root = repo / ".worktrees"
+    wt_root.mkdir()
+
+    # Merged worktree with untracked proof dir + regenerable Cargo/Apple caches.
+    wt_merged = wt_root / "t_084e1235"
+    _git(repo, "worktree", "add", "-b", "feat/merged-dirty", str(wt_merged), "HEAD")
+    (wt_merged / "evidence").mkdir()
+    (wt_merged / "evidence" / "proof.log").write_text("keep me", encoding="utf-8")
+    (wt_merged / "target" / "debug").mkdir(parents=True)
+    (wt_merged / "target" / "debug" / "bin").write_bytes(b"x" * 1024)
+    (wt_merged / "apple" / "DerivedData").mkdir(parents=True)
+    (wt_merged / "apple" / "DerivedData" / "cache").write_bytes(b"x" * 1024)
+    for p in (wt_merged / "evidence", wt_merged / "apple", wt_merged):
+        os.utime(p, (old, old))
+
+    # Unmerged worktree with an active WIP commit must keep its target/.
+    wt_wip = wt_root / "t_9f203496"
+    _git(repo, "worktree", "add", "-b", "feat/wip", str(wt_wip), "HEAD")
+    (wt_wip / "wip.txt").write_text("wip", encoding="utf-8")
+    _git(wt_wip, "add", "wip.txt")
+    _git(wt_wip, "commit", "-m", "wip")
+    (wt_wip / "target" / "debug").mkdir(parents=True)
+    os.utime(wt_wip, (old, old))
+
+    cleaned = disk_watch.clean_merged_dirty_worktree_targets(
+        [wt_root],
+        active_rex_blob="",
+        active_ps_blob="",
+        min_prune_hours=2.0,
+        now_ts=now,
+        fetch_origin=False,
+    )
+    cleaned_paths = {Path(c["path"]) for c in cleaned}
+    assert wt_merged / "target" in cleaned_paths
+    assert wt_merged / "apple" / "DerivedData" in cleaned_paths
+    assert not (wt_merged / "target").exists()
+    assert not (wt_merged / "apple" / "DerivedData").exists()
+    assert (wt_merged / "evidence" / "proof.log").read_text(encoding="utf-8") == "keep me"
+    assert (wt_wip / "target").is_dir()
+
+
+def test_clean_kanban_workspaces_nested_repo_checkout_and_stale_derived_data(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    three_hours_ago = now - 3 * 3600.0
+    ten_days_ago = now - 10 * 86400.0
+
+    # Parent repo with a nested linked worktree under workspaces/t_done_nested/feed-me.
+    repo = tmp_path / "repos" / "feed-me"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    (repo / "README.md").write_text("hi\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    board_dir = tmp_path / "kanban" / "boards" / "feed-me"
+    ws_root = board_dir / "workspaces"
+    ws_root.mkdir(parents=True)
+    conn = sqlite3.connect(board_dir / "kanban.db")
+    try:
+        conn.execute("CREATE TABLE tasks (id TEXT, status TEXT)")
+        conn.executemany(
+            "INSERT INTO tasks VALUES (?, ?)",
+            [("t_done_nested", "done"), ("t_done_dirty_fast", "done")],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    ws_nested = ws_root / "t_done_nested"
+    ws_nested.mkdir()
+    nested_co = ws_nested / "feed-me"
+    _git(repo, "worktree", "add", "-b", "fix/nested", str(nested_co), "HEAD")
+    os.utime(nested_co, (three_hours_ago, three_hours_ago))
+    os.utime(ws_nested, (three_hours_ago, three_hours_ago))
+
+    # Terminal dirty workspace only 3h old (< 24h auto_clean_days) still reclaims target/ at min_prune_hours.
+    ws_dirty_fast = ws_root / "t_done_dirty_fast"
+    (ws_dirty_fast / "feed-me").mkdir(parents=True)
+    _git(ws_dirty_fast / "feed-me", "init", "-b", "main")
+    (ws_dirty_fast / "feed-me" / "dirty.txt").write_text("dirty", encoding="utf-8")
+    (ws_dirty_fast / "feed-me" / "target" / "debug").mkdir(parents=True)
+    os.utime(ws_dirty_fast / "feed-me", (three_hours_ago, three_hours_ago))
+    os.utime(ws_dirty_fast, (three_hours_ago, three_hours_ago))
+
+    cleaned, pruned, _rem = disk_watch.clean_kanban_workspaces(
+        tmp_path,
+        auto_clean_days=1.0,
+        min_prune_hours=2.0,
+        active_rex_blob="",
+        active_ps_blob="",
+        now_ts=now,
+        fetch_origin=False,
+    )
+    assert [p["workspace"] for p in pruned] == ["t_done_nested"]
+    assert not ws_nested.exists()
+    assert any(c["worktree"] == "kanban/feed-me/t_done_dirty_fast" for c in cleaned)
+    assert not (ws_dirty_fast / "feed-me" / "target").exists()
+    assert (ws_dirty_fast / "feed-me" / "dirty.txt").is_file()
+
+    # Xcode DerivedData pruning preserves shared caches, recent dirs, and active builds.
+    dd = tmp_path / "DerivedData"
+    old_proj = dd / "FujiRecipeLabApp-aaaa1111"
+    fresh_proj = dd / "FeedMe-bbbb2222"
+    busy_proj = dd / "FerroApp-cccc3333"
+    shared_cache = dd / "ModuleCache.noindex"
+    for p in (old_proj, fresh_proj, busy_proj, shared_cache):
+        p.mkdir(parents=True)
+        (p / "marker").write_text("x", encoding="utf-8")
+    for p in (old_proj, busy_proj, shared_cache):
+        os.utime(p / "marker", (ten_days_ago, ten_days_ago))
+        os.utime(p, (ten_days_ago, ten_days_ago))
+    os.utime(fresh_proj / "marker", (three_hours_ago, three_hours_ago))
+    os.utime(fresh_proj, (three_hours_ago, three_hours_ago))
+
+    dd_cleaned = disk_watch.clean_stale_derived_data(
+        dd,
+        max_days=7.0,
+        active_ps_blob="xcodebuild -scheme FerroApp test",
+        now_ts=now,
+    )
+    assert [d["name"] for d in dd_cleaned] == ["FujiRecipeLabApp-aaaa1111"]
+    assert not old_proj.exists()
+    assert fresh_proj.is_dir()
+    assert busy_proj.is_dir()
+    assert shared_cache.is_dir()
+
+
+def test_inspect_local_host_disk_pressure_shortens_target_cutoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 2_000_000_000.0
+    six_hours_ago = now - 6 * 3600.0
+    wt_root = tmp_path / ".worktrees"
+    wt_idle = wt_root / "idle-wt"
+    (wt_idle / "target" / "debug").mkdir(parents=True)
+    (wt_idle / "keep.rs").write_text("fn main() {}", encoding="utf-8")
+    os.utime(wt_idle / "keep.rs", (six_hours_ago, six_hours_ago))
+    os.utime(wt_idle, (six_hours_ago, six_hours_ago))
+
+    monkeypatch.setattr(disk_watch, "active_sessions_blob", lambda _srv: "")
+    monkeypatch.setattr(disk_watch, "_active_processes_blob", lambda: "")
+    monkeypatch.setattr(
+        disk_watch,
+        "disk_usage_snapshot",
+        lambda _p: DiskUsageSnapshot(used_pct=82.0, used_gib=740.0, avail_gib=160.0, total_gib=900.0),
+    )
+
+    rep = disk_watch.inspect_local_host(
+        "pp-ms1",
+        tmp_path,
+        wt_root,
+        {},
+        auto_clean_days=1.0,
+        pressure_clean_pct=75.0,
+        pressure_clean_hours=4.0,
+        now_ts=now,
+        fetch_origin=False,
+    )
+    assert any(c["worktree"] == "idle-wt" for c in rep["cleaned_targets"])
+    assert not (wt_idle / "target").exists()
+    assert (wt_idle / "keep.rs").is_file()

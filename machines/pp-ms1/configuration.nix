@@ -179,6 +179,7 @@ in
       rex = {
         enable = true;
         tailnetPort = 7298;
+        logLevel = "error";
       };
       webhook.enable = true;
       profileScripts = {

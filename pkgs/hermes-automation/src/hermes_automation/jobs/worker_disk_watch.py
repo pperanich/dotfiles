@@ -9,7 +9,7 @@ import json
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -254,6 +254,186 @@ def prune_merged_worktrees(
     return pruned
 
 
+def _discover_workspace_checkouts(ws: Path) -> list[Path]:
+    """Return git checkouts at ws, ws/checkout, or depth-1 subdirectories (e.g. ws/feed-me)."""
+    candidates: list[Path] = [ws, ws / "checkout"]
+    try:
+        for child in sorted(ws.iterdir()):
+            if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
+                candidates.append(child)
+    except OSError:
+        pass
+    checkouts: list[Path] = []
+    seen: set[Path] = set()
+    for cand in candidates:
+        if not cand.is_dir() or cand.is_symlink() or not (cand / ".git").exists():
+            continue
+        resolved = cand.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            checkouts.append(cand)
+    return checkouts
+
+
+_DERIVED_DATA_CACHE_DIRS = frozenset(
+    {
+        "ModuleCache.noindex",
+        "SDKStatCaches.noindex",
+        "SDKExplicitPrecompiledModules",
+    }
+)
+
+
+def _derived_data_latest_mtime(entry: Path) -> float:
+    try:
+        latest = entry.stat().st_mtime
+    except OSError:
+        return 0.0
+    try:
+        children = list(entry.iterdir())
+    except OSError:
+        return latest
+    for child in children:
+        try:
+            mt = child.stat().st_mtime
+        except OSError:
+            continue
+        if mt > latest:
+            latest = mt
+    return latest
+
+
+def clean_stale_derived_data(
+    derived_data_dir: Path,
+    max_days: float,
+    active_ps_blob: str,
+    *,
+    now_ts: float | None = None,
+) -> list[dict[str, Any]]:
+    """Remove stale inactive Xcode DerivedData project directories older than max_days."""
+    if max_days <= 0 or not derived_data_dir.is_dir():
+        return []
+    now = time.time() if now_ts is None else now_ts
+    cutoff = now - (max_days * 86400.0)
+    xcode_busy = "xcodebuild" in active_ps_blob
+    cleaned: list[dict[str, Any]] = []
+    for entry in sorted(derived_data_dir.iterdir()):
+        if not entry.is_dir() or entry.is_symlink() or entry.name in _DERIVED_DATA_CACHE_DIRS:
+            continue
+        if entry.name in active_ps_blob or str(entry) in active_ps_blob:
+            continue
+        proj_stem = entry.name.rsplit("-", 1)[0] if "-" in entry.name else entry.name
+        if xcode_busy and proj_stem and proj_stem in active_ps_blob:
+            continue
+        mtime = _derived_data_latest_mtime(entry)
+        if mtime <= 0 or mtime > cutoff:
+            continue
+        size_b = dir_size_bytes(entry)
+        try:
+            shutil.rmtree(entry)
+        except OSError:
+            continue
+        cleaned.append(
+            {
+                "name": entry.name,
+                "path": str(entry),
+                "reclaimed_gib": round(size_b / GIB, 2),
+            }
+        )
+    return cleaned
+
+
+def clean_merged_dirty_worktree_targets(
+    worktree_dirs: Sequence[Path],
+    active_rex_blob: str,
+    active_ps_blob: str,
+    *,
+    min_prune_hours: float = 2.0,
+    now_ts: float | None = None,
+    merged_shas_fetcher: Callable[[str], set[str]] | None = None,
+    fetch_origin: bool = True,
+    task_statuses: Mapping[tuple[str, str], str] | None = None,
+) -> list[dict[str, Any]]:
+    """Reclaim regenerable build dirs from merged/terminal worktrees even when dirty proof files remain."""
+    if min_prune_hours < 0:
+        return []
+    now = time.time() if now_ts is None else now_ts
+    cutoff = now - (min_prune_hours * 3600.0)
+    fetcher = merged_shas_fetcher or _fetch_merged_pr_head_shas
+    fetched_parents: set[Path] = set()
+    merged_sha_cache: dict[str, set[str]] = {}
+    cleaned: list[dict[str, Any]] = []
+
+    statuses_by_id: dict[str, set[str]] = {}
+    for (_board, tid), status in (task_statuses or {}).items():
+        statuses_by_id.setdefault(tid, set()).add(status)
+
+    for wt_root in worktree_dirs:
+        if not wt_root.is_dir():
+            continue
+        for wt in sorted(wt_root.iterdir()):
+            if not wt.is_dir() or wt.is_symlink():
+                continue
+            if wt.name in active_rex_blob or str(wt) in active_rex_blob:
+                continue
+            if wt.name in active_ps_blob or str(wt) in active_ps_blob:
+                continue
+            mtime = worktree_latest_mtime(wt)
+            if min_prune_hours > 0 and (mtime <= 0 or mtime > cutoff):
+                continue
+            parent = worktree_parent_repo(wt)
+            if parent is None or wt.resolve() == parent.resolve():
+                continue
+            branch, _ = worktree_git_info(wt)
+            if branch in {"main", "master"}:
+                continue
+
+            reason = ""
+            card_states = statuses_by_id.get(wt.name)
+            if card_states and card_states <= {"done", "archived"}:
+                reason = "terminal-card"
+            else:
+                head_sha = worktree_head_sha(wt)
+                if head_sha:
+                    if fetch_origin and parent not in fetched_parents:
+                        fetched_parents.add(parent)
+                        with contextlib.suppress(OSError, subprocess.SubprocessError):
+                            subprocess.run(
+                                ["git", "-C", str(parent), "fetch", "--prune", "origin", "main"],
+                                capture_output=True,
+                                text=True,
+                                timeout=30,
+                                check=False,
+                            )
+                    if _is_ancestor_of_origin_main(parent, head_sha):
+                        reason = "ancestor-of-origin/main"
+                    else:
+                        slug = repo_origin_slug(parent)
+                        if slug:
+                            if slug not in merged_sha_cache:
+                                merged_sha_cache[slug] = {s.lower() for s in fetcher(slug)}
+                            if head_sha.lower() in merged_sha_cache[slug]:
+                                reason = "merged-pr-head-sha"
+            if not reason:
+                continue
+
+            for build_dir in find_regenerable_build_dirs(wt):
+                size_b = dir_size_bytes(build_dir)
+                try:
+                    shutil.rmtree(build_dir)
+                except OSError:
+                    continue
+                cleaned.append(
+                    {
+                        "worktree": wt.name,
+                        "path": str(build_dir),
+                        "reclaimed_gib": round(size_b / GIB, 2),
+                        "reason": reason,
+                    }
+                )
+    return cleaned
+
+
 def _discover_kanban_workspace_roots(state_root: Path) -> list[tuple[str, Path]]:
     roots: list[tuple[str, Path]] = []
     default_ws = state_root / "kanban" / "workspaces"
@@ -352,11 +532,7 @@ def clean_kanban_workspaces(
                 and min_prune_hours >= 0
                 and (min_prune_hours == 0 or (mtime > 0 and mtime <= prune_cutoff))
             ):
-                checkouts = [
-                    c
-                    for c in (ws, ws / "checkout")
-                    if c.is_dir() and not c.is_symlink() and (c / ".git").exists()
-                ]
+                checkouts = _discover_workspace_checkouts(ws)
                 safe = True
                 linked_checkouts: list[tuple[Path, Path]] = []
                 for checkout in checkouts:
@@ -415,7 +591,12 @@ def clean_kanban_workspaces(
                                 }
                             )
                             continue
-            if auto_clean_days > 0 and mtime > 0 and mtime <= target_cutoff:
+            clean_due = (auto_clean_days > 0 and mtime > 0 and mtime <= target_cutoff) or (
+                is_terminal
+                and min_prune_hours >= 0
+                and (min_prune_hours == 0 or (mtime > 0 and mtime <= prune_cutoff))
+            )
+            if clean_due:
                 for build_dir in find_regenerable_build_dirs(ws):
                     size_b = dir_size_bytes(build_dir)
                     try:
@@ -444,6 +625,10 @@ def inspect_local_host(
     state_root: Path | None = None,
     auto_clean_days: float = 1.0,
     prune_merged_hours: float = 2.0,
+    pressure_clean_pct: float = 75.0,
+    pressure_clean_hours: float = 4.0,
+    derived_data_dir: Path | None = None,
+    derived_data_max_days: float = 7.0,
     now_ts: float | None = None,
     merged_shas_fetcher: Callable[[str], set[str]] | None = None,
     fetch_origin: bool = True,
@@ -451,6 +636,13 @@ def inspect_local_host(
     now = time.time() if now_ts is None else now_ts
     active_rex = active_sessions_blob(None)
     active_ps = _active_processes_blob()
+
+    pre_usage = disk_usage_snapshot(disk_path)
+    effective_clean_days = (
+        min(auto_clean_days, pressure_clean_hours / 24.0)
+        if auto_clean_days > 0 and pressure_clean_hours > 0 and pre_usage.used_pct >= pressure_clean_pct
+        else auto_clean_days
+    )
 
     seen_dirs: set[Path] = set()
     all_wt_dirs: list[Path] = []
@@ -471,12 +663,22 @@ def inspect_local_host(
         fetch_origin=fetch_origin,
     )
 
-    cleaned: list[dict[str, Any]] = []
+    task_statuses = query_all_kanban_task_statuses(state_root) if state_root is not None else {}
+    cleaned: list[dict[str, Any]] = clean_merged_dirty_worktree_targets(
+        all_wt_dirs,
+        active_rex,
+        active_ps,
+        min_prune_hours=prune_merged_hours,
+        now_ts=now,
+        merged_shas_fetcher=merged_shas_fetcher,
+        fetch_origin=fetch_origin,
+        task_statuses=task_statuses,
+    )
     for wt_dir in all_wt_dirs:
         cleaned.extend(
             clean_idle_worktree_targets(
                 wt_dir,
-                auto_clean_days,
+                effective_clean_days,
                 active_rex,
                 active_ps,
                 now_ts=now,
@@ -488,7 +690,7 @@ def inspect_local_host(
     if state_root is not None:
         kb_cleaned, pruned_kanban, kanban_ws_gib = clean_kanban_workspaces(
             state_root,
-            auto_clean_days,
+            effective_clean_days,
             prune_merged_hours,
             active_rex,
             active_ps,
@@ -497,6 +699,17 @@ def inspect_local_host(
             fetch_origin=fetch_origin,
         )
         cleaned.extend(kb_cleaned)
+
+    cleaned_derived_data = (
+        clean_stale_derived_data(
+            derived_data_dir,
+            derived_data_max_days,
+            active_ps,
+            now_ts=now,
+        )
+        if derived_data_dir is not None
+        else []
+    )
 
     usage = disk_usage_snapshot(disk_path)
     worktrees: list[dict[str, Any]] = []
@@ -536,6 +749,7 @@ def inspect_local_host(
         "kanban_workspaces_gib": kanban_ws_gib,
         "extras_gib": extras,
         "cleaned_targets": cleaned,
+        "cleaned_derived_data": cleaned_derived_data,
         "pruned_worktrees": pruned,
         "pruned_kanban_workspaces": pruned_kanban,
         **_remote_disk_probe._collect_load_metrics(active_ps),
@@ -620,6 +834,8 @@ def evaluate_and_format(
         next_used[host] = used_gib
 
         reclaimed_host = sum(float(c.get("reclaimed_gib", 0.0)) for c in rep.get("cleaned_targets") or [])
+        cleaned_dd = rep.get("cleaned_derived_data") or []
+        cleaned_dd_gib = sum(float(d.get("reclaimed_gib", 0.0)) for d in cleaned_dd)
         pruned_host = rep.get("pruned_worktrees") or []
         pruned_gib = sum(float(p.get("reclaimed_gib", 0.0)) for p in pruned_host)
         pruned_kb = rep.get("pruned_kanban_workspaces") or []
@@ -655,6 +871,13 @@ def evaluate_and_format(
             if severity == "OK":
                 severity = "CLEANED"
             host_flags.append(f"auto-reclaimed {round(reclaimed_host, 1)} GiB from idle target/ dirs")
+
+        if cleaned_dd_gib >= 1.0:
+            if severity == "OK":
+                severity = "CLEANED"
+            host_flags.append(
+                f"auto-pruned {len(cleaned_dd)} stale Xcode DerivedData dir(s) ({round(cleaned_dd_gib, 1)} GiB)"
+            )
 
         if pruned_gib >= 1.0:
             if severity == "OK":
@@ -713,6 +936,11 @@ def evaluate_and_format(
         if rep.get("cleaned_targets"):
             items = ", ".join(f"`{c['worktree']}` ({c['reclaimed_gib']} GiB)" for c in rep["cleaned_targets"])
             lines.append(f"- Auto-cleaned idle `target/` dirs: {items}")
+        if rep.get("cleaned_derived_data"):
+            items = ", ".join(
+                f"`{d['name']}` ({d['reclaimed_gib']} GiB)" for d in rep["cleaned_derived_data"]
+            )
+            lines.append(f"- Auto-pruned stale Xcode `DerivedData`: {items}")
         if rep.get("worktrees"):
             lines.append(f"- Worktrees total: `{rep['worktrees_gib']} GiB`")
             for wt in rep["worktrees"][:6]:
@@ -745,6 +973,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths = HermesPaths.from_env()
     auto_clean_days = env_float("HERMES_AUTO_CLEAN_TARGET_DAYS", 1.0)
     prune_merged_hours = env_float("HERMES_PRUNE_MERGED_WORKTREE_HOURS", 2.0)
+    pressure_clean_pct = env_float("HERMES_DISK_PRESSURE_CLEAN_PCT", 75.0)
+    pressure_clean_hours = env_float("HERMES_PRESSURE_CLEAN_TARGET_HOURS", 4.0)
+    derived_data_max_days = env_float("HERMES_DERIVED_DATA_MAX_DAYS", 7.0)
+    derived_data_dir = paths.user_home / "Library" / "Developer" / "Xcode" / "DerivedData"
     local_wt_dirs = discover_local_worktree_dirs(paths.user_home / "repos", paths.worktrees_dir)
     extra_wt_dirs = [d for d in local_wt_dirs if d.resolve() != paths.worktrees_dir.resolve()]
 
@@ -757,11 +989,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "colima": paths.user_home / ".colima",
                 "cargo": paths.user_home / ".cargo",
                 "cache": paths.user_home / ".cache",
+                "derived_data": derived_data_dir,
             },
             extra_worktree_dirs=extra_wt_dirs,
             state_root=paths.state_root,
             auto_clean_days=auto_clean_days,
             prune_merged_hours=prune_merged_hours,
+            pressure_clean_pct=pressure_clean_pct,
+            pressure_clean_hours=pressure_clean_hours,
+            derived_data_dir=derived_data_dir,
+            derived_data_max_days=derived_data_max_days,
         )
     ]
     for host in discover_remote_hosts():

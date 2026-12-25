@@ -7,6 +7,11 @@ from collections.abc import Mapping
 from typing import Any
 
 if __package__:
+    from .fleet_policy.kanban_attach_tool import (
+        KANBAN_ATTACH_FILE_TOOL_SCHEMA,
+        handle_kanban_attach_file,
+        is_kanban_attach_allowed,
+    )
     from .fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
     from .fleet_policy.merge_tool import (
         FILE_AT_REF_TOOL_SCHEMA,
@@ -25,6 +30,11 @@ if __package__:
         is_merge_allowed_for_active_profile,
     )
 else:
+    from fleet_policy.kanban_attach_tool import (
+        KANBAN_ATTACH_FILE_TOOL_SCHEMA,
+        handle_kanban_attach_file,
+        is_kanban_attach_allowed,
+    )
     from fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
     from fleet_policy.merge_tool import (
         FILE_AT_REF_TOOL_SCHEMA,
@@ -115,4 +125,11 @@ def register(ctx: Any) -> None:
         schema=SUBMIT_REVIEW_TOOL_SCHEMA,
         handler=lambda params, **_: handle_gitea_submit_pr_review(params),
         check_fn=is_merge_allowed_for_active_profile,
+    )
+    ctx.register_tool(
+        name="kanban_attach_file",
+        toolset="fleet_kanban_attach",
+        schema=KANBAN_ATTACH_FILE_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_kanban_attach_file(params),
+        check_fn=is_kanban_attach_allowed,
     )

@@ -16,6 +16,9 @@ _PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
+from fleet_policy.kanban_attach_tool import (  # noqa: E402
+    handle_kanban_attach_file,
+)
 from fleet_policy.loader import (  # noqa: E402
     MAX_SECTION_CHARS,
     PolicyBudgetError,
@@ -184,6 +187,7 @@ def test_multiplex_idempotent_registration(tmp_path: Path) -> None:
     assert ("gitea_inspect_ci_jobs", "fleet_gitea_read") in tools
     assert ("gitea_queue_integration_merge", "fleet_merge") in tools
     assert ("gitea_submit_pr_review", "fleet_merge") in tools
+    assert ("kanban_attach_file", "fleet_kanban_attach") in tools
 
 
 def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
@@ -904,3 +908,110 @@ def test_submit_pr_review_fail_closed_and_roundtrip(tmp_path: Path, monkeypatch:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_kanban_attach_file_ownership_confinement_and_storage(tmp_path: Path) -> None:
+    allowed_dir = tmp_path / "proof"
+    allowed_dir.mkdir()
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+
+    proof_log = allowed_dir / "verify.log"
+    proof_log.write_bytes(b"all checks green\n")
+    outside_file = outside_dir / "escape.txt"
+    outside_file.write_text("outside", encoding="utf-8")
+    escape_link = allowed_dir / "escape-link.txt"
+    escape_link.symlink_to(outside_file)
+    secret_file = allowed_dir / ".env"
+    secret_file.write_text("API_KEY=secret", encoding="utf-8")
+    oversize_file = allowed_dir / "big.bin"
+    oversize_file.write_bytes(b"x" * 128)
+
+    stored: list[tuple[str | None, str, str, bytes, str | None]] = []
+
+    def fake_store(
+        board: str | None,
+        task_id: str,
+        filename: str,
+        data: bytes,
+        content_type: str | None,
+    ) -> int:
+        stored.append((board, task_id, filename, data, content_type))
+        return 77
+
+    # Worker defaults task_id from HERMES_KANBAN_TASK and stores file bytes + MIME type.
+    ok_res = json.loads(
+        handle_kanban_attach_file(
+            {"file_path": str(proof_log), "board": "ferro"},
+            env={"HERMES_KANBAN_TASK": "t_11223344"},
+            allowed_roots=[allowed_dir],
+            store_fn=fake_store,
+        )
+    )
+    assert ok_res == {
+        "ok": True,
+        "task_id": "t_11223344",
+        "attachment_id": 77,
+        "filename": "verify.log",
+        "size": len(b"all checks green\n"),
+        "content_type": "text/plain",
+    }
+    assert stored == [("ferro", "t_11223344", "verify.log", b"all checks green\n", "text/plain")]
+
+    # Cross-task mutation refused for dispatcher-scoped workers.
+    cross = json.loads(
+        handle_kanban_attach_file(
+            {"file_path": str(proof_log), "task_id": "t_99999999"},
+            env={"HERMES_KANBAN_TASK": "t_11223344"},
+            allowed_roots=[allowed_dir],
+            store_fn=fake_store,
+        )
+    )
+    assert cross["ok"] is False and "refusing to attach" in cross["error"]
+
+    # Delegated child context refused.
+    delegated = json.loads(
+        handle_kanban_attach_file(
+            {"file_path": str(proof_log), "task_id": "t_11223344"},
+            env={"HERMES_KANBAN_TASK": "t_11223344", "HERMES_DELEGATED_CHILD_CONTEXT": "1"},
+            allowed_roots=[allowed_dir],
+            store_fn=fake_store,
+        )
+    )
+    assert delegated["ok"] is False and "delegated" in delegated["error"]
+
+    # Outside path and symlink escape both refused.
+    for bad in (outside_file, escape_link):
+        escaped = json.loads(
+            handle_kanban_attach_file(
+                {"file_path": str(bad), "task_id": "t_11223344"},
+                env={},
+                allowed_roots=[allowed_dir],
+                store_fn=fake_store,
+            )
+        )
+        assert escaped["ok"] is False and "outside allowed" in escaped["error"]
+
+    # Sensitive secret files refused even inside allowed root.
+    secret = json.loads(
+        handle_kanban_attach_file(
+            {"file_path": str(secret_file), "task_id": "t_11223344"},
+            env={},
+            allowed_roots=[allowed_dir],
+            store_fn=fake_store,
+        )
+    )
+    assert secret["ok"] is False and "sensitive" in secret["error"]
+
+    # Size cap enforced.
+    too_big = json.loads(
+        handle_kanban_attach_file(
+            {"file_path": str(oversize_file), "task_id": "t_11223344"},
+            env={},
+            allowed_roots=[allowed_dir],
+            max_bytes=64,
+            store_fn=fake_store,
+        )
+    )
+    assert too_big["ok"] is False and "limit" in too_big["error"]
+    assert len(stored) == 1

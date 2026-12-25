@@ -208,11 +208,18 @@ def find_regenerable_build_dirs(wt: Path) -> list[Path]:
             if is_target_dir_name(grand.name) and is_cargo_target_dir(grand):
                 _add(grand)
 
-    # Regenerable SwiftPM / Xcode build directories at root or nested checkout/.
+    # Regenerable SwiftPM / Xcode build directories at root, checkout/, or depth-1 nested git checkouts.
     bases = [wt]
-    checkout = wt / "checkout"
-    if checkout.is_dir() and not checkout.is_symlink():
-        bases.append(checkout)
+    seen_bases = {wt.resolve()}
+    for cand in (wt / "checkout", *children):
+        if not cand.is_dir() or cand.is_symlink() or cand.name.startswith("."):
+            continue
+        if cand.name != "checkout" and not (cand / ".git").exists():
+            continue
+        resolved_base = cand.resolve()
+        if resolved_base not in seen_bases:
+            seen_bases.add(resolved_base)
+            bases.append(cand)
     for base in bases:
         for rel in (".build", "DerivedData", "apple/.build", "apple/Build", "apple/DerivedData"):
             _add(base / rel)

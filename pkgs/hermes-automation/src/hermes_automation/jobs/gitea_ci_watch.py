@@ -372,6 +372,9 @@ def _complete_merged_card(
         pr_url = canonical_pr_url(repo, pr_num, gitea_base_url)
     except ValueError as exc:
         return f"- `[{board}]` #{card_id}: refused invalid PR URL ({exc})"
+    block_key = f"{board}:{card_id}:{repo}#{pr_num}:{sha7}"
+    if contract_blocked_state is not None and block_key in contract_blocked_state:
+        return None
     if status == "scheduled":
         ok_u, err_u = runner(board, ["unblock", card_id, "--reason", f"Merged {repo}#{pr_num}"])
         if not ok_u:
@@ -390,15 +393,12 @@ def _complete_merged_card(
         f"Merged PR #{pr_num} ({sha7}) on {repo}",
     ]
     ok_c, err_c = runner(board, cmd)
-    block_key = f"{board}:{card_id}:{repo}#{pr_num}:{sha7}"
     if ok_c:
         if contract_blocked_state is not None:
             for key in [k for k in contract_blocked_state if k.startswith(f"{board}:{card_id}:")]:
                 contract_blocked_state.pop(key, None)
         return f"- Completed `[{board}]` #{card_id}: `{repo}` PR #{pr_num} merged (`{sha7}`)"
     if _is_contract_rejection(err_c, completion_contract):
-        if contract_blocked_state is not None and block_key in contract_blocked_state:
-            return None
         if contract_blocked_state is not None:
             contract_blocked_state[block_key] = int(now_ts)
         runner(

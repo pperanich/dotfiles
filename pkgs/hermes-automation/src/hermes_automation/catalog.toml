@@ -119,7 +119,7 @@ prompt = "If this run was NOT triggered by a backup audit webhook event (no webh
 [[jobs]]
 profile = "ops"
 name = "worker-disk-watch"
-schedule = "0 */6 * * *"
+schedule = "0 */2 * * *"
 deliver = "bot-chat:ops"
 script = "worker-disk-watch.py"
 continuity = true

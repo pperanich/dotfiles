@@ -1232,7 +1232,8 @@ in
                   WorkingDirectory = workspaceDir;
                   RunAtLoad = true;
                   KeepAlive = true;
-                  ThrottleInterval = 5;
+                  ThrottleInterval = 10;
+                  ExitTimeOut = 60;
                   ProcessType = "Background";
                   StandardOutPath = "${logDir}/gateway.stdout.log";
                   StandardErrorPath = "${logDir}/gateway.stderr.log";
@@ -1240,6 +1241,7 @@ in
                     sharedEnv
                     // {
                       HERMES_SUPERVISED_CHILD = "1";
+                      HERMES_RESTART_DRAIN_TIMEOUT = "30";
                     }
                     // lib.optionalAttrs (!cfg.writableConfig) {
                       HERMES_MANAGED = "nix-darwin";

@@ -28,6 +28,7 @@ from fleet_policy.loader import (  # noqa: E402
     validate_policies_dir,
 )
 from fleet_policy.merge_runner import (  # noqa: E402
+    compare_commits,
     filter_lockfile_diffs,
     get_file_at_ref,
     get_pr_file_diff,
@@ -37,6 +38,7 @@ from fleet_policy.merge_runner import (  # noqa: E402
     submit_pr_review,
 )
 from fleet_policy.merge_tool import (  # noqa: E402
+    handle_gitea_compare_commits,
     handle_gitea_get_file_at_ref,
     handle_gitea_get_pr_file_diff,
     handle_gitea_inspect_ci_jobs,
@@ -91,7 +93,9 @@ def test_role_routing_and_live_reload(tmp_path: Path) -> None:
 
     assert "Common Rules" in (render_common_section({"profile_name": "personal"}, policies_dir=pdir) or "")
     assert render_role_section({"profile_name": "personal"}, policies_dir=pdir) is None
-    assert "Rebase onto origin/main" in (render_role_section({"profile_name": "ferro"}, policies_dir=pdir) or "")
+    assert "Rebase onto origin/main" in (
+        render_role_section({"profile_name": "ferro"}, policies_dir=pdir) or ""
+    )
     assert "RED/GREEN" in (render_role_section({"profile_name": "critic"}, policies_dir=pdir) or "")
 
     # Editing the single policy file updates the next render with zero reload/restart.
@@ -145,7 +149,9 @@ def test_red_main_circuit_breaker_banner(tmp_path: Path) -> None:
         "    profiles: [ferro, passage]\n",
         encoding="utf-8",
     )
-    passage_role = render_role_section({"profile_name": "passage"}, policies_dir=pdir, health_path=health_path)
+    passage_role = render_role_section(
+        {"profile_name": "passage"}, policies_dir=pdir, health_path=health_path
+    )
     assert passage_role is not None
     assert "[RED MAIN CIRCUIT BREAKER]" in passage_role
     assert "8377211" in passage_role
@@ -183,6 +189,7 @@ def test_multiplex_idempotent_registration(tmp_path: Path) -> None:
     assert sections["fleet-policy.role"]({"profile_name": "personal"}) == ""
     assert ("gitea_inspect_pr", "fleet_gitea_read") in tools
     assert ("gitea_get_pr_file_diff", "fleet_gitea_read") in tools
+    assert ("gitea_compare_commits", "fleet_gitea_read") in tools
     assert ("gitea_get_file_at_ref", "fleet_gitea_read") in tools
     assert ("gitea_inspect_ci_jobs", "fleet_gitea_read") in tools
     assert ("gitea_queue_integration_merge", "fleet_merge") in tools
@@ -296,7 +303,12 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
     # Em dash in title rejected.
     bad_title = json.loads(
         handle_gitea_queue_integration_merge(
-            {"repo": "pperanich/ferro", "pr_number": 2, "head_sha": "41afecf", "title": "fix: bad \u2014 dash"},
+            {
+                "repo": "pperanich/ferro",
+                "pr_number": 2,
+                "head_sha": "41afecf",
+                "title": "fix: bad \u2014 dash",
+            },
             hermes_home=critic_home,
             merge_fn=fake_merge,
         )
@@ -307,7 +319,11 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
     # Valid call invokes merge_fn directly with expected arguments.
     ok_res = json.loads(
         handle_gitea_queue_integration_merge(
-            {"repo": "pperanich/ferro", "pr_number": 2, "head_sha": "41afecfe88c76e4bf9a0387c97ae808dbaf92751"},
+            {
+                "repo": "pperanich/ferro",
+                "pr_number": 2,
+                "head_sha": "41afecfe88c76e4bf9a0387c97ae808dbaf92751",
+            },
             hermes_home=critic_home,
             merge_fn=fake_merge,
         )
@@ -336,7 +352,8 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
         handle_gitea_inspect_pr(
             {"repo": "pperanich/dotfiles", "pr_number": 5, "max_diff_chars": 4000},
             hermes_home=critic_home,
-            inspect_fn=lambda r, n, *, max_diff_chars: inspected.append((r, n, max_diff_chars)) or {"ok": True, "repo": r},
+            inspect_fn=lambda r, n, *, max_diff_chars: inspected.append((r, n, max_diff_chars))
+            or {"ok": True, "repo": r},
         )
     )
     assert ok_inspect["ok"] is True
@@ -352,51 +369,87 @@ def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
     )
     assert is_gitea_read_allowed_for_active_profile(hermes_home=ops_home)
     assert not is_merge_allowed_for_active_profile(hermes_home=ops_home)
-    assert json.loads(
-        handle_gitea_queue_integration_merge(
-            {"repo": "pperanich/ferro", "pr_number": 2, "head_sha": "41afecf"},
-            hermes_home=ops_home,
-            merge_fn=fake_merge,
-        )
-    )["ok"] is False
-    assert json.loads(
-        handle_gitea_inspect_pr(
-            {"repo": "pperanich/ferro", "pr_number": 2},
-            hermes_home=ops_home,
-            inspect_fn=lambda r, n, *, max_diff_chars: {"ok": True, "repo": r, "pr": n},
-        )
-    )["ok"] is True
-    assert json.loads(
-        handle_gitea_get_pr_file_diff(
-            {"repo": "pperanich/ferro", "pr_number": 2, "filename": "src/main.rs", "offset": 0, "limit": 512},
-            hermes_home=ops_home,
-            file_diff_fn=lambda r, n, f, *, offset, limit: {"ok": True, "filename": f, "offset": offset, "limit": limit},
-        )
-    )["ok"] is True
-    assert json.loads(
-        handle_gitea_get_file_at_ref(
-            {"repo": "pperanich/ferro", "ref": "main", "path": "src/lib.rs", "start_line": 1, "end_line": 10},
-            hermes_home=ops_home,
-            file_fn=lambda r, ref, p, *, start_line, end_line: {"ok": True, "path": p},
-        )
-    )["ok"] is True
-    assert json.loads(
-        handle_gitea_inspect_ci_jobs(
-            {"repo": "pperanich/ferro", "run_id": 123, "include_failed_log_tail": True},
-            hermes_home=ops_home,
-            ci_jobs_fn=lambda r, **kw: {"ok": True, "run_id": kw["run_id"]},
-        )
-    )["ok"] is True
+    assert (
+        json.loads(
+            handle_gitea_queue_integration_merge(
+                {"repo": "pperanich/ferro", "pr_number": 2, "head_sha": "41afecf"},
+                hermes_home=ops_home,
+                merge_fn=fake_merge,
+            )
+        )["ok"]
+        is False
+    )
+    assert (
+        json.loads(
+            handle_gitea_inspect_pr(
+                {"repo": "pperanich/ferro", "pr_number": 2},
+                hermes_home=ops_home,
+                inspect_fn=lambda r, n, *, max_diff_chars: {"ok": True, "repo": r, "pr": n},
+            )
+        )["ok"]
+        is True
+    )
+    assert (
+        json.loads(
+            handle_gitea_get_pr_file_diff(
+                {
+                    "repo": "pperanich/ferro",
+                    "pr_number": 2,
+                    "filename": "src/main.rs",
+                    "offset": 0,
+                    "limit": 512,
+                },
+                hermes_home=ops_home,
+                file_diff_fn=lambda r, n, f, *, offset, limit: {
+                    "ok": True,
+                    "filename": f,
+                    "offset": offset,
+                    "limit": limit,
+                },
+            )
+        )["ok"]
+        is True
+    )
+    assert (
+        json.loads(
+            handle_gitea_get_file_at_ref(
+                {
+                    "repo": "pperanich/ferro",
+                    "ref": "main",
+                    "path": "src/lib.rs",
+                    "start_line": 1,
+                    "end_line": 10,
+                },
+                hermes_home=ops_home,
+                file_fn=lambda r, ref, p, *, start_line, end_line: {"ok": True, "path": p},
+            )
+        )["ok"]
+        is True
+    )
+    assert (
+        json.loads(
+            handle_gitea_inspect_ci_jobs(
+                {"repo": "pperanich/ferro", "run_id": 123, "include_failed_log_tail": True},
+                hermes_home=ops_home,
+                ci_jobs_fn=lambda r, **kw: {"ok": True, "run_id": kw["run_id"]},
+            )
+        )["ok"]
+        is True
+    )
     # Validation rejections before calling runner.
-    assert json.loads(
-        handle_gitea_inspect_ci_jobs({"repo": "pperanich/ferro"}, hermes_home=ops_home)
-    )["ok"] is False
-    assert json.loads(
-        handle_gitea_get_file_at_ref(
-            {"repo": "pperanich/ferro", "ref": "main", "path": "a.rs", "start_line": 10, "end_line": 2},
-            hermes_home=ops_home,
-        )
-    )["ok"] is False
+    assert (
+        json.loads(handle_gitea_inspect_ci_jobs({"repo": "pperanich/ferro"}, hermes_home=ops_home))["ok"]
+        is False
+    )
+    assert (
+        json.loads(
+            handle_gitea_get_file_at_ref(
+                {"repo": "pperanich/ferro", "ref": "main", "path": "a.rs", "start_line": 10, "end_line": 2},
+                hermes_home=ops_home,
+            )
+        )["ok"]
+        is False
+    )
 
 
 def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -566,7 +619,11 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
 
         # Restore healthy status for remaining guard checks.
         status_payload["statuses"] = [
-            {"context": "Spec & Rust Conformance / conformance (pull_request)", "status": "success", "description": "ok"}
+            {
+                "context": "Spec & Rust Conformance / conformance (pull_request)",
+                "status": "success",
+                "description": "ok",
+            }
         ]
 
         # Hard-denied pperanich/dotfiles is always rejected before POST /merge.
@@ -618,8 +675,7 @@ def test_read_only_gitea_tools_lockfiles_pagination_secrets_and_ci_logs(
         "index 333..444 100644\n"
         "--- a/src/app.rs\n"
         "+++ b/src/app.rs\n"
-        "@@ -1 +1 @@\n"
-        + ("+let line = 1;\n" * 40)
+        "@@ -1 +1 @@\n" + ("+let line = 1;\n" * 40)
     )
     filtered, omitted = filter_lockfile_diffs(multi_diff)
     assert omitted == ["Cargo.lock"]
@@ -784,7 +840,13 @@ def test_submit_pr_review_fail_closed_and_roundtrip(tmp_path: Path, monkeypatch:
     called: list[tuple[Any, ...]] = []
     denied = json.loads(
         handle_gitea_submit_pr_review(
-            {"repo": "pperanich/feed-me", "pr_number": 12, "head_sha": "aaaa1111", "event": "APPROVED", "body": "ok"},
+            {
+                "repo": "pperanich/feed-me",
+                "pr_number": 12,
+                "head_sha": "aaaa1111",
+                "event": "APPROVED",
+                "body": "ok",
+            },
             hermes_home=ops_home,
             review_fn=lambda *a: called.append(a) or {"ok": True},
         )
@@ -886,7 +948,10 @@ def test_submit_pr_review_fail_closed_and_roundtrip(tmp_path: Path, monkeypatch:
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:
-        base_env = {"HERMES_GITEA_URL": f"http://127.0.0.1:{port}", "HERMES_GITEA_CRITIC_TOKEN_FILE": str(tok_file)}
+        base_env = {
+            "HERMES_GITEA_URL": f"http://127.0.0.1:{port}",
+            "HERMES_GITEA_CRITIC_TOKEN_FILE": str(tok_file),
+        }
         ok = submit_pr_review("pperanich/feed-me", 12, head_sha[:12], "APPROVED", "LGTM.", env=base_env)
         assert ok["ok"] is True and ok["status"] == "submitted" and ok["review_id"] == 99
         assert posted == [
@@ -898,7 +963,9 @@ def test_submit_pr_review_fail_closed_and_roundtrip(tmp_path: Path, monkeypatch:
         ]
 
         # SHA mismatch rejected before POST.
-        mismatch = submit_pr_review("pperanich/feed-me", 12, "deadbeef1234", "APPROVED", "stale", env=base_env)
+        mismatch = submit_pr_review(
+            "pperanich/feed-me", 12, "deadbeef1234", "APPROVED", "stale", env=base_env
+        )
         assert mismatch["ok"] is False and len(posted) == 1
 
         # Closed PR rejected before POST.
@@ -1015,3 +1082,203 @@ def test_kanban_attach_file_ownership_confinement_and_storage(tmp_path: Path) ->
     )
     assert too_big["ok"] is False and "limit" in too_big["error"]
     assert len(stored) == 1
+
+
+def test_compare_commits_tool_gating_incremental_diff_and_rebase_detection(tmp_path: Path) -> None:
+    # Profile without allow_gitea_read is rejected.
+    denied_home = tmp_path / "ferro"
+    denied_home.mkdir()
+    (denied_home / "config.yaml").write_text("plugins:\n  enabled: [fleet-policy]\n", encoding="utf-8")
+    denied = json.loads(
+        handle_gitea_compare_commits(
+            {"repo": "pperanich/ferro", "base_sha": "aaaa1111", "head_sha": "bbbb2222"},
+            hermes_home=denied_home,
+        )
+    )
+    assert denied["ok"] is False
+
+    # Validation checks on authorized critic profile.
+    critic_home = tmp_path / "critic"
+    critic_home.mkdir()
+    (critic_home / "config.yaml").write_text(
+        "plugins:\n  entries:\n    fleet-policy:\n      settings:\n        allow_gitea_read: true\n",
+        encoding="utf-8",
+    )
+    assert (
+        json.loads(
+            handle_gitea_compare_commits(
+                {"repo": "badrepo", "base_sha": "aaaa1111", "head_sha": "bbbb2222"},
+                hermes_home=critic_home,
+            )
+        )["ok"]
+        is False
+    )
+    assert (
+        json.loads(
+            handle_gitea_compare_commits(
+                {"repo": "pperanich/ferro", "base_sha": "not-sha", "head_sha": "bbbb2222"},
+                hermes_home=critic_home,
+            )
+        )["ok"]
+        is False
+    )
+    assert (
+        json.loads(
+            handle_gitea_compare_commits(
+                {
+                    "repo": "pperanich/ferro",
+                    "base_sha": "aaaa1111",
+                    "head_sha": "bbbb2222",
+                    "max_diff_chars": 500,
+                },
+                hermes_home=critic_home,
+            )
+        )["ok"]
+        is False
+    )
+
+    # Local fake Gitea HTTP server covering incremental 2-commit diff, lockfile omission,
+    # same-SHA no-op, rebase/divergence detection, 404, and diff truncation.
+    base_sha = "1111111111111111111111111111111111111111"
+    fix1_sha = "2222222222222222222222222222222222222222"
+    fix2_sha = "3333333333333333333333333333333333333333"
+    rebase_sha = "4444444444444444444444444444444444444444"
+    unrelated_parent = "9999999999999999999999999999999999999999"
+    diff_fetches: list[str] = []
+
+    class CompareHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            if self.path == f"/api/v1/repos/pperanich/ferro/compare/{base_sha}...{fix2_sha}":
+                # Newest-first order from Gitea API; compare_commits must normalize chronologically.
+                payload = {
+                    "total_commits": 2,
+                    "commits": [
+                        {
+                            "sha": fix2_sha,
+                            "commit": {"message": "test: cover review fix\n\nbody"},
+                            "parents": [{"sha": fix1_sha}],
+                            "files": [
+                                {"filename": "src/lib.rs", "status": "modified"},
+                                {"filename": "tests/fix.rs", "status": "added"},
+                            ],
+                            "stats": {"additions": 10, "deletions": 1, "total": 11},
+                        },
+                        {
+                            "sha": fix1_sha,
+                            "commit": {"message": "fix: address critic finding"},
+                            "parents": [{"sha": base_sha}],
+                            "files": [
+                                {"filename": "src/lib.rs", "status": "modified"},
+                                {"filename": "Cargo.lock", "status": "modified"},
+                            ],
+                            "stats": {"additions": 5, "deletions": 2, "total": 7},
+                        },
+                    ],
+                }
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+                return
+            if self.path == f"/api/v1/repos/pperanich/ferro/compare/{base_sha}...{rebase_sha}":
+                # Rebased branch: commits exist via 3-dot merge base, but base_sha is NOT a parent.
+                payload = {
+                    "total_commits": 1,
+                    "commits": [
+                        {
+                            "sha": rebase_sha,
+                            "commit": {"message": "fix: rebased commit"},
+                            "parents": [{"sha": unrelated_parent}],
+                            "files": [{"filename": "src/lib.rs", "status": "modified"}],
+                        }
+                    ],
+                }
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+                return
+            if self.path == f"/api/v1/repos/pperanich/ferro/git/commits/{fix1_sha}.diff":
+                diff_fetches.append(fix1_sha)
+                body = (
+                    "diff --git a/src/lib.rs b/src/lib.rs\n"
+                    "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"
+                    "diff --git a/Cargo.lock b/Cargo.lock\n"
+                    "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-v1\n+v2\n"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(body.encode())
+                return
+            if self.path == f"/api/v1/repos/pperanich/ferro/git/commits/{fix2_sha}.diff":
+                diff_fetches.append(fix2_sha)
+                body = (
+                    "diff --git a/tests/fix.rs b/tests/fix.rs\n"
+                    "--- /dev/null\n+++ b/tests/fix.rs\n@@ -0,0 +1 @@\n+fn test_fix() {}\n"
+                    + ("// pad\n" * 200)
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(body.encode())
+                return
+            self.send_response(404)
+            self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), CompareHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        env = {"HERMES_GITEA_URL": f"http://127.0.0.1:{port}", "HERMES_GITEA_TOKEN": "tok-123"}
+
+        # 1) Normal 2-commit fix range: chronological order, deduplicated files, Cargo.lock stripped.
+        res = compare_commits("pperanich/ferro", base_sha, fix2_sha, env=env)
+        assert res["ok"] is True
+        assert res["rebased_or_diverged"] is False
+        assert res["no_changes"] is False
+        assert [c["sha"] for c in res["commits"]] == [fix1_sha, fix2_sha]
+        assert diff_fetches == [fix1_sha, fix2_sha]
+        assert {f["filename"] for f in res["files"]} == {"src/lib.rs", "tests/fix.rs", "Cargo.lock"}
+        assert res["omitted_lockfiles"] == ["Cargo.lock"]
+        assert "Cargo.lock" not in res["diff"]
+        assert "+new" in res["diff"] and "+fn test_fix()" in res["diff"]
+        assert res["diff_truncated"] is False
+
+        # 2) Truncation honors max_diff_chars.
+        trunc = compare_commits("pperanich/ferro", base_sha, fix2_sha, max_diff_chars=1000, env=env)
+        assert trunc["ok"] is True and trunc["diff_truncated"] is True
+        assert "truncated at 1000 chars" in trunc["diff"]
+
+        # 3) Same SHA short-circuits with zero HTTP diff fetches.
+        before = len(diff_fetches)
+        same = compare_commits("pperanich/ferro", base_sha, base_sha[:12], env=env)
+        assert same["ok"] is True and same["no_changes"] is True and same["rebased_or_diverged"] is False
+        assert len(diff_fetches) == before
+
+        # 4) Rebased/force-pushed branch detected via parent-chain verification.
+        rebased = compare_commits("pperanich/ferro", base_sha, rebase_sha, env=env)
+        assert rebased["ok"] is True and rebased["rebased_or_diverged"] is True
+
+        # 5) Missing base commit (404) cleanly sets rebased_or_diverged=True.
+        missing = compare_commits("pperanich/ferro", "deadbeef1234", fix2_sha, env=env)
+        assert missing["ok"] is True and missing["rebased_or_diverged"] is True
+
+        # 6) Tool wrapper delegates cleanly for authorized profile.
+        wrapped = json.loads(
+            handle_gitea_compare_commits(
+                {"repo": "pperanich/ferro", "base_sha": base_sha, "head_sha": fix2_sha},
+                hermes_home=critic_home,
+                compare_fn=lambda r, b, h, max_diff_chars=32000: compare_commits(
+                    r, b, h, max_diff_chars=max_diff_chars, env=env
+                ),
+            )
+        )
+        assert wrapped["ok"] is True and wrapped["total_commits"] == 2
+    finally:
+        srv.shutdown()
+        srv.server_close()

@@ -23,7 +23,9 @@ config_schema:
 provides_tools:
   - gitea_inspect_pr
   - gitea_get_pr_file_diff
+  - gitea_compare_commits
   - gitea_get_file_at_ref
   - gitea_inspect_ci_jobs
   - gitea_queue_integration_merge
   - gitea_submit_pr_review
+  - kanban_attach_file

@@ -67,7 +67,39 @@ def test_gitea_ci_watch_bootstrap_quiet_and_delta(tmp_path: Path) -> None:
     out = ci.run_watch(["pperanich/dotfiles"], state_path, fetcher=lambda _r: updated)
     assert "run #11" in out
     assert "run #10" not in out
-    assert "PR #3" in out
+    # Routine open-PR updates are omitted unless explicitly enabled.
+    assert "PR #3" not in out
+
+    # Explicit opt-in still reports updated open PRs.
+    updated_pr_only: dict[str, Any] = {
+        "runs": updated["runs"],
+        "pulls": [
+            {
+                "number": 3,
+                "title": "Existing PR",
+                "updated_at": "2026-12-09T12:00:00Z",
+                "user": {"login": "hermes-bot"},
+                "html_url": "https://gitea.example/pulls/3",
+            }
+        ],
+    }
+    assert ci.run_watch(["pperanich/dotfiles"], state_path, fetcher=lambda _r: updated_pr_only) == ""
+    updated_pr_opt_in = {
+        "runs": updated["runs"],
+        "pulls": [
+            {
+                "number": 3,
+                "title": "Existing PR",
+                "updated_at": "2026-12-09T13:00:00Z",
+                "user": {"login": "hermes-bot"},
+                "html_url": "https://gitea.example/pulls/3",
+            }
+        ],
+    }
+    out_opt_in = ci.run_watch(
+        ["pperanich/dotfiles"], state_path, fetcher=lambda _r: updated_pr_opt_in, report_open_prs=True
+    )
+    assert "PR #3" in out_opt_in
 
 
 def test_gitea_ci_watch_surfaces_fetcher_error(tmp_path: Path) -> None:
@@ -1457,3 +1489,74 @@ def test_redteam_audit_watch_failed_create_does_not_advance_watermark(tmp_path: 
     assert "card create failed (db busy)" in out
     saved = json.loads(state_path.read_text(encoding="utf-8"))
     assert saved["repos"]["pperanich/feed-me"]["seen_pr_numbers"] == [1]
+
+
+def test_redteam_audit_watch_enriches_missing_loc_for_unseen_prs_only(tmp_path: Path) -> None:
+    from hermes_automation.jobs import redteam_audit_watch as redteam
+
+    class FakeClient:
+        def get_json(self, path: str, timeout: float = 15.0) -> Any:
+            if path.endswith("/pulls/2"):
+                return {"number": 2, "additions": 3800, "deletions": 1400}
+            return [
+                {
+                    "number": 1,
+                    "title": "Seen baseline PR",
+                    "merged": True,
+                    "merged_at": "2026-12-19T00:00:00Z",
+                },
+                {
+                    "number": 2,
+                    "title": "Big PR without list LOC",
+                    "merged": True,
+                    "merged_at": "2026-12-20T12:00:00Z",
+                    "merge_commit_sha": "abcdef1234567890",
+                },
+            ]
+
+    client = FakeClient()
+    fetched = redteam.fetch_merged_prs_since("pperanich/ferro", client=client)  # type: ignore[arg-type]
+    assert fetched[0]["loc_known"] is False
+    assert fetched[1]["loc_known"] is False
+    assert redteam.fetch_pr_loc("pperanich/ferro", 2, client=client) == (3800, 1400)  # type: ignore[arg-type]
+
+    state_path = tmp_path / "state" / "redteam-audit-watch.json"
+    loc_calls: list[tuple[str, int]] = []
+    kanban_calls: list[tuple[str, list[str]]] = []
+
+    def fake_loc(repo: str, num: int) -> tuple[int, int]:
+        loc_calls.append((repo, num))
+        return (3800, 1400) if num == 2 else (10, 5)
+
+    # Bootstrap records PR #1 without fetching per-PR LOC.
+    assert (
+        redteam.run_redteam_check(
+            repos=["pperanich/ferro"],
+            state_path=state_path,
+            state_root=tmp_path,
+            fetcher=lambda _r: [fetched[0]],
+            loc_fetcher=fake_loc,
+            board_repos={"pperanich/ferro": "ferro"},
+            kanban_runner=lambda b, a: kanban_calls.append((b, list(a))) or (True, "ok"),
+            now_ts=1766150000.0,
+        )
+        == ""
+    )
+    assert loc_calls == []
+
+    # Unseen PR #2 has loc_known=False -> enriches only PR #2 and triggers the 5000-LOC gate.
+    out = redteam.run_redteam_check(
+        repos=["pperanich/ferro"],
+        state_path=state_path,
+        state_root=tmp_path,
+        fetcher=lambda _r: fetched,
+        loc_fetcher=fake_loc,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=lambda b, a: kanban_calls.append((b, list(a))) or (True, "ok"),
+        now_ts=1766300000.0,
+    )
+    assert loc_calls == [("pperanich/ferro", 2)]
+    assert "5200 LOC" in out
+    assert len(kanban_calls) == 1
+    body = kanban_calls[0][1][kanban_calls[0][1].index("--body") + 1]
+    assert "+3800/-1400" in body

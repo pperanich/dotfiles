@@ -15,6 +15,7 @@ from .merge_runner import (
     DEFAULT_ALLOWED_BRANCHES,
     DEFAULT_MAX_DIFF_CHARS,
     DENIED_REPOS,
+    compare_commits,
     get_file_at_ref,
     get_pr_file_diff,
     inspect_ci_jobs,
@@ -36,7 +37,10 @@ INSPECT_PR_TOOL_SCHEMA: dict[str, Any] = {
     "parameters": {
         "type": "object",
         "properties": {
-            "repo": {"type": "string", "description": "Gitea repository in owner/name format (e.g. pperanich/ferro)."},
+            "repo": {
+                "type": "string",
+                "description": "Gitea repository in owner/name format (e.g. pperanich/ferro).",
+            },
             "pr_number": {"type": "integer", "minimum": 1, "description": "Pull request number on Gitea."},
             "max_diff_chars": {
                 "type": "integer",
@@ -61,7 +65,11 @@ PR_FILE_DIFF_TOOL_SCHEMA: dict[str, Any] = {
             "repo": {"type": "string", "description": "Gitea repository in owner/name format."},
             "pr_number": {"type": "integer", "minimum": 1, "description": "Pull request number."},
             "filename": {"type": "string", "description": "Exact relative file path inside the PR."},
-            "offset": {"type": "integer", "minimum": 0, "description": "Character offset into the file diff (default 0)."},
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Character offset into the file diff (default 0).",
+            },
             "limit": {
                 "type": "integer",
                 "minimum": 256,
@@ -70,6 +78,33 @@ PR_FILE_DIFF_TOOL_SCHEMA: dict[str, Any] = {
             },
         },
         "required": ["repo", "pr_number", "filename"],
+    },
+}
+
+COMPARE_COMMITS_TOOL_SCHEMA: dict[str, Any] = {
+    "name": "gitea_compare_commits",
+    "description": (
+        "Read-only incremental commit-range diff between base_sha and head_sha for follow-up critic reviews. "
+        "Returns ordered fix commits, deduplicated changed files, lockfile-filtered diff, and "
+        "rebased_or_diverged=true when the branch was force-pushed or rebased (fall back to gitea_inspect_pr)."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo": {
+                "type": "string",
+                "description": "Gitea repository in owner/name format (e.g. pperanich/ferro).",
+            },
+            "base_sha": {"type": "string", "description": "Previously reviewed 7-40 char commit SHA."},
+            "head_sha": {"type": "string", "description": "Current PR head 7-40 char commit SHA."},
+            "max_diff_chars": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 45000,
+                "description": "Optional diff character cap (default 32000).",
+            },
+        },
+        "required": ["repo", "base_sha", "head_sha"],
     },
 }
 
@@ -86,7 +121,11 @@ FILE_AT_REF_TOOL_SCHEMA: dict[str, Any] = {
             "ref": {"type": "string", "description": "Git branch, tag, or commit SHA."},
             "path": {"type": "string", "description": "Relative POSIX file path in the repository."},
             "start_line": {"type": "integer", "minimum": 1, "description": "1-based start line (default 1)."},
-            "end_line": {"type": "integer", "minimum": 1, "description": "1-based inclusive end line (default 200, max span 400)."},
+            "end_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based inclusive end line (default 200, max span 400).",
+            },
         },
         "required": ["repo", "ref", "path"],
     },
@@ -103,7 +142,10 @@ INSPECT_CI_JOBS_TOOL_SCHEMA: dict[str, Any] = {
         "properties": {
             "repo": {"type": "string", "description": "Gitea repository in owner/name format."},
             "run_id": {"type": "integer", "minimum": 1, "description": "Optional Actions workflow run ID."},
-            "head_sha": {"type": "string", "description": "Optional 7-40 char commit SHA to find matching runs."},
+            "head_sha": {
+                "type": "string",
+                "description": "Optional 7-40 char commit SHA to find matching runs.",
+            },
             "include_failed_log_tail": {
                 "type": "boolean",
                 "description": "Include redacted tail logs for up to 3 failed jobs (default false).",
@@ -130,7 +172,10 @@ MERGE_TOOL_SCHEMA: dict[str, Any] = {
     "parameters": {
         "type": "object",
         "properties": {
-            "repo": {"type": "string", "description": "Gitea repository in owner/name format (e.g. pperanich/ferro)."},
+            "repo": {
+                "type": "string",
+                "description": "Gitea repository in owner/name format (e.g. pperanich/ferro).",
+            },
             "pr_number": {"type": "integer", "minimum": 1, "description": "Pull request number on Gitea."},
             "head_sha": {"type": "string", "description": "Exact reviewed commit SHA of the PR head branch."},
             "title": {"type": "string", "description": "Optional Conventional Commit squash title."},
@@ -185,7 +230,9 @@ def _fleet_policy_settings(*, hermes_home: Path | None = None) -> dict[str, Any]
         return {}
     if not isinstance(data, dict):
         return {}
-    entries = ((data.get("plugins") or {}).get("entries") or {}) if isinstance(data.get("plugins"), dict) else {}
+    entries = (
+        ((data.get("plugins") or {}).get("entries") or {}) if isinstance(data.get("plugins"), dict) else {}
+    )
     fp_entry = entries.get("fleet-policy") if isinstance(entries, dict) else None
     settings = fp_entry.get("settings") if isinstance(fp_entry, dict) else None
     return settings if isinstance(settings, dict) else {}
@@ -261,12 +308,46 @@ def handle_gitea_get_pr_file_diff(
     raw_limit = params.get("limit")
     if raw_limit is None:
         limit = 16_000
-    elif isinstance(raw_limit, bool) or not isinstance(raw_limit, int) or raw_limit < 256 or raw_limit > 32_000:
+    elif (
+        isinstance(raw_limit, bool) or not isinstance(raw_limit, int) or raw_limit < 256 or raw_limit > 32_000
+    ):
         return json.dumps({"ok": False, "error": "limit must be an integer between 256 and 32000"})
     else:
         limit = raw_limit
 
     return json.dumps(file_diff_fn(repo, raw_pr, filename, offset=offset, limit=limit))
+
+
+def handle_gitea_compare_commits(
+    params: dict[str, Any],
+    *,
+    hermes_home: Path | None = None,
+    compare_fn: Callable[..., dict[str, Any]] = compare_commits,
+) -> str:
+    if not is_gitea_read_allowed_for_active_profile(hermes_home=hermes_home):
+        return json.dumps({"ok": False, "error": "Gitea read tools are disabled for this profile"})
+
+    repo = str(params.get("repo") or "").strip()
+    if not _REPO_RE.fullmatch(repo):
+        return json.dumps({"ok": False, "error": f"invalid repo {repo!r}; expected owner/name"})
+
+    base_sha = str(params.get("base_sha") or "").strip()
+    if not _SHA_RE.fullmatch(base_sha):
+        return json.dumps({"ok": False, "error": "base_sha must be a 7-40 character hex commit SHA"})
+
+    head_sha = str(params.get("head_sha") or "").strip()
+    if not _SHA_RE.fullmatch(head_sha):
+        return json.dumps({"ok": False, "error": "head_sha must be a 7-40 character hex commit SHA"})
+
+    raw_cap = params.get("max_diff_chars")
+    if raw_cap is None:
+        max_diff_chars = DEFAULT_MAX_DIFF_CHARS
+    elif isinstance(raw_cap, bool) or not isinstance(raw_cap, int) or raw_cap < 1000 or raw_cap > 45_000:
+        return json.dumps({"ok": False, "error": "max_diff_chars must be an integer between 1000 and 45000"})
+    else:
+        max_diff_chars = raw_cap
+
+    return json.dumps(compare_fn(repo, base_sha, head_sha, max_diff_chars=max_diff_chars))
 
 
 def handle_gitea_get_file_at_ref(

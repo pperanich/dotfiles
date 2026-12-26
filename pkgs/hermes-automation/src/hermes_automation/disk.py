@@ -14,6 +14,7 @@ KIB = 1024
 
 _IGNORED_MTIME_DIRS = frozenset({"node_modules", ".build", "DerivedData"})
 _ORIGIN_SLUG_RE = re.compile(r"(?:://[^/]+/|[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+_TASK_ID_RE = re.compile(r"(?:^|[^A-Za-z0-9])(t_[0-9a-f]{6,12})(?:[^A-Za-z0-9]|$)")
 
 
 def is_target_dir_name(name: str) -> bool:
@@ -22,12 +23,18 @@ def is_target_dir_name(name: str) -> bool:
 
 
 def target_dir_owner_stem(name: str) -> str:
-    """Strip `-probe-target` or `-target` suffixes to find a sibling worktree's owner name."""
-    for suffix in ("-probe-target", "-target"):
+    """Strip cache directory suffixes to find a sibling worktree's owner name."""
+    for suffix in ("-probe-target", "-target", "-derived-data", "-dd"):
         if name.endswith(suffix):
             stem = name[: -len(suffix)]
             return stem if stem else ""
     return ""
+
+
+def extract_task_id(name: str) -> str | None:
+    """Extract a Kanban task ID (`t_<hex>`) embedded in a directory name, or None."""
+    match = _TASK_ID_RE.search(name)
+    return match.group(1) if match else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +146,19 @@ def is_cargo_target_dir(target_dir: Path) -> bool:
         (target_dir / "CACHEDIR.TAG").is_file()
         or (target_dir / "debug").is_dir()
         or (target_dir / "release").is_dir()
+    )
+
+
+def is_xcode_derived_data_dir(path: Path) -> bool:
+    """Verify *path* looks like a regenerable Xcode DerivedData directory."""
+    if not path.is_dir() or path.is_symlink():
+        return False
+    return (
+        (path / "Build" / "Products").is_dir()
+        or (path / "Build" / "Intermediates.noindex").is_dir()
+        or (path / "ModuleCache.noindex").is_dir()
+        or (path / "Index.noindex").is_dir()
+        or ((path / "Build").is_dir() and (path / "info.plist").is_file())
     )
 
 

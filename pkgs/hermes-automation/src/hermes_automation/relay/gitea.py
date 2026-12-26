@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import urllib.error
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -26,6 +26,7 @@ DEFAULT_MAX_BODY_EXCERPT_CHARS = 400
 DEFAULT_MAX_BATCH_CHARS = 3500
 
 _IGNORED_EVENTS = frozenset({"push", "status", "create", "delete", "workflow_run", "workflow_job"})
+_IGNORED_COMMENT_SENDERS = frozenset({"hermes-bot"})
 _PR_KEPT_ACTIONS = frozenset({"opened", "reopened", "closed", "ready_for_review"})
 _ISSUE_KEPT_ACTIONS = frozenset({"opened", "reopened", "closed"})
 _COMMENT_EVENTS = frozenset({"issue_comment", "pull_request_comment"})
@@ -65,6 +66,7 @@ def filter_and_extract_gitea_event(
     payload: Mapping[str, Any],
     *,
     max_comment_chars: int = DEFAULT_MAX_COMMENT_CHARS,
+    ignored_comment_senders: Collection[str] = _IGNORED_COMMENT_SENDERS,
 ) -> dict[str, Any] | None:
     """Drop low-signal Gitea events and extract compact structured fields with comment body first."""
     ev = event_type.strip().lower()
@@ -86,6 +88,8 @@ def filter_and_extract_gitea_event(
 
     if ev in _COMMENT_EVENTS:
         if action not in {"created", ""}:
+            return None
+        if sender and sender.lower() in {s.lower() for s in ignored_comment_senders}:
             return None
         comment_obj = payload.get("comment") if isinstance(payload.get("comment"), Mapping) else {}
         raw_comment = str(comment_obj.get("body") or "")

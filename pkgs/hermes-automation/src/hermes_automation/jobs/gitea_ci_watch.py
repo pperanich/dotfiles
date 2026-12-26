@@ -899,6 +899,7 @@ def run_watch(
     fetcher: Callable[[str], dict[str, Any]] = fetch_repo,
     report_initial: bool = False,
     *,
+    report_open_prs: bool = False,
     state_root: Path | None = None,
     health_path: Path | None = None,
     pr_status_fetcher: Callable[[str, int], dict[str, Any]] = fetch_pr_status,
@@ -1000,7 +1001,12 @@ def run_watch(
 
     if first_run and not report_initial and not errors_by_repo and not reconcile_actions:
         return ""
-    return format_report(failures_by_repo, pulls_by_repo, errors_by_repo, reconcile_actions=reconcile_actions)
+    return format_report(
+        failures_by_repo,
+        pulls_by_repo if report_open_prs else {},
+        errors_by_repo,
+        reconcile_actions=reconcile_actions,
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1018,6 +1024,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         repos=repos,
         state_path=paths.state_file("gitea-ci-watch.json"),
         report_initial=env_flag("HERMES_CI_WATCH_REPORT_INITIAL"),
+        report_open_prs=env_flag("HERMES_CI_WATCH_REPORT_OPEN_PRS"),
         state_root=paths.state_root,
         health_path=paths.state_root / "state" / "gitea-main-health.json",
     )

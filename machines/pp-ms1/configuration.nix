@@ -289,6 +289,7 @@ in
       extraEnv = {
         HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/pages,pperanich/passage,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
         HERMES_WIKI_DIR = "${config.my.hermesCoordinator.stateDir}/wiki";
+        SCCACHE_CACHE_SIZE = "15G";
         REX_COCKPIT_HOSTS = builtins.toJSON [
           {
             id = "pp-ms1";
@@ -297,7 +298,9 @@ in
             default_cwd = "${config.my.hermesCoordinator.stateDir}/repos";
             worktree_root = "${config.my.hermesCoordinator.stateDir}/repos/.worktrees";
             enabled = true;
-            max_workers = 2;
+            max_workers = 4;
+            cargo_build_jobs = 2;
+            cargo_target_root = "${config.my.hermesCoordinator.stateDir}/.cache/cargo-targets";
           }
           {
             id = "pp-wsl1";
@@ -307,6 +310,8 @@ in
             worktree_root = "/home/hermes/repos/.worktrees";
             enabled = true;
             max_workers = 4;
+            cargo_build_jobs = 3;
+            cargo_target_root = "/home/hermes/.cache/cargo-targets";
           }
         ];
       };

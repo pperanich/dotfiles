@@ -275,6 +275,20 @@ let
     &&
       lib.assertMsg
         (
+          lib.hasInfix "deferred reload while" ms1Eval.config.system.activationScripts.postActivation.text
+          && lib.hasInfix ".reload-pending" ms1Eval.config.system.activationScripts.postActivation.text
+          && lib.hasInfix ".desired-rex-bin" ms1Eval.config.system.activationScripts.postActivation.text
+          && builtins.any (
+            p: (p.pname or p.name or "") == "rustup"
+          ) wslEval.config.my.hermesWorker.extraPackages
+          && builtins.any (
+            p: (p.pname or p.name or "") == "mise"
+          ) wslEval.config.my.hermesWorker.extraPackages
+        )
+        "pp-ms1 hermes-rex activation must defer reload while Rex sessions are active and pp-wsl1 hermesWorker must include rustup and mise"
+    &&
+      lib.assertMsg
+        (
           !(darwinEnabledEval.config.environment.etc ? "hermes/config.yaml")
           &&
             darwinEnabledEval.config.launchd.daemons.hermes-agent.serviceConfig.EnvironmentVariables.HERMES_MANAGED

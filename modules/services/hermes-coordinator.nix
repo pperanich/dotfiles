@@ -9,6 +9,37 @@ let
       m = builtins.match "v?([0-9]+\\.[0-9]+\\.[0-9]+.*)" ref;
     in
     if m != null then builtins.head m else "0.0.0";
+
+  # Hide [Cronjob "..."] inbound prompts in profile chat UIs while preserving LLM history.
+  withHiddenCronPrompts =
+    lib: prev:
+    let
+      patchFile = lib.my.relativeToRoot "patches/hermes-hide-cron-prompts.patch";
+    in
+    prev.pyproject-nix
+    // {
+      build = prev.pyproject-nix.build // {
+        packages = lib.mirrorFunctionArgs prev.pyproject-nix.build.packages (
+          args:
+          let
+            baseScope = prev.pyproject-nix.build.packages args;
+          in
+          baseScope
+          // {
+            overrideScope =
+              ext:
+              (baseScope.overrideScope ext).overrideScope (
+                _final: pyPrev:
+                lib.optionalAttrs (pyPrev ? hermes-agent) {
+                  hermes-agent = pyPrev.hermes-agent.overrideAttrs (old: {
+                    patches = (old.patches or [ ]) ++ [ patchFile ];
+                  });
+                }
+              );
+          }
+        );
+      };
+    };
 in
 {
   flake.modules = {
@@ -60,9 +91,10 @@ in
           {
             services.hermes-agent = {
               enable = true;
-              package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
+              package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override (prev: {
                 version = hermesVersion lib;
-              };
+                pyproject-nix = withHiddenCronPrompts lib prev;
+              });
               extraPackages = [ inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.rex ];
               workingDirectory = "${service.stateDir}/workspace";
               documents."AGENTS.md" = ''
@@ -143,6 +175,7 @@ in
         baseHermesPkg = inputs.hermes-agent.packages.${system}.default;
         hermesPkg = baseHermesPkg.override (prev: {
           version = hermesVersion lib;
+          pyproject-nix = withHiddenCronPrompts lib prev;
           extraPythonPackages = cfg.extraPythonPackages baseHermesPkg.passthru.python.pkgs;
           callPackage =
             fn: args:
@@ -202,6 +235,12 @@ in
           + lib.optionalString (cfg.extraPathDirs != [ ]) (":" + lib.concatStringsSep ":" cfg.extraPathDirs)
           + ":/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
+        # Hash-free PATH and env for long-lived Rex/Colima LaunchAgents so routine deploys do not bootout live workers.
+        stableRuntimePath =
+          lib.optionalString cfg.homeManager.enable "/etc/profiles/per-user/${cfg.user}/bin:"
+          + lib.optionalString (cfg.extraPathDirs != [ ]) (lib.concatStringsSep ":" cfg.extraPathDirs + ":")
+          + "/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
         forge = lib.my.forgeLogin {
           inherit config lib pkgs;
           module = "hermesCoordinator";
@@ -215,34 +254,35 @@ in
             null;
         teaConfigPath = config.sops.templates."hermes-tea-config.yml".path;
 
-        sharedEnv =
-          cfg.extraEnv
-          // {
-            HOME = cfg.stateDir;
-            USER = cfg.user;
-            LOGNAME = cfg.user;
-            HERMES_HOME = hermesHome;
-            PATH = runtimePath;
-            SHELL =
-              if cfg.homeManager.enable then "/run/current-system/sw/bin/zsh" else "${pkgs.bash}/bin/bash";
-          }
-          // lib.optionalAttrs (cfg.androidSdkDir != null) {
-            ANDROID_HOME = cfg.androidSdkDir;
-            ANDROID_SDK_ROOT = cfg.androidSdkDir;
-            ANDROID_USER_HOME = "${cfg.stateDir}/.android";
-          }
-          // lib.optionalAttrs cfg.colima.enable {
-            COLIMA_PROFILE = cfg.colima.profile;
-            DOCKER_HOST = "unix://${colimaSocket}";
-          }
-          // lib.optionalAttrs cfg.gitea.enable {
-            HERMES_GITEA_URL = cfg.gitea.baseUrl;
-            HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
-          }
-          // lib.optionalAttrs (giteaCriticTokenPath != null) {
-            HERMES_GITEA_CRITIC_TOKEN_FILE = giteaCriticTokenPath;
-          }
-          // lib.optionalAttrs cfg.github.enable githubEnvVars;
+        coreStableEnv = {
+          HOME = cfg.stateDir;
+          USER = cfg.user;
+          LOGNAME = cfg.user;
+          HERMES_HOME = hermesHome;
+          SHELL =
+            if cfg.homeManager.enable then "/run/current-system/sw/bin/zsh" else "${pkgs.bash}/bin/bash";
+        }
+        // lib.optionalAttrs (cfg.androidSdkDir != null) {
+          ANDROID_HOME = cfg.androidSdkDir;
+          ANDROID_SDK_ROOT = cfg.androidSdkDir;
+          ANDROID_USER_HOME = "${cfg.stateDir}/.android";
+        }
+        // lib.optionalAttrs cfg.colima.enable {
+          COLIMA_PROFILE = cfg.colima.profile;
+          DOCKER_HOST = "unix://${colimaSocket}";
+        }
+        // lib.optionalAttrs cfg.gitea.enable {
+          HERMES_GITEA_URL = cfg.gitea.baseUrl;
+          HERMES_GITEA_TOKEN_FILE = giteaTokenPath;
+        }
+        // lib.optionalAttrs (giteaCriticTokenPath != null) {
+          HERMES_GITEA_CRITIC_TOKEN_FILE = giteaCriticTokenPath;
+        }
+        // lib.optionalAttrs cfg.github.enable githubEnvVars;
+
+        sharedEnv = cfg.extraEnv // coreStableEnv // { PATH = runtimePath; };
+        stableAgentEnv =
+          if cfg.homeManager.enable then coreStableEnv // { PATH = stableRuntimePath; } else sharedEnv;
 
         managedPolicyAttrs = {
           auth.adopt_external_logins = false;
@@ -374,16 +414,36 @@ in
           PYEOF
         '';
 
+        rexBin =
+          if cfg.homeManager.enable then
+            "/etc/profiles/per-user/${cfg.user}/bin/rex"
+          else
+            "${rexPkg}/bin/rex";
+        tailscaleBin =
+          if cfg.homeManager.enable then
+            "/run/current-system/sw/bin/tailscale"
+          else
+            "${pkgs.tailscale}/bin/tailscale";
+        colimaBin =
+          if cfg.homeManager.enable then
+            "/etc/profiles/per-user/${cfg.user}/bin/colima"
+          else
+            "${pkgs.colima}/bin/colima";
+        rexStateDir = "${cfg.stateDir}/.local/state/rex";
+        rexReloadPendingFile = "${rexStateDir}/.reload-pending";
+        rexActiveBinFile = "${rexStateDir}/.active-rex-bin";
+        rexDesiredBinFile = "${rexStateDir}/.desired-rex-bin";
+
         hermesRexLaunch = pkgs.writeShellScript "hermes-rex-launch" (
           ''
             set -euo pipefail
           ''
           + lib.optionalString (cfg.rex.tailnetPort != null) ''
             [ -S /var/run/tailscaled.socket ] || exit 1
-            ${pkgs.tailscale}/bin/tailscale ip -4 >/dev/null 2>&1 || exit 1
+            ${lib.escapeShellArg tailscaleBin} ip -4 >/dev/null 2>&1 || exit 1
           ''
           + ''
-            exec ${rexPkg}/bin/rex ${lib.escapeShellArgs rexServerArgs}
+            exec ${lib.escapeShellArg rexBin} ${lib.escapeShellArgs rexServerArgs}
           ''
         );
 
@@ -418,7 +478,7 @@ in
         hermesColimaLaunch = pkgs.writeShellScript "hermes-colima-launch" ''
           set -euo pipefail
           [ -f ${lib.escapeShellArg "${colimaConfigDir}/colima.yaml"} ] || exit 1
-          exec ${pkgs.colima}/bin/colima start --profile ${lib.escapeShellArg cfg.colima.profile} --foreground --save-config=false --ssh-config=false
+          exec ${lib.escapeShellArg colimaBin} start --profile ${lib.escapeShellArg cfg.colima.profile} --foreground --save-config=false --ssh-config=false
         '';
 
         mkPlist = name: attrs: pkgs.writeText name (lib.generators.toPlist { escape = true; } attrs);
@@ -440,7 +500,7 @@ in
           ProcessType = "Interactive";
           StandardOutPath = "${logDir}/rex.stdout.log";
           StandardErrorPath = "${logDir}/rex.stderr.log";
-          EnvironmentVariables = sharedEnv;
+          EnvironmentVariables = stableAgentEnv;
         };
 
         lockAgentPlist = mkPlist "org.nixos.hermes-screen-lock.plist" {
@@ -462,7 +522,7 @@ in
           ThrottleInterval = 30;
           StandardOutPath = "${logDir}/colima.stdout.log";
           StandardErrorPath = "${logDir}/colima.stderr.log";
-          EnvironmentVariables = sharedEnv;
+          EnvironmentVariables = stableAgentEnv;
         };
 
         honchoEnvPath = config.sops.templates."hermes-honcho.env".path;
@@ -582,44 +642,142 @@ in
         envArgs = lib.concatLists (lib.mapAttrsToList (k: v: [ "${k}=${v}" ]) sharedEnv);
 
         hermesCtlExec = pkgs.writeShellScript "hermes-ctl-exec" ''
-          set -euo pipefail
-          if [ "$#" -eq 0 ]; then
-            echo "usage: hermes-ctl <gui-status | command [args...]>" >&2
-            exit 2
-          fi
-          if [ "$1" = "gui-status" ]; then
-            echo "UID ${toString cfg.uid} Aqua session:"
-            /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1 && echo "  gui/${toString cfg.uid}: active" || echo "  gui/${toString cfg.uid}: INACTIVE"
-            /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 && echo "  org.nixos.hermes-rex: loaded" || echo "  org.nixos.hermes-rex: NOT loaded"
-            /usr/bin/xcode-select -p 2>/dev/null | sed 's/^/  xcode-select: /' || echo "  xcode-select: unset"
-            ${lib.optionalString (cfg.androidSdkDir != null) ''
-              [ -d ${lib.escapeShellArg cfg.androidSdkDir} ] && echo "  ANDROID_HOME: ${cfg.androidSdkDir} (present)" || echo "  ANDROID_HOME: ${cfg.androidSdkDir} (missing)"
-            ''}
-            ${lib.optionalString cfg.colima.enable ''
-              /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-colima >/dev/null 2>&1 && echo "  org.nixos.hermes-colima: loaded" || echo "  org.nixos.hermes-colima: NOT loaded"
-              [ -S ${lib.escapeShellArg colimaSocket} ] && echo "  colima socket: ready" || echo "  colima socket: not listening"
-            ''}
-            ${lib.optionalString cfg.qmd.enable ''
-              /bin/launchctl print system/org.nixos.hermes-qmd >/dev/null 2>&1 && echo "  org.nixos.hermes-qmd: loaded" || echo "  org.nixos.hermes-qmd: NOT loaded"
-            ''}
-            exit 0
-          fi
-          ${lib.concatMapStringsSep "\n" (e: "export ${lib.escapeShellArg e}") envArgs}
-          ${lib.optionalString cfg.honcho.enable ''
-            if [ -r ${lib.escapeShellArg honchoEnvPath} ]; then
-              while IFS='=' read -r _k _v || [ -n "$_k" ]; do
-                case "$_k" in "" | \#*) continue ;; esac
-                export "$_k=$_v"
-              done < ${lib.escapeShellArg honchoEnvPath}
-              unset _k _v
-            fi
-          ''}
-          cd ${lib.escapeShellArg workspaceDir}
-          exec "$@"
+                    set -euo pipefail
+                    if [ "$#" -eq 0 ]; then
+                      echo "usage: hermes-ctl <gui-status | upgrade-status | drain-kanban | resume-kanban | rex-reload [--force] | command [args...]>" >&2
+                      exit 2
+                    fi
+                    if [ "$1" = "gui-status" ]; then
+                      echo "UID ${toString cfg.uid} Aqua session:"
+                      /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1 && echo "  gui/${toString cfg.uid}: active" || echo "  gui/${toString cfg.uid}: INACTIVE"
+                      /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 && echo "  org.nixos.hermes-rex: loaded" || echo "  org.nixos.hermes-rex: NOT loaded"
+                      [ -f ${lib.escapeShellArg rexReloadPendingFile} ] && echo "  org.nixos.hermes-rex: RELOAD PENDING (run 'sudo hermes-ctl rex-reload' once idle)" || true
+                      /usr/bin/xcode-select -p 2>/dev/null | sed 's/^/  xcode-select: /' || echo "  xcode-select: unset"
+                      ${lib.optionalString (cfg.androidSdkDir != null) ''
+                        [ -d ${lib.escapeShellArg cfg.androidSdkDir} ] && echo "  ANDROID_HOME: ${cfg.androidSdkDir} (present)" || echo "  ANDROID_HOME: ${cfg.androidSdkDir} (missing)"
+                      ''}
+                      ${lib.optionalString cfg.colima.enable ''
+                        /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-colima >/dev/null 2>&1 && echo "  org.nixos.hermes-colima: loaded" || echo "  org.nixos.hermes-colima: NOT loaded"
+                        [ -S ${lib.escapeShellArg colimaSocket} ] && echo "  colima socket: ready" || echo "  colima socket: not listening"
+                      ''}
+                      ${lib.optionalString cfg.qmd.enable ''
+                        /bin/launchctl print system/org.nixos.hermes-qmd >/dev/null 2>&1 && echo "  org.nixos.hermes-qmd: loaded" || echo "  org.nixos.hermes-qmd: NOT loaded"
+                      ''}
+                      exit 0
+                    fi
+                    if [ "$1" = "upgrade-status" ]; then
+                      rex_json=$(${lib.escapeShellArg rexBin} --autostart=false ls --json 2>/dev/null || echo '{"sessions":[]}')
+                      exec ${pkgs.python3}/bin/python3 - ${lib.escapeShellArg hermesHome} ${lib.escapeShellArg rexReloadPendingFile} "$rex_json" <<'PYEOF'
+          import json, pathlib, sqlite3, sys
+          home, pend, raw_rex = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+          try:
+              sessions = [s.get("label") or s.get("session_id") for s in json.loads(raw_rex).get("sessions") or [] if (s.get("label") or "") != "hermes-cli"]
+          except Exception:
+              sessions = ["<rex-ls-error>"]
+          running = []
+          dbs = [("default", home / "kanban.db")] + [(b.name, b / "kanban.db") for b in sorted((home / "kanban" / "boards").glob("*")) if b.is_dir()]
+          for board, db in dbs:
+              if not db.is_file():
+                  continue
+              try:
+                  conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
+                  for tid, title in conn.execute("SELECT id, title FROM tasks WHERE status = 'running'").fetchall():
+                      running.append(f"{board}/{tid}: {title[:60]}")
+                  conn.close()
+              except sqlite3.Error:
+                  pass
+          max_spawn = "?"
+          cfg = home / "config.yaml"
+          if cfg.is_file():
+              for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+                  if line.strip().startswith("max_spawn:"):
+                      max_spawn = line.split(":", 1)[1].strip()
+                      break
+          print(f"active_rex_workers={len(sessions)}" + (f" ({', '.join(sessions)})" if sessions else ""))
+          print(f"running_kanban_tasks={len(running)}")
+          for item in running:
+              print(f"  - {item}")
+          print(f"kanban_max_spawn={max_spawn}")
+          print(f"rex_reload_pending={'true' if pend.is_file() else 'false'}")
+          sys.exit(0 if (not sessions and not running) else 10)
+          PYEOF
+                    fi
+                    if [ "$1" = "drain-kanban" ] || [ "$1" = "resume-kanban" ]; then
+                      exec ${pkgs.python3}/bin/python3 - "$1" ${lib.escapeShellArg "${hermesHome}/config.yaml"} ${lib.escapeShellArg "${hermesHome}/.pre-drain-max-spawn"} <<'PYEOF'
+          import pathlib, re, sys
+          mode, cfg_p, stamp_p = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+          if not cfg_p.is_file():
+              print(f"missing {cfg_p}", file=sys.stderr); sys.exit(1)
+          txt = cfg_p.read_text(encoding="utf-8")
+          m = re.search(r"(?m)^(\s*max_spawn:\s*)(\d+)(\s*)$", txt)
+          if not m:
+              print("kanban.max_spawn not found in config.yaml", file=sys.stderr); sys.exit(1)
+          if mode == "drain-kanban":
+              cur = int(m.group(2))
+              if not stamp_p.is_file() and cur > 0:
+                  stamp_p.write_text(f"{cur}\n", encoding="utf-8")
+              new_txt = txt[:m.start()] + f"{m.group(1)}0{m.group(3)}" + txt[m.end():]
+              cfg_p.write_text(new_txt, encoding="utf-8")
+              print(f"drained kanban.max_spawn ({cur} -> 0)")
+          else:
+              if not stamp_p.is_file():
+                  print(f"no drain stamp; kanban.max_spawn remains {m.group(2)}")
+                  sys.exit(0)
+              prev = int(stamp_p.read_text(encoding="utf-8").strip())
+              new_txt = txt[:m.start()] + f"{m.group(1)}{prev}{m.group(3)}" + txt[m.end():]
+              cfg_p.write_text(new_txt, encoding="utf-8")
+              stamp_p.unlink(missing_ok=True)
+              print(f"restored kanban.max_spawn -> {prev}")
+          PYEOF
+                    fi
+                    ${lib.concatMapStringsSep "\n" (e: "export ${lib.escapeShellArg e}") envArgs}
+                    ${lib.optionalString cfg.honcho.enable ''
+                      if [ -r ${lib.escapeShellArg honchoEnvPath} ]; then
+                        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+                          case "$_k" in "" | \#*) continue ;; esac
+                          export "$_k=$_v"
+                        done < ${lib.escapeShellArg honchoEnvPath}
+                        unset _k _v
+                      fi
+                    ''}
+                    cd ${lib.escapeShellArg workspaceDir}
+                    exec "$@"
         '';
 
         hermesCtl = pkgs.writeShellScriptBin "hermes-ctl" ''
           set -euo pipefail
+          if [ "''${1:-}" = "rex-reload" ]; then
+            force=0
+            [ "''${2:-}" = "--force" ] && force=1
+            if [ "$(/usr/bin/id -u)" -ne 0 ]; then
+              echo "hermes-ctl rex-reload requires root to reload gui/${toString cfg.uid}/org.nixos.hermes-rex; run: sudo hermes-ctl rex-reload" >&2
+              exit 1
+            fi
+            if [ "$force" -ne 1 ]; then
+              active=$(/usr/bin/sudo -Hu ${lib.escapeShellArg cfg.user} ${lib.escapeShellArg rexBin} --autostart=false ls --json 2>/dev/null \
+                | ${pkgs.jq}/bin/jq '[.sessions[]? | select((.label // "") != "hermes-cli")] | length' 2>/dev/null || echo "-1")
+              if [ "$active" != "0" ]; then
+                echo "hermes-rex: refusing reload while $active active Rex worker session(s) exist (pass --force to override)." >&2
+                exit 1
+              fi
+            fi
+            dst=${lib.escapeShellArg "${launchAgentsDir}/org.nixos.hermes-rex.plist"}
+            if /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1; then
+              /bin/launchctl bootout gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 || true
+              for _ in $(/usr/bin/seq 1 40); do
+                /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 || break
+                /bin/sleep 0.5
+              done
+            fi
+            /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst"
+            if [ -f ${lib.escapeShellArg rexDesiredBinFile} ]; then
+              /bin/cp ${lib.escapeShellArg rexDesiredBinFile} ${lib.escapeShellArg rexActiveBinFile}
+              /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg rexActiveBinFile}
+            fi
+            /bin/rm -f ${lib.escapeShellArg rexReloadPendingFile}
+            echo "hermes-rex: reloaded gui/${toString cfg.uid}/org.nixos.hermes-rex"
+            exit 0
+          fi
           if [ "$(/usr/bin/id -u)" -eq ${toString cfg.uid} ]; then
             exec ${hermesCtlExec} "$@"
           fi
@@ -669,7 +827,7 @@ in
           fi
         '';
 
-        installAndReloadAgent = label: srcPlist: reload: ''
+        installAndReloadAgent = label: srcPlist: reload: deferWhenRexBusy: ''
           dst=${lib.escapeShellArg "${launchAgentsDir}/${label}.plist"}
           changed=0
           if [ ! -f "$dst" ] || ! /usr/bin/cmp -s ${srcPlist} "$dst"; then
@@ -677,27 +835,63 @@ in
               ${srcPlist} "$dst"
             changed=1
           fi
+          ${lib.optionalString deferWhenRexBusy ''
+            desired_rex=${lib.escapeShellArg "${rexPkg}/bin/rex"}
+            printf '%s\n' "$desired_rex" > ${lib.escapeShellArg rexDesiredBinFile}
+            /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg rexDesiredBinFile}
+            active_rex=$(/bin/cat ${lib.escapeShellArg rexActiveBinFile} 2>/dev/null || true)
+            if [ -n "$active_rex" ] && [ "$active_rex" != "$desired_rex" ]; then
+              changed=1
+            fi
+          ''}
           ${lib.optionalString reload ''
             if /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1; then
-              if [ "$changed" -eq 1 ] || ! /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1; then
-                if /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1; then
-                  /bin/launchctl bootout gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || true
-                  for _ in $(/usr/bin/seq 1 40); do
-                    /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || break
+              loaded=0
+              /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1 && loaded=1 || true
+              if [ "$changed" -eq 1 ] || [ "$loaded" -eq 0 ]; then
+                defer_reload=0
+                ${lib.optionalString deferWhenRexBusy ''
+                  if [ "$loaded" -eq 1 ]; then
+                    active_sessions=$(/usr/bin/sudo -Hu ${lib.escapeShellArg cfg.user} ${lib.escapeShellArg rexBin} --autostart=false ls --json 2>/dev/null \
+                      | ${pkgs.jq}/bin/jq '[.sessions[]? | select((.label // "") != "hermes-cli")] | length' 2>/dev/null || echo "-1")
+                    if [ "$active_sessions" != "0" ]; then
+                      defer_reload=1
+                      /usr/bin/touch ${lib.escapeShellArg rexReloadPendingFile}
+                      /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg rexReloadPendingFile}
+                      echo "hermes-rex: updated plist/binary on disk; deferred reload while $active_sessions active Rex session(s) are running (run 'sudo hermes-ctl rex-reload' once idle)." >&2
+                    fi
+                  fi
+                ''}
+                if [ "$defer_reload" -eq 0 ]; then
+                  if [ "$loaded" -eq 1 ]; then
+                    /bin/launchctl bootout gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || true
+                    for _ in $(/usr/bin/seq 1 40); do
+                      /bin/launchctl print gui/${toString cfg.uid}/${label} >/dev/null 2>&1 || break
+                      /bin/sleep 0.5
+                    done
+                  fi
+                  bootstrapped=0
+                  for _ in $(/usr/bin/seq 1 10); do
+                    if /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst" >/dev/null 2>&1; then
+                      bootstrapped=1
+                      break
+                    fi
                     /bin/sleep 0.5
                   done
-                fi
-                bootstrapped=0
-                for _ in $(/usr/bin/seq 1 10); do
-                  if /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst" >/dev/null 2>&1; then
-                    bootstrapped=1
-                    break
+                  if [ "$bootstrapped" -ne 1 ]; then
+                    /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst"
                   fi
-                  /bin/sleep 0.5
-                done
-                if [ "$bootstrapped" -ne 1 ]; then
-                  /bin/launchctl bootstrap gui/${toString cfg.uid} "$dst"
+                  ${lib.optionalString deferWhenRexBusy ''
+                    printf '%s\n' "$desired_rex" > ${lib.escapeShellArg rexActiveBinFile}
+                    /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg rexActiveBinFile}
+                    /bin/rm -f ${lib.escapeShellArg rexReloadPendingFile}
+                  ''}
                 fi
+              elif [ ! -f ${lib.escapeShellArg rexActiveBinFile} ]; then
+                ${lib.optionalString deferWhenRexBusy ''
+                  printf '%s\n' "$desired_rex" > ${lib.escapeShellArg rexActiveBinFile}
+                  /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg rexActiveBinFile}
+                ''}
               fi
             fi
           ''}
@@ -1351,12 +1545,14 @@ in
                 true;
 
               system.activationScripts.postActivation.text = lib.mkAfter (
-                lib.optionalString cfg.rex.enable (installAndReloadAgent "org.nixos.hermes-rex" rexAgentPlist true)
+                lib.optionalString cfg.rex.enable (
+                  installAndReloadAgent "org.nixos.hermes-rex" rexAgentPlist true true
+                )
                 + lib.optionalString cfg.autoLockConsole (
-                  installAndReloadAgent "org.nixos.hermes-screen-lock" lockAgentPlist false
+                  installAndReloadAgent "org.nixos.hermes-screen-lock" lockAgentPlist false false
                 )
                 + lib.optionalString cfg.colima.enable (
-                  installAndReloadAgent "org.nixos.hermes-colima" colimaAgentPlist true
+                  installAndReloadAgent "org.nixos.hermes-colima" colimaAgentPlist true false
                 )
               );
             })

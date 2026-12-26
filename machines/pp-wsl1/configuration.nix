@@ -65,6 +65,17 @@ in
     wslConfinement = true;
     gitUserName = "Preston Peranich";
     gitUserEmail = "pperanich@gmail.com";
+    extraPackages = with pkgs; [
+      rustup
+      mise
+      uv
+      pnpm_10
+      pkg-config
+      gcc
+    ];
+    extraEnv = {
+      CARGO_BUILD_JOBS = "3";
+    };
     gitea = {
       enable = true;
       tokenSecret = "hermes/gitea-token";

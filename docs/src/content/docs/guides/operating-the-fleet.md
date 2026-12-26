@@ -21,7 +21,7 @@ bin/build-report.sh --local   # skip ssh-ng store queries
 
 # Dry-run or deploy remote hosts (remote build + automatic rollback)
 deploy --dry-activate --hostname pp-router1.pp-ts .#pp-router1
-deploy .#pp-ms1                                   # targets pp-ms1.pp-ts (Darwin; run `brew upgrade` manually)
+bin/deploy-pp-ms1.sh                              # drains running Kanban turns, deploys pp-ms1, preserves live Rex workers
 deploy .#pp-wsl1                                  # targets pp-wsl1.pp-ts
 deploy --hostname pp-nas1.pp-ts .#pp-nas1
 deploy --hostname pp-router1.pp-ts .#pp-router1
@@ -32,9 +32,9 @@ nh darwin switch . -H pp-ml1
 
 Always pass `--hostname <host>.pp-ts` for `pp-nas1` and `pp-router1`: Nix-launched `ssh` on macOS cannot resolve `.home.arpa` even when interactive shells can.
 
-On `pp-ms1`, stick to `deploy .#pp-ms1` once bootstrapped rather than interleaving `nh darwin switch`: `deploy-rs` rollbacks expect the previous generation in `/nix/var/nix/profiles/system` to contain its `deploy-rs-activate` wrapper. Homebrew `onActivation.{autoUpdate,upgrade}` is off on `pp-ms1` so deploys stay fast and non-interactive (new formulae/casks still install; run `brew upgrade` manually when desired).
+On `pp-ms1`, stick to `bin/deploy-pp-ms1.sh` (which wraps `deploy .#pp-ms1`) once bootstrapped rather than interleaving `nh darwin switch`: `deploy-rs` rollbacks expect the previous generation in `/nix/var/nix/profiles/system` to contain its `deploy-rs-activate` wrapper. Homebrew `onActivation.{autoUpdate,upgrade}` is off on `pp-ms1` so deploys stay fast and non-interactive (new formulae/casks still install; run `brew upgrade` manually when desired).
 
-Before running `deploy .#pp-ms1`, check that no Hermes Kanban cards are actively `running` (or temporarily set `kanban.max_spawn: 0` in `~hermes/.hermes/config.yaml`, let in-flight cards finish, then restore `max_spawn: 2` after deploy): activating `pp-ms1` reloads `ai.hermes.gateway`, which interrupts running Kanban orchestrators (`exit 130`) even though Rex worker panes survive and can trip `failure_limit = 2`.
+`org.nixos.hermes-rex` and `org.nixos.hermes-colima` use hash-free LaunchAgent plists, and `org.nixos.hermes-rex` defers reloads whenever active Rex worker sessions are running (`hermes-ctl upgrade-status` shows live worker/Kanban state and whether `sudo hermes-ctl rex-reload` is pending once idle). `bin/deploy-pp-ms1.sh` automatically pauses `kanban.max_spawn`, waits for in-flight Kanban runs to finish (pass `--now` to skip waiting), deploys `pp-ms1`, and restores `kanban.max_spawn` on exit so `ai.hermes.gateway` restarts do not interrupt running Kanban orchestrators.
 
 :::note[Admin Mac Capabilities (`pp-ml1` vs `pp-ms1`)]
 

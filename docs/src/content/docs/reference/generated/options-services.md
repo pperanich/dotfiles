@@ -2866,13 +2866,13 @@ High-water mark in GiB for runner actcache LRU pruning.
 Remove runner Xcode DerivedData directories untouched for this many days.
 
 - **Type**: `positive integer, meaning >0`
-- **Default**: `14`
+- **Default**: `2`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
 #### `my.giteaRunner.cachePrune.enable`
 
-Weekly prune of actcache, stale Xcode DerivedData, and unavailable simulators.
+Daily prune of actcache, stale Xcode DerivedData, and unavailable simulators.
 
 - **Type**: `boolean`
 - **Default**: `true`
@@ -4212,6 +4212,15 @@ Extra environment variables exported into each worker account's shell profile.
 
 - **Type**: `attribute set of string`
 - **Default**: `{ }`
+- **Platform**: NixOS
+- **Declared in**: `modules/services/hermes-worker.nix`
+
+#### `my.hermesWorker.extraPackages`
+
+Extra Nix packages installed on PATH for each worker account.
+
+- **Type**: `list of package`
+- **Default**: `[ ]`
 - **Platform**: NixOS
 - **Declared in**: `modules/services/hermes-worker.nix`
 

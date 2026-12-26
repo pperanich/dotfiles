@@ -97,6 +97,8 @@ class AutomationCatalog:
                 errors.append(f"job {job.profile}/{job.name}: deliver is empty")
             if job.no_agent and not job.script:
                 errors.append(f"job {job.profile}/{job.name}: no_agent=true requires script")
+            if job.no_agent and any(p.strip().lower() == "inbox" for p in job.deliver.split(",")):
+                errors.append(f"job {job.profile}/{job.name}: no_agent=true cannot use deliver='inbox'")
             if job.monitor_script and job.no_agent:
                 errors.append(
                     f"job {job.profile}/{job.name}: monitor_script cannot be combined with no_agent"

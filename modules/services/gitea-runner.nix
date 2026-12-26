@@ -491,7 +491,10 @@ _: {
 
         dd=${lib.escapeShellArg "${cfg.stateDir}/Library/Developer/Xcode/DerivedData"}
         if [ -d "$dd" ] && ! /usr/bin/pgrep -u ${lib.escapeShellArg cfg.user} -x xcodebuild >/dev/null 2>&1; then
-          ${pkgs.findutils}/bin/find "$dd" -mindepth 1 -maxdepth 1 -type d -mtime +${toString cfg.cachePrune.derivedDataMaxAgeDays} -exec /bin/rm -rf -- {} +
+          ${pkgs.findutils}/bin/find "$dd" -mindepth 1 -maxdepth 1 -type d \
+            ! -name '*.noindex' ! -name 'SDKExplicitPrecompiledModules' \
+            -mmin +$((${toString cfg.cachePrune.derivedDataMaxAgeDays} * 1440)) \
+            -exec /bin/rm -rf -- {} +
         fi
 
         if [ -x /usr/bin/xcrun ]; then
@@ -618,7 +621,7 @@ _: {
           enable = lib.mkOption {
             type = lib.types.bool;
             default = true;
-            description = "Weekly prune of actcache, stale Xcode DerivedData, and unavailable simulators.";
+            description = "Daily prune of actcache, stale Xcode DerivedData, and unavailable simulators.";
           };
 
           actcacheMaxSizeGiB = lib.mkOption {
@@ -629,7 +632,7 @@ _: {
 
           derivedDataMaxAgeDays = lib.mkOption {
             type = lib.types.ints.positive;
-            default = 14;
+            default = 2;
             description = "Remove runner Xcode DerivedData directories untouched for this many days.";
           };
         };
@@ -800,7 +803,6 @@ _: {
                 RunAtLoad = false;
                 StartCalendarInterval = [
                   {
-                    Weekday = 0;
                     Hour = 4;
                     Minute = 30;
                   }

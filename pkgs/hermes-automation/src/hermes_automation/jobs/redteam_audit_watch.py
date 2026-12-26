@@ -177,6 +177,15 @@ def build_review_card_body(
     return "\n".join(lines) + "\n"
 
 
+def fetch_pr_loc(repo: str, pr_number: int, client: GiteaClient | None = None) -> tuple[int, int]:
+    """Fetch additions and deletions from Gitea's single-PR endpoint (list omits them)."""
+    api = client or GiteaClient.from_env()
+    pr = api.get_json(f"/api/v1/repos/{repo}/pulls/{pr_number}", timeout=15.0)
+    if not isinstance(pr, dict):
+        return 0, 0
+    return int(pr.get("additions") or 0), int(pr.get("deletions") or 0)
+
+
 def fetch_merged_prs_since(repo: str, client: GiteaClient | None = None) -> list[dict[str, Any]]:
     """Fetch recently closed PRs for *repo* and return merged entries with LOC, labels, and SHAs."""
     api = client or GiteaClient.from_env()
@@ -198,6 +207,7 @@ def fetch_merged_prs_since(repo: str, client: GiteaClient | None = None) -> list
                 "merged_at": merged_ts,
                 "additions": int(pr.get("additions") or 0),
                 "deletions": int(pr.get("deletions") or 0),
+                "loc_known": ("additions" in pr or "deletions" in pr),
                 "html_url": str(pr.get("html_url") or ""),
                 "labels": _extract_label_names(pr.get("labels")),
                 "merge_commit_sha": str(pr.get("merge_commit_sha") or "").strip(),
@@ -217,6 +227,7 @@ def run_redteam_check(
     auto_open: bool = True,
     dry_run: bool = False,
     fetcher: Callable[[str], list[dict[str, Any]]] = fetch_merged_prs_since,
+    loc_fetcher: Callable[[str, int], tuple[int, int]] | None = None,
     board_repos: Mapping[str, str] | None = None,
     kanban_runner: Callable[[str, Sequence[str]], tuple[bool, str]] | None = None,
     open_review_checker: Callable[[str, str], str | bool | None] | None = None,
@@ -254,6 +265,12 @@ def run_redteam_check(
         else (_default_open_checker if state_root is not None else None)
     )
 
+    effective_loc_fetcher = (
+        loc_fetcher
+        if loc_fetcher is not None
+        else (fetch_pr_loc if fetcher is fetch_merged_prs_since else None)
+    )
+
     notices: list[str] = []
     errors: list[str] = []
 
@@ -276,7 +293,7 @@ def run_redteam_check(
         prev = prev_repos[repo]
         seen = {int(n) for n in (prev.get("seen_pr_numbers") or []) if str(n).isdigit()}
         last_ts = float(prev.get("last_audit_ts") or 0.0)
-        new_prs = [
+        raw_new_prs = [
             p
             for p in prs
             if isinstance(p, Mapping)
@@ -285,6 +302,21 @@ def run_redteam_check(
             and (last_ts == 0.0 or float(p.get("merged_at") or 0.0) >= last_ts)
             and not is_arch_review_pr(p)
         ]
+        new_prs: list[dict[str, Any]] = []
+        for p in raw_new_prs:
+            enriched = dict(p)
+            needs_loc = enriched.get("loc_known") is False or (
+                "additions" not in enriched and "deletions" not in enriched
+            )
+            if needs_loc and effective_loc_fetcher is not None:
+                try:
+                    adds, dels = effective_loc_fetcher(repo, int(enriched["number"]))
+                    enriched["additions"] = adds
+                    enriched["deletions"] = dels
+                    enriched["loc_known"] = True
+                except Exception:
+                    pass
+            new_prs.append(enriched)
         pr_count = len(new_prs)
         changed_loc = sum(int(p.get("additions") or 0) + int(p.get("deletions") or 0) for p in new_prs)
         if pr_count < pr_threshold and changed_loc < loc_threshold:

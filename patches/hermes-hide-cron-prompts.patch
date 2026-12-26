@@ -1,0 +1,58 @@
+diff --git a/gateway/platforms/api_server.py b/gateway/platforms/api_server.py
+--- a/gateway/platforms/api_server.py
++++ b/gateway/platforms/api_server.py
+@@ -318,6 +318,10 @@
+         return {k: v for k, v in message.items() if k in {
+             "id", "session_id", "role", "timestamp", "display_kind", "platform_message_id",
+         }} | {"content": ""}
++    if message.get("role") == "user" and str(message.get("content") or "").lstrip().startswith('[Cronjob "'):
++        return {k: v for k, v in message.items() if k in {
++            "id", "session_id", "role", "timestamp", "platform_message_id",
++        }} | {"content": "", "display_kind": "hidden"}
+     projected = project_compaction_message_for_display(message)
+     if projected is None:
+         projected = {k: v for k, v in message.items() if k not in _COMPACTION_INTERNAL_FIELDS}
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -585,10 +585,13 @@
+         from gateway.session_queued_controls import queued_controls
+         # The automation descriptor ``session_automation.admission_display`` reads its card from.
+         automation = bool(payload.get('local_automation_v1') or (payload.get('native_text_v1') or {}).get('automation'))
++        display_kind = (payload.get('display_v1') or {}).get('kind')
++        if str(text or '').lstrip().startswith('[Cronjob "'):
++            display_kind = 'hidden'
+         return PendingAdmission(**vars(self._receipt(row)), input_id=row['request_id'], text=text,
+                                 controls=queued_controls(self, row), steering=row['outcome'] == STEERING,
+                                 client=(payload.get('surface_v1') or {}).get('client'), automation=automation,
+-                                display_kind=(payload.get('display_v1') or {}).get('kind'),
++                                display_kind=display_kind,
+                                 detached_hold=row.get('detached_hold'))
+ 
+     def _publish_pending(self, ref):
+diff --git a/tui_gateway/session_history.py b/tui_gateway/session_history.py
+--- a/tui_gateway/session_history.py
++++ b/tui_gateway/session_history.py
+@@ -292,7 +292,7 @@
+     It also removes the stored marker from the payload the desktop reconciles against, so it can no longer
+     shift user-message ordinals and duplicate the optimistic prompt (#67603).
+     """
+-    return role == "user" and text.lstrip().startswith("[System:")
++    return role == "user" and text.lstrip().startswith(("[System:", '[Cronjob "'))
+ 
+ 
+ def _skill_scaffold_projection(content_text: str) -> str:
+@@ -464,9 +464,12 @@
+     display_metadata: dict | None = None,
+ ) -> None:
+     now = time.time()
++    user_text = _inflight_text(text)
++    if _is_display_hidden_marker("user", user_text):
++        display_kind = "hidden"
+     turn = {
+         "assistant": "", "started_at": now, "streaming": True, "updated_at": now,
+-        "user": _inflight_text(text),
++        "user": user_text,
+     }
+     if display_kind:
+         turn["display_kind"] = display_kind

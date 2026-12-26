@@ -1004,3 +1004,295 @@ def test_inspect_local_host_disk_pressure_shortens_target_cutoff(
     assert any(c["worktree"] == "idle-wt" for c in rep["cleaned_targets"])
     assert not (wt_idle / "target").exists()
     assert (wt_idle / "keep.rs").is_file()
+
+
+def test_clean_external_cache_dirs_reclaims_worktree_caches_and_custom_dd_with_guards(
+    tmp_path: Path,
+) -> None:
+    now = 2_000_000_000.0
+    three_hours_ago = now - 3 * 3600.0
+    two_days_ago = now - 48 * 3600.0
+
+    cache_root = tmp_path / ".cache"
+    lib_caches = tmp_path / "Library" / "Caches"
+    tmp_dir = tmp_path / "tmp"
+
+    # External worktree caches: stale triage target + dd removed; active task kept.
+    ext_tgt = cache_root / "ferro-worktrees" / "t_22a0af5f-target"
+    (ext_tgt / "debug").mkdir(parents=True)
+    ext_dd = cache_root / "ferro-worktrees" / "t_22a0af5f-dd"
+    (ext_dd / "Build" / "Products").mkdir(parents=True)
+    ext_active = cache_root / "ferro-worktrees" / "t_7fbaf072-target"
+    (ext_active / "debug").mkdir(parents=True)
+    for p in (ext_tgt, ext_tgt / "debug", ext_dd, ext_dd / "Build", ext_active, ext_active / "debug"):
+        os.utime(p, (two_days_ago, two_days_ago))
+
+    # Custom DerivedData: done task cleaned at 3h, nested ~/.cache/ferro/derived-data cleaned at 48h,
+    # active task kept, non-DerivedData dir in /tmp kept, unscoped dd kept when xcodebuild is active.
+    done_dd = lib_caches / "ferro-derived-data-t_0332983e"
+    (done_dd / "ModuleCache.noindex").mkdir(parents=True)
+    os.utime(done_dd / "ModuleCache.noindex", (three_hours_ago, three_hours_ago))
+    os.utime(done_dd, (three_hours_ago, three_hours_ago))
+
+    active_dd = tmp_dir / "ferro-dd-t_c4404f37"
+    (active_dd / "Build" / "Products").mkdir(parents=True)
+    os.utime(active_dd / "Build", (two_days_ago, two_days_ago))
+    os.utime(active_dd, (two_days_ago, two_days_ago))
+
+    nested_dd = cache_root / "ferro" / "derived-data"
+    (nested_dd / "Build" / "Intermediates.noindex").mkdir(parents=True)
+    os.utime(nested_dd / "Build", (two_days_ago, two_days_ago))
+    os.utime(nested_dd, (two_days_ago, two_days_ago))
+
+    not_dd = tmp_dir / "ferro-derived-data-notes"
+    not_dd.mkdir(parents=True)
+    (not_dd / "readme.txt").write_text("keep", encoding="utf-8")
+    os.utime(not_dd / "readme.txt", (two_days_ago, two_days_ago))
+    os.utime(not_dd, (two_days_ago, two_days_ago))
+
+    # With xcodebuild running: unscoped nested_dd is preserved; scoped done/stale caches are cleaned.
+    targets, dds = disk_watch.clean_external_cache_dirs(
+        cache_root=cache_root,
+        library_caches_dir=lib_caches,
+        temp_dirs=(tmp_dir,),
+        auto_clean_days=1.0,
+        min_prune_hours=2.0,
+        active_rex_blob="session t_7fbaf072",
+        active_ps_blob="xcodebuild -derivedDataPath /tmp/ferro-dd-t_c4404f37",
+        task_statuses={("ferro", "t_0332983e"): "done", ("ferro", "t_22a0af5f"): "triage"},
+        now_ts=now,
+    )
+    assert [t["worktree"] for t in targets] == ["ferro-worktrees/t_22a0af5f-target"]
+    assert {d["name"] for d in dds} == {"ferro-worktrees/t_22a0af5f-dd", "ferro-derived-data-t_0332983e"}
+    assert not ext_tgt.exists()
+    assert not ext_dd.exists()
+    assert not done_dd.exists()
+    assert ext_active.is_dir()
+    assert active_dd.is_dir()
+    assert nested_dd.is_dir()
+    assert not_dd.is_dir()
+
+    # Once xcodebuild is idle, unscoped stale nested_dd is reclaimed while protected running card stays intact.
+    targets2, dds2 = disk_watch.clean_external_cache_dirs(
+        cache_root=cache_root,
+        library_caches_dir=lib_caches,
+        temp_dirs=(tmp_dir,),
+        auto_clean_days=1.0,
+        min_prune_hours=2.0,
+        active_rex_blob="session t_7fbaf072",
+        active_ps_blob="",
+        task_statuses={("ferro", "t_0332983e"): "done", ("ferro", "t_c4404f37"): "running"},
+        now_ts=now,
+    )
+    assert targets2 == []
+    assert [d["name"] for d in dds2] == ["ferro/derived-data"]
+    assert not nested_dd.exists()
+    assert active_dd.is_dir()
+    assert not_dd.is_dir()
+
+
+def test_review_and_scheduled_cards_keep_warm_targets_under_pressure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 2_000_000_000.0
+    twelve_hours_ago = now - 12 * 3600.0
+
+    # Set up Kanban board DB with active review, scheduled, and done cards.
+    board_dir = tmp_path / "kanban" / "boards" / "ferro"
+    ws_root = board_dir / "workspaces"
+    ws_root.mkdir(parents=True)
+    conn = sqlite3.connect(board_dir / "kanban.db")
+    try:
+        conn.execute(
+            "CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, body TEXT, result TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("t_rev11111", "Review card", "review", "critic", "wt: ferro-feat-ref", ""),
+                ("t_sch22222", "Scheduled card", "scheduled", "ferro", "", ""),
+                ("t_don33333", "Done card", "done", "ferro", "", ""),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Kanban workspaces for review, scheduled, and done cards.
+    for tid in ("t_rev11111", "t_sch22222", "t_don33333"):
+        ws = ws_root / tid
+        (ws / "target" / "debug").mkdir(parents=True)
+        (ws / "src.rs").write_text("fn main() {}", encoding="utf-8")
+        os.utime(ws / "src.rs", (twelve_hours_ago, twelve_hours_ago))
+        os.utime(ws, (twelve_hours_ago, twelve_hours_ago))
+
+    # Worktrees directory: one named by task ID, one referenced in card body, one unreferenced idle.
+    wt_root = tmp_path / ".worktrees"
+    for name in ("t_rev11111", "ferro-feat-ref", "ferro-untracked"):
+        wt = wt_root / name
+        (wt / "target" / "debug").mkdir(parents=True)
+        (wt / "src.rs").write_text("fn main() {}", encoding="utf-8")
+        os.utime(wt / "src.rs", (twelve_hours_ago, twelve_hours_ago))
+        os.utime(wt, (twelve_hours_ago, twelve_hours_ago))
+
+    monkeypatch.setattr(disk_watch, "active_sessions_blob", lambda _srv: "")
+    monkeypatch.setattr(disk_watch, "_active_processes_blob", lambda: "")
+    monkeypatch.setattr(
+        disk_watch,
+        "disk_usage_snapshot",
+        lambda _p: DiskUsageSnapshot(used_pct=78.0, used_gib=700.0, avail_gib=200.0, total_gib=900.0),
+    )
+
+    rep = disk_watch.inspect_local_host(
+        "pp-ms1",
+        tmp_path,
+        wt_root,
+        {},
+        state_root=tmp_path,
+        auto_clean_days=1.0,
+        prune_merged_hours=2.0,
+        pressure_clean_pct=75.0,
+        pressure_clean_hours=4.0,
+        emergency_clean_pct=90.0,
+        shutdown_simulators=False,
+        now_ts=now,
+        fetch_origin=False,
+    )
+    # Protected review/scheduled cards keep warm targets at 78% disk; unreferenced/done cards clean up.
+    assert (ws_root / "t_rev11111" / "target").is_dir()
+    assert (ws_root / "t_sch22222" / "target").is_dir()
+    assert not (ws_root / "t_don33333").exists()
+    assert (wt_root / "t_rev11111" / "target").is_dir()
+    assert (wt_root / "ferro-feat-ref" / "target").is_dir()
+    assert not (wt_root / "ferro-untracked" / "target").exists()
+    assert any(c["worktree"] == "ferro-untracked" for c in rep["cleaned_targets"])
+
+    # At emergency 92% disk usage, even protected inactive review targets can be reclaimed.
+    monkeypatch.setattr(
+        disk_watch,
+        "disk_usage_snapshot",
+        lambda _p: DiskUsageSnapshot(used_pct=92.0, used_gib=828.0, avail_gib=72.0, total_gib=900.0),
+    )
+    disk_watch.inspect_local_host(
+        "pp-ms1",
+        tmp_path,
+        wt_root,
+        {},
+        state_root=tmp_path,
+        auto_clean_days=1.0,
+        prune_merged_hours=2.0,
+        pressure_clean_pct=75.0,
+        pressure_clean_hours=4.0,
+        emergency_clean_pct=90.0,
+        shutdown_simulators=False,
+        now_ts=now,
+        fetch_origin=False,
+    )
+    assert not (ws_root / "t_rev11111" / "target").exists()
+    assert not (wt_root / "t_rev11111" / "target").exists()
+
+
+def test_clean_orphaned_cache_worktree_dirs_and_shutdown_idle_simulators(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    old = now - 5 * 3600.0
+
+    cache_dir = tmp_path / ".cache"
+    ferro_wt_cache = cache_dir / "ferro-worktrees"
+    orphan_entry = ferro_wt_cache / "t_22a0af5f-target"
+    done_entry = ferro_wt_cache / "t_deadbeef-dd"
+    review_entry = ferro_wt_cache / "t_aaaa1111-target"
+    non_task_entry = ferro_wt_cache / "shared-baseline"
+    for p in (orphan_entry, done_entry, review_entry, non_task_entry):
+        p.mkdir(parents=True)
+        (p / "blob").write_bytes(b"x" * 1024)
+        os.utime(p / "blob", (old, old))
+        os.utime(p, (old, old))
+
+    task_statuses = {
+        ("ferro", "t_deadbeef"): "done",
+        ("ferro", "t_aaaa1111"): "review",
+    }
+    cleaned = disk_watch.clean_orphaned_cache_worktree_dirs(
+        cache_dir,
+        active_rex_blob="",
+        active_ps_blob="",
+        min_prune_hours=2.0,
+        now_ts=now,
+        task_statuses=task_statuses,
+    )
+    cleaned_names = {c["entry"] for c in cleaned}
+    assert cleaned_names == {"t_22a0af5f-target", "t_deadbeef-dd"}
+    assert not orphan_entry.exists()
+    assert not done_entry.exists()
+    assert review_entry.is_dir()
+    assert non_task_entry.is_dir()
+
+    # Idle simulator shutdown skips when xcodebuild/simctl is running or on Linux, and shuts down when idle.
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if "list" in cmd:
+            payload = {
+                "devices": {
+                    "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+                        {"udid": "UUID-1", "name": "iPhone 18 Pro", "state": "Booted"},
+                        {"udid": "UUID-2", "name": "iPhone 17", "state": "Shutdown"},
+                    ]
+                }
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    assert (
+        disk_watch.shutdown_idle_simulators("xcodebuild -scheme Ferro", platform="darwin", runner=fake_run)
+        == []
+    )
+    assert disk_watch.shutdown_idle_simulators("", platform="linux", runner=fake_run) == []
+    assert calls == []
+
+    stopped = disk_watch.shutdown_idle_simulators("zsh\npython3", platform="darwin", runner=fake_run)
+    assert stopped == [
+        {
+            "udid": "UUID-1",
+            "name": "iPhone 18 Pro",
+            "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+        }
+    ]
+    assert calls == [
+        ["xcrun", "simctl", "list", "devices", "booted", "-j"],
+        ["xcrun", "simctl", "shutdown", "UUID-1"],
+    ]
+
+    # Verify evaluate_and_format surfaces cache worktree cleanup and simulator shutdown without em dashes.
+    out = disk_watch.evaluate_and_format(
+        [
+            {
+                "host": "pp-ms1",
+                "used_pct": 60.0,
+                "used_gib": 540.0,
+                "avail_gib": 360.0,
+                "total_gib": 900.0,
+                "worktrees_gib": 10.0,
+                "kanban_workspaces_gib": 2.0,
+                "cleaned_targets": [],
+                "cleaned_cache_worktrees": [
+                    {
+                        "cache_group": "ferro-worktrees",
+                        "entry": "t_22a0af5f-target",
+                        "reclaimed_gib": 29.0,
+                        "reason": "orphaned-card",
+                    }
+                ],
+                "cleaned_derived_data": [],
+                "shutdown_simulators": stopped,
+                "pruned_worktrees": [],
+                "pruned_kanban_workspaces": [],
+            }
+        ],
+        tmp_path / "disk-state.json",
+    )
+    assert "(CLEANED)" in out
+    assert "ferro-worktrees/t_22a0af5f-target" in out
+    assert "iPhone 18 Pro" in out
+    assert "\u2014" not in out

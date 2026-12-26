@@ -549,6 +549,20 @@ def test_gitea_bridge_filters_preserves_comment_coalesces_and_spaces_bursts(tmp_
             )
             == 200
         )
+        # Self-echo comments from hermes-bot are ignored without queueing.
+        assert (
+            _post(
+                "issue_comment",
+                {
+                    "action": "created",
+                    "repository": {"full_name": "pperanich/feed-me"},
+                    "sender": {"login": "hermes-bot"},
+                    "issue": {"number": 106, "title": "Big PR"},
+                    "comment": {"id": 430, "body": "Bot self-echo"},
+                },
+            )
+            == 200
+        )
 
         # Burst of 4 events including huge 10KB PR body + short comment + duplicate comment.
         huge_body = "Long PR description. " * 500

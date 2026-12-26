@@ -103,7 +103,16 @@ def test_disk_helpers(tmp_path: Path) -> None:
     assert disk.is_target_dir_name("src") is False
     assert disk.target_dir_owner_stem("feed-me-crux-http-0-20-1-probe-target") == "feed-me-crux-http-0-20-1"
     assert disk.target_dir_owner_stem("feed-me-watchdog-target") == "feed-me-watchdog"
+    assert disk.target_dir_owner_stem("t_22a0af5f-dd") == "t_22a0af5f"
+    assert disk.target_dir_owner_stem("ferro-derived-data") == "ferro"
     assert disk.target_dir_owner_stem("target") == ""
+    assert disk.extract_task_id("t_22a0af5f-target") == "t_22a0af5f"
+    assert disk.extract_task_id("ferro-derived-data-t_0332983e-macos") == "t_0332983e"
+    assert disk.extract_task_id("ferro-derived-data") is None
+    dd = tmp_path / "custom-dd"
+    (dd / "Build" / "Products").mkdir(parents=True)
+    assert disk.is_xcode_derived_data_dir(dd) is True
+    assert disk.is_xcode_derived_data_dir(wt) is False
     # target/ mtime is ignored when computing worktree activity.
     assert disk.worktree_latest_mtime(wt) == pytest.approx(old, abs=1.0)
 

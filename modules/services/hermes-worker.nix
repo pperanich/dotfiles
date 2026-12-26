@@ -92,6 +92,12 @@
           description = "Extra environment variables exported into each worker account's shell profile.";
         };
 
+        extraPackages = mkOption {
+          type = types.listOf types.package;
+          default = [ ];
+          description = "Extra Nix packages installed on PATH for each worker account.";
+        };
+
         inherit (forge.options) gitea github;
 
         wikiSync = {
@@ -179,11 +185,14 @@
                 lib.optionals cfg.gitea.enable [ "hermes-gitea" ]
                 ++ lib.optionals cfg.github.enable [ "hermes-github" ];
               packages =
-                lib.optionals (!cfg.homeManager.enable) [
-                  inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex
-                  pkgs.git
-                  pkgs.ripgrep
-                ]
+                lib.optionals (!cfg.homeManager.enable) (
+                  [
+                    inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex
+                    pkgs.git
+                    pkgs.ripgrep
+                  ]
+                  ++ cfg.extraPackages
+                )
                 ++ lib.optional cfg.gitea.enable pkgs.tea
                 ++ lib.optional (cfg.github.enable && !cfg.homeManager.enable) githubGhWrapper;
             });
@@ -232,7 +241,7 @@
                     )
                   ];
                   # Escape workerEnv explicitly so quoted or JSON values stay valid in hm-session-vars.sh.
-                  home.packages = lib.optional cfg.github.enable githubGhWrapper;
+                  home.packages = cfg.extraPackages ++ lib.optional cfg.github.enable githubGhWrapper;
                   home.sessionVariablesExtra = lib.concatStrings (
                     lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") (workerEnvFor user)
                   );

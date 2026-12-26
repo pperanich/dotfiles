@@ -12,14 +12,21 @@ if __package__:
         handle_kanban_attach_file,
         is_kanban_attach_allowed,
     )
-    from .fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
+    from .fleet_policy.loader import (
+        MAX_SECTION_CHARS,
+        render_common_section,
+        render_role_section,
+        resolve_policies_dir,
+    )
     from .fleet_policy.merge_tool import (
+        COMPARE_COMMITS_TOOL_SCHEMA,
         FILE_AT_REF_TOOL_SCHEMA,
         INSPECT_CI_JOBS_TOOL_SCHEMA,
         INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
         PR_FILE_DIFF_TOOL_SCHEMA,
         SUBMIT_REVIEW_TOOL_SCHEMA,
+        handle_gitea_compare_commits,
         handle_gitea_get_file_at_ref,
         handle_gitea_get_pr_file_diff,
         handle_gitea_inspect_ci_jobs,
@@ -35,14 +42,21 @@ else:
         handle_kanban_attach_file,
         is_kanban_attach_allowed,
     )
-    from fleet_policy.loader import MAX_SECTION_CHARS, render_common_section, render_role_section, resolve_policies_dir
+    from fleet_policy.loader import (
+        MAX_SECTION_CHARS,
+        render_common_section,
+        render_role_section,
+        resolve_policies_dir,
+    )
     from fleet_policy.merge_tool import (
+        COMPARE_COMMITS_TOOL_SCHEMA,
         FILE_AT_REF_TOOL_SCHEMA,
         INSPECT_CI_JOBS_TOOL_SCHEMA,
         INSPECT_PR_TOOL_SCHEMA,
         MERGE_TOOL_SCHEMA,
         PR_FILE_DIFF_TOOL_SCHEMA,
         SUBMIT_REVIEW_TOOL_SCHEMA,
+        handle_gitea_compare_commits,
         handle_gitea_get_file_at_ref,
         handle_gitea_get_pr_file_diff,
         handle_gitea_inspect_ci_jobs,
@@ -96,6 +110,13 @@ def register(ctx: Any) -> None:
         toolset="fleet_gitea_read",
         schema=PR_FILE_DIFF_TOOL_SCHEMA,
         handler=lambda params, **_: handle_gitea_get_pr_file_diff(params),
+        check_fn=is_gitea_read_allowed_for_active_profile,
+    )
+    ctx.register_tool(
+        name="gitea_compare_commits",
+        toolset="fleet_gitea_read",
+        schema=COMPARE_COMMITS_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_gitea_compare_commits(params),
         check_fn=is_gitea_read_allowed_for_active_profile,
     )
     ctx.register_tool(

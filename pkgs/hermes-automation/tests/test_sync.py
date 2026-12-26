@@ -26,6 +26,7 @@ def test_packaged_catalog_loads_and_validates() -> None:
     assert by_key[("ops", "redteam-audit-watch")].no_agent is True
     assert by_key[("ops", "redteam-audit-watch")].script == "redteam-audit-watch.py"
     assert by_key[("ops", "redteam-audit-watch")].schedule == "15 */6 * * *"
+    assert by_key[("ops", "redteam-audit-watch")].deliver == "local"
     assert "heartbeat=true" in by_key[("feedme", "glitchtip-triage")].prompt
     assert "heartbeat=true" in by_key[("personal", "paperless-action-digest")].prompt
     assert "boot_verify" in by_key[("ops", "backup-audit-triage")].prompt
@@ -33,9 +34,16 @@ def test_packaged_catalog_loads_and_validates() -> None:
     assert "session_search" in by_key[("gardener", "wiki-garden")].prompt
     assert by_key[("personal", "gmail-hermes-triage")].reasoning_effort == "low"
     assert by_key[("personal", "gmail-hermes-triage")].schedule == "0 7-22 * * *"
+    assert by_key[("personal", "gmail-hermes-triage")].enabled is False
+    assert by_key[("personal", "gmail-hermes-triage")].paused_reason is not None
     assert by_key[("personal", "dot-proactive-scan")].schedule == "15 9,14,19 * * *"
     assert by_key[("personal", "dot-proactive-scan")].script == "dot-context.py"
     assert by_key[("personal", "dot-proactive-scan")].reasoning_effort == "medium"
+    assert "pperanich+hermes@gmail.com" in by_key[("personal", "dot-proactive-scan")].prompt
+    assert "pperanich+hermes@gmail.com" in by_key[("personal", "morning-briefing")].prompt
+    for job in catalog.jobs:
+        if not job.no_agent:
+            assert job.deliver == "inbox", f"{job.profile}/{job.name} should deliver to inbox"
     expected_market = {
         "ferro": "0 9 * * 2",
         "feedme": "0 9 * * 3",
@@ -45,7 +53,8 @@ def test_packaged_catalog_loads_and_validates() -> None:
     for proj, sched in expected_market.items():
         job = by_key[(proj, f"market-research-{proj}")]
         assert job.schedule == sched
-        assert job.deliver == f"bot-chat:{proj}"
+        assert job.deliver == "inbox"
+        assert job.workdir == "/Users/hermes/wiki"
         assert job.script == "market-research-context.py"
         assert job.continuity is True
         assert f"/Users/hermes/wiki/market/{proj}/" in job.prompt
@@ -74,6 +83,18 @@ def test_catalog_validation_rejects_broken_references() -> None:
     """
     with pytest.raises(cat_mod.CatalogValidationError, match="no_agent=true requires script"):
         cat_mod.parse_catalog_toml(bad_toml)
+
+    bad_no_agent_inbox = """
+    [[jobs]]
+    profile = "ops"
+    name = "bad-inbox"
+    schedule = "*/5 * * * *"
+    deliver = "inbox"
+    script = "gitea-ci-watch.py"
+    no_agent = true
+    """
+    with pytest.raises(cat_mod.CatalogValidationError, match="no_agent=true cannot use deliver='inbox'"):
+        cat_mod.parse_catalog_toml(bad_no_agent_inbox)
 
     bad_hook = """
     [[jobs]]

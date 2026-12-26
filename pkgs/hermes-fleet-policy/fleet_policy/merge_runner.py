@@ -17,6 +17,7 @@ from typing import Any
 DENIED_REPOS = frozenset({"pperanich/dotfiles"})
 DEFAULT_ALLOWED_BRANCHES: tuple[str, ...] = ("main",)
 DEFAULT_MAX_DIFF_CHARS = 32_000
+DEFAULT_MAX_COMPARE_COMMITS = 15
 _FAILED_CI_STATES = frozenset({"failure", "error"})
 _SKIPPED_OR_FAILED = frozenset({"skipped", "failure", "error"})
 LOCKFILE_BASENAMES = frozenset(
@@ -236,7 +237,9 @@ def _load_token(env: Mapping[str, str]) -> str:
     return env.get("HERMES_GITEA_TOKEN", "").strip()
 
 
-def _headers(token: str, *, accept: str = "application/json", content_type: str | None = None) -> dict[str, str]:
+def _headers(
+    token: str, *, accept: str = "application/json", content_type: str | None = None
+) -> dict[str, str]:
     headers = {
         "Authorization": f"token {token}",
         "Accept": accept,
@@ -246,7 +249,9 @@ def _headers(token: str, *, accept: str = "application/json", content_type: str 
     return headers
 
 
-def _get_json(url: str, token: str, ctx: ssl.SSLContext, *, timeout: int = 20, max_bytes: int = 262_144) -> Any:
+def _get_json(
+    url: str, token: str, ctx: ssl.SSLContext, *, timeout: int = 20, max_bytes: int = 262_144
+) -> Any:
     req = urllib.request.Request(url, headers=_headers(token))
     with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
         return json.loads(resp.read(max_bytes).decode("utf-8", errors="replace"))
@@ -484,6 +489,247 @@ def get_pr_file_diff(
         "next_offset": end_pos if truncated else None,
         "truncated": truncated,
         "patch": patch_slice,
+    }
+
+
+def _commit_parent_shas(entry: Mapping[str, Any]) -> list[str]:
+    parents = entry.get("parents")
+    if not isinstance(parents, list):
+        return []
+    out: list[str] = []
+    for item in parents:
+        if isinstance(item, dict):
+            sha = str(item.get("sha") or "").strip()
+            if sha:
+                out.append(sha)
+    return out
+
+
+def compare_commits(
+    repo: str,
+    base_sha: str,
+    head_sha: str,
+    *,
+    max_diff_chars: int = DEFAULT_MAX_DIFF_CHARS,
+    max_commits: int = DEFAULT_MAX_COMPARE_COMMITS,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Fetch an incremental commit-range diff between base_sha and head_sha for follow-up reviews."""
+    source = os.environ if env is None else env
+    base_url = source.get("HERMES_GITEA_URL", "").strip().rstrip("/")
+    token = _load_token(source)
+    if not base_url or not token:
+        return {
+            "ok": False,
+            "status": "error",
+            "error": "HERMES_GITEA_URL or HERMES_GITEA_TOKEN_FILE/HERMES_GITEA_TOKEN missing",
+        }
+    clean_base = str(base_sha or "").strip()
+    clean_head = str(head_sha or "").strip()
+    if not _SHA_PREFIX_RE.fullmatch(clean_base) or not _SHA_PREFIX_RE.fullmatch(clean_head):
+        return {
+            "ok": False,
+            "status": "rejected",
+            "error": "base_sha and head_sha must be 7-40 char hex commit SHAs",
+        }
+    safe_max_chars = max(1000, min(45_000, int(max_diff_chars)))
+    safe_max_commits = max(1, min(30, int(max_commits)))
+
+    if _sha_matches(clean_head, clean_base) or _sha_matches(clean_base, clean_head):
+        return {
+            "ok": True,
+            "repo": repo,
+            "base_sha": clean_base,
+            "head_sha": clean_head,
+            "no_changes": True,
+            "rebased_or_diverged": False,
+            "total_commits": 0,
+            "commits": [],
+            "files": [],
+            "omitted_lockfiles": [],
+            "diff": "",
+            "diff_truncated": False,
+            "commits_truncated": False,
+        }
+
+    ctx = ssl.create_default_context()
+    q_base = urllib.parse.quote(clean_base, safe="")
+    q_head = urllib.parse.quote(clean_head, safe="")
+    cmp_url = f"{base_url}/api/v1/repos/{repo}/compare/{q_base}...{q_head}"
+    try:
+        cmp_data = _get_json(cmp_url, token, ctx, max_bytes=524_288)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
+        if int(exc.code) == 404:
+            return {
+                "ok": True,
+                "repo": repo,
+                "base_sha": clean_base,
+                "head_sha": clean_head,
+                "no_changes": False,
+                "rebased_or_diverged": True,
+                "reason": "compare returned 404 (force-pushed, rebased, or missing base commit); fall back to gitea_inspect_pr",
+                "total_commits": 0,
+                "commits": [],
+                "files": [],
+                "omitted_lockfiles": [],
+                "diff": "",
+                "diff_truncated": False,
+                "commits_truncated": False,
+            }
+        return {
+            "ok": False,
+            "status": "rejected",
+            "http_status": int(exc.code),
+            "repo": repo,
+            "base_sha": clean_base,
+            "head_sha": clean_head,
+            "error": f"compare lookup failed: {_sanitize_error(err_body, token) or f'HTTP {exc.code}'}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "base_sha": clean_base,
+            "head_sha": clean_head,
+            "error": f"compare lookup failed: {_sanitize_error(str(exc), token)}",
+        }
+
+    if not isinstance(cmp_data, dict):
+        return {
+            "ok": False,
+            "status": "error",
+            "repo": repo,
+            "base_sha": clean_base,
+            "head_sha": clean_head,
+            "error": "compare lookup returned unexpected payload",
+        }
+
+    raw_commits = [c for c in (cmp_data.get("commits") or []) if isinstance(c, dict) and c.get("sha")]
+    total_commits = int(cmp_data.get("total_commits") or len(raw_commits))
+    if total_commits == 0 or not raw_commits:
+        return {
+            "ok": True,
+            "repo": repo,
+            "base_sha": clean_base,
+            "head_sha": clean_head,
+            "no_changes": False,
+            "rebased_or_diverged": True,
+            "reason": "compare returned 0 commits between distinct SHAs (base is not an ancestor of head); fall back to gitea_inspect_pr",
+            "total_commits": 0,
+            "commits": [],
+            "files": [],
+            "omitted_lockfiles": [],
+            "diff": "",
+            "diff_truncated": False,
+            "commits_truncated": False,
+        }
+
+    # Three-dot compare still returns commits after a rebase; verify base_sha is directly in the parent chain.
+    if len(raw_commits) >= total_commits:
+        has_base_parent = any(
+            _sha_matches(parent_sha, clean_base)
+            for entry in raw_commits
+            for parent_sha in _commit_parent_shas(entry)
+        )
+        if not has_base_parent:
+            return {
+                "ok": True,
+                "repo": repo,
+                "base_sha": clean_base,
+                "head_sha": clean_head,
+                "no_changes": False,
+                "rebased_or_diverged": True,
+                "reason": "base_sha is not a parent of the compared commit chain (branch rebased or force-pushed); fall back to gitea_inspect_pr",
+                "total_commits": total_commits,
+                "commits": [],
+                "files": [],
+                "omitted_lockfiles": [],
+                "diff": "",
+                "diff_truncated": False,
+                "commits_truncated": False,
+            }
+
+    # Normalize newest-first API responses into chronological order (oldest fix commit first).
+    ordered = list(raw_commits)
+    if len(ordered) > 1 and _sha_matches(str(ordered[0].get("sha") or ""), clean_head):
+        ordered.reverse()
+
+    commits_out: list[dict[str, Any]] = []
+    files_by_name: dict[str, dict[str, Any]] = {}
+    for entry in ordered:
+        c_sha = str(entry.get("sha") or "").strip()
+        commit_obj = entry.get("commit") if isinstance(entry.get("commit"), dict) else {}
+        msg = str(commit_obj.get("message") or "").strip()
+        subject = msg.splitlines()[0][:160] if msg else ""
+        c_files = entry.get("files") if isinstance(entry.get("files"), list) else []
+        for fentry in c_files:
+            if isinstance(fentry, dict) and fentry.get("filename"):
+                fname = str(fentry["filename"])
+                files_by_name[fname] = {
+                    "filename": fname,
+                    "status": fentry.get("status"),
+                }
+        commits_out.append(
+            {
+                "sha": c_sha,
+                "subject": subject,
+                "stats": entry.get("stats") if isinstance(entry.get("stats"), dict) else None,
+            }
+        )
+
+    commits_truncated = len(commits_out) > safe_max_commits
+    selected_commits = commits_out[:safe_max_commits]
+
+    diff_parts: list[str] = []
+    omitted_lockfiles: list[str] = []
+    seen_omitted: set[str] = set()
+    used_chars = 0
+    diff_truncated = False
+
+    for cinfo in selected_commits:
+        c_sha = cinfo["sha"]
+        try:
+            raw_cdiff = _get_text(
+                f"{base_url}/api/v1/repos/{repo}/git/commits/{urllib.parse.quote(c_sha, safe='')}.diff",
+                token,
+                ctx,
+                max_bytes=max(safe_max_chars * 4, 262_144),
+            )
+        except Exception:
+            continue
+        filtered_cdiff, c_omitted = filter_lockfile_diffs(raw_cdiff)
+        for lf in c_omitted:
+            if lf not in seen_omitted:
+                seen_omitted.add(lf)
+                omitted_lockfiles.append(lf)
+        block = f"# commit {c_sha[:12]}: {cinfo['subject']}\n{filtered_cdiff.strip()}\n"
+        if used_chars + len(block) > safe_max_chars:
+            rem = safe_max_chars - used_chars
+            if rem > 0:
+                diff_parts.append(block[:rem])
+            diff_parts.append(f"\n... [diff truncated at {safe_max_chars} chars]")
+            diff_truncated = True
+            break
+        diff_parts.append(block)
+        used_chars += len(block)
+
+    return {
+        "ok": True,
+        "repo": repo,
+        "base_sha": clean_base,
+        "head_sha": clean_head,
+        "no_changes": False,
+        "rebased_or_diverged": False,
+        "total_commits": total_commits,
+        "commits": selected_commits,
+        "commits_truncated": commits_truncated,
+        "files": list(files_by_name.values()),
+        "files_total": len(files_by_name),
+        "omitted_lockfiles": omitted_lockfiles,
+        "diff": "\n".join(part.rstrip("\n") for part in diff_parts if part),
+        "diff_truncated": diff_truncated,
     }
 
 
@@ -876,7 +1122,12 @@ def run_merge(
             "status_counts": status_counts,
             "error": f"PR #{pr_number} commit status is {ci_state!r}; fix CI before queuing merge",
         }
-    if statuses and status_counts["success"] == 0 and status_counts["pending"] == 0 and status_counts["skipped"] > 0:
+    if (
+        statuses
+        and status_counts["success"] == 0
+        and status_counts["pending"] == 0
+        and status_counts["skipped"] > 0
+    ):
         return {
             "ok": False,
             "status": "rejected",

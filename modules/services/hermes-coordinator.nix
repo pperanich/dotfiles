@@ -171,7 +171,7 @@ in
         inherit (lib) mkOption types;
         inherit (pkgs.stdenv.hostPlatform) system;
 
-        # Upstream v1.0.8 pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
+        # Upstream pins a Linux pnpm-deps FOD hash; bump on hermes-agent upgrades.
         baseHermesPkg = inputs.hermes-agent.packages.${system}.default;
         hermesPkg = baseHermesPkg.override (prev: {
           version = hermesVersion lib;
@@ -433,6 +433,10 @@ in
         rexReloadPendingFile = "${rexStateDir}/.reload-pending";
         rexActiveBinFile = "${rexStateDir}/.active-rex-bin";
         rexDesiredBinFile = "${rexStateDir}/.desired-rex-bin";
+        gatewayActiveHashFile = "${hermesHome}/.gateway-active-hash";
+        gatewayDesiredHashFile = "${hermesHome}/.gateway-desired-hash";
+        gatewayReloadPendingFile = "${hermesHome}/.gateway-reload-pending";
+        drainReloadBin = lib.getExe pkgs.hermes-drain-reload;
 
         hermesRexLaunch = pkgs.writeShellScript "hermes-rex-launch" (
           ''
@@ -443,6 +447,10 @@ in
             ${lib.escapeShellArg tailscaleBin} ip -4 >/dev/null 2>&1 || exit 1
           ''
           + ''
+            if _rex_real=$(${pkgs.coreutils}/bin/realpath ${lib.escapeShellArg rexBin} 2>/dev/null); then
+              printf '%s\n' "$_rex_real" > ${lib.escapeShellArg rexActiveBinFile}.tmp.$$
+              /bin/mv -f ${lib.escapeShellArg rexActiveBinFile}.tmp.$$ ${lib.escapeShellArg rexActiveBinFile}
+            fi
             exec ${lib.escapeShellArg rexBin} ${lib.escapeShellArgs rexServerArgs}
           ''
         );
@@ -492,7 +500,7 @@ in
         rexAgentPlist = mkPlist "org.nixos.hermes-rex.plist" {
           Label = "org.nixos.hermes-rex";
           LimitLoadToSessionType = "Aqua";
-          ProgramArguments = wait4pathArgs hermesRexLaunch;
+          ProgramArguments = wait4pathArgs "/etc/hermes/launch-rex";
           WorkingDirectory = reposDir;
           RunAtLoad = true;
           KeepAlive = true;
@@ -515,7 +523,7 @@ in
         colimaAgentPlist = mkPlist "org.nixos.hermes-colima.plist" {
           Label = "org.nixos.hermes-colima";
           LimitLoadToSessionType = "Aqua";
-          ProgramArguments = wait4pathArgs hermesColimaLaunch;
+          ProgramArguments = wait4pathArgs "/etc/hermes/launch-colima";
           WorkingDirectory = cfg.stateDir;
           RunAtLoad = true;
           KeepAlive.SuccessfulExit = false;
@@ -611,13 +619,16 @@ in
           + forge.gitConfig
         );
 
-        # Embeds config/AGENTS store paths so nix-darwin reloads launchd on config changes.
+        envArgs = lib.concatLists (lib.mapAttrsToList (k: v: [ "${k}=${v}" ]) sharedEnv);
+
+        # Referenced through /etc/hermes/launch-gateway so ai.hermes.gateway.plist stays hash-free.
         hermesLaunch = pkgs.writeShellScript "hermes-coordinator-launch" (
           ''
             set -euo pipefail
             # config=${
               if cfg.writableConfig then managedPolicyConfig else hermesConfig
             } agents=${agentsMd} gitconfig=${gitConfig} plugins=${lib.concatStringsSep "," (map toString (lib.attrValues cfg.plugins))}
+            ${lib.concatMapStringsSep "\n" (e: "export ${lib.escapeShellArg e}") envArgs}
             env_file=${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
             [ -r "$env_file" ] || exit 1
             # Read KEY=VALUE literally so `$` in scrypt password hashes is not shell-expanded.
@@ -635,117 +646,133 @@ in
             done < "$honcho_env"
           ''
           + ''
+            _launch_real=$(${pkgs.coreutils}/bin/realpath "$0")
+            _active_hash=$(
+              {
+                printf 'launch=%s\n' "$_launch_real"
+                [ -r "$env_file" ] && /usr/bin/shasum -a 256 "$env_file"
+                ${lib.optionalString cfg.honcho.enable ''[ -r "$honcho_env" ] && /usr/bin/shasum -a 256 "$honcho_env"''}
+              } | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'
+            )
+            printf '%s\n' "$_active_hash" > ${lib.escapeShellArg gatewayActiveHashFile}.tmp.$$
+            /bin/chmod 0600 ${lib.escapeShellArg gatewayActiveHashFile}.tmp.$$
+            /bin/mv -f ${lib.escapeShellArg gatewayActiveHashFile}.tmp.$$ ${lib.escapeShellArg gatewayActiveHashFile}
             exec ${hermesPkg}/bin/hermes gateway run --replace --external-supervisor
           ''
         );
 
-        envArgs = lib.concatLists (lib.mapAttrsToList (k: v: [ "${k}=${v}" ]) sharedEnv);
+        drainReloadArgs = [
+          "drain-and-reload"
+          "--hermes-home"
+          hermesHome
+          "--gateway-label"
+          "ai.hermes.gateway"
+          "--user"
+          cfg.user
+          "--uid"
+          (toString cfg.uid)
+          "--gid"
+          (toString cfg.gid)
+        ]
+        ++ lib.optionals (cfg.rex.enable && cfg.guiUser) [
+          "--rex-state-dir"
+          rexStateDir
+          "--rex-plist"
+          "${launchAgentsDir}/org.nixos.hermes-rex.plist"
+          "--rex-bin"
+          rexBin
+          "--rex-label"
+          "org.nixos.hermes-rex"
+        ];
+
+        hermesDrainReloadLaunch = pkgs.writeShellScript "hermes-drain-reload-launch" ''
+          set -euo pipefail
+          exec ${lib.escapeShellArg drainReloadBin} ${lib.escapeShellArgs drainReloadArgs}
+        '';
+
+        upgradeStatusArgs = [
+          "status"
+          "--hermes-home"
+          hermesHome
+        ]
+        ++ lib.optionals cfg.rex.enable [
+          "--rex-state-dir"
+          rexStateDir
+          "--rex-bin"
+          rexBin
+        ];
 
         hermesCtlExec = pkgs.writeShellScript "hermes-ctl-exec" ''
-                    set -euo pipefail
-                    if [ "$#" -eq 0 ]; then
-                      echo "usage: hermes-ctl <gui-status | upgrade-status | drain-kanban | resume-kanban | rex-reload [--force] | command [args...]>" >&2
-                      exit 2
-                    fi
-                    if [ "$1" = "gui-status" ]; then
-                      echo "UID ${toString cfg.uid} Aqua session:"
-                      /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1 && echo "  gui/${toString cfg.uid}: active" || echo "  gui/${toString cfg.uid}: INACTIVE"
-                      /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 && echo "  org.nixos.hermes-rex: loaded" || echo "  org.nixos.hermes-rex: NOT loaded"
-                      [ -f ${lib.escapeShellArg rexReloadPendingFile} ] && echo "  org.nixos.hermes-rex: RELOAD PENDING (run 'sudo hermes-ctl rex-reload' once idle)" || true
-                      /usr/bin/xcode-select -p 2>/dev/null | sed 's/^/  xcode-select: /' || echo "  xcode-select: unset"
-                      ${lib.optionalString (cfg.androidSdkDir != null) ''
-                        [ -d ${lib.escapeShellArg cfg.androidSdkDir} ] && echo "  ANDROID_HOME: ${cfg.androidSdkDir} (present)" || echo "  ANDROID_HOME: ${cfg.androidSdkDir} (missing)"
-                      ''}
-                      ${lib.optionalString cfg.colima.enable ''
-                        /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-colima >/dev/null 2>&1 && echo "  org.nixos.hermes-colima: loaded" || echo "  org.nixos.hermes-colima: NOT loaded"
-                        [ -S ${lib.escapeShellArg colimaSocket} ] && echo "  colima socket: ready" || echo "  colima socket: not listening"
-                      ''}
-                      ${lib.optionalString cfg.qmd.enable ''
-                        /bin/launchctl print system/org.nixos.hermes-qmd >/dev/null 2>&1 && echo "  org.nixos.hermes-qmd: loaded" || echo "  org.nixos.hermes-qmd: NOT loaded"
-                      ''}
-                      exit 0
-                    fi
-                    if [ "$1" = "upgrade-status" ]; then
-                      rex_json=$(${lib.escapeShellArg rexBin} --autostart=false ls --json 2>/dev/null || echo '{"sessions":[]}')
-                      exec ${pkgs.python3}/bin/python3 - ${lib.escapeShellArg hermesHome} ${lib.escapeShellArg rexReloadPendingFile} "$rex_json" <<'PYEOF'
-          import json, pathlib, sqlite3, sys
-          home, pend, raw_rex = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
-          try:
-              sessions = [s.get("label") or s.get("session_id") for s in json.loads(raw_rex).get("sessions") or [] if (s.get("label") or "") != "hermes-cli"]
-          except Exception:
-              sessions = ["<rex-ls-error>"]
-          running = []
-          dbs = [("default", home / "kanban.db")] + [(b.name, b / "kanban.db") for b in sorted((home / "kanban" / "boards").glob("*")) if b.is_dir()]
-          for board, db in dbs:
-              if not db.is_file():
-                  continue
-              try:
-                  conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
-                  for tid, title in conn.execute("SELECT id, title FROM tasks WHERE status = 'running'").fetchall():
-                      running.append(f"{board}/{tid}: {title[:60]}")
-                  conn.close()
-              except sqlite3.Error:
-                  pass
-          max_spawn = "?"
-          cfg = home / "config.yaml"
-          if cfg.is_file():
-              for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
-                  if line.strip().startswith("max_spawn:"):
-                      max_spawn = line.split(":", 1)[1].strip()
-                      break
-          print(f"active_rex_workers={len(sessions)}" + (f" ({', '.join(sessions)})" if sessions else ""))
-          print(f"running_kanban_tasks={len(running)}")
-          for item in running:
-              print(f"  - {item}")
-          print(f"kanban_max_spawn={max_spawn}")
-          print(f"rex_reload_pending={'true' if pend.is_file() else 'false'}")
-          sys.exit(0 if (not sessions and not running) else 10)
-          PYEOF
-                    fi
-                    if [ "$1" = "drain-kanban" ] || [ "$1" = "resume-kanban" ]; then
-                      exec ${pkgs.python3}/bin/python3 - "$1" ${lib.escapeShellArg "${hermesHome}/config.yaml"} ${lib.escapeShellArg "${hermesHome}/.pre-drain-max-spawn"} <<'PYEOF'
-          import pathlib, re, sys
-          mode, cfg_p, stamp_p = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
-          if not cfg_p.is_file():
-              print(f"missing {cfg_p}", file=sys.stderr); sys.exit(1)
-          txt = cfg_p.read_text(encoding="utf-8")
-          m = re.search(r"(?m)^(\s*max_spawn:\s*)(\d+)(\s*)$", txt)
-          if not m:
-              print("kanban.max_spawn not found in config.yaml", file=sys.stderr); sys.exit(1)
-          if mode == "drain-kanban":
-              cur = int(m.group(2))
-              if not stamp_p.is_file() and cur > 0:
-                  stamp_p.write_text(f"{cur}\n", encoding="utf-8")
-              new_txt = txt[:m.start()] + f"{m.group(1)}0{m.group(3)}" + txt[m.end():]
-              cfg_p.write_text(new_txt, encoding="utf-8")
-              print(f"drained kanban.max_spawn ({cur} -> 0)")
-          else:
-              if not stamp_p.is_file():
-                  print(f"no drain stamp; kanban.max_spawn remains {m.group(2)}")
-                  sys.exit(0)
-              prev = int(stamp_p.read_text(encoding="utf-8").strip())
-              new_txt = txt[:m.start()] + f"{m.group(1)}{prev}{m.group(3)}" + txt[m.end():]
-              cfg_p.write_text(new_txt, encoding="utf-8")
-              stamp_p.unlink(missing_ok=True)
-              print(f"restored kanban.max_spawn -> {prev}")
-          PYEOF
-                    fi
-                    ${lib.concatMapStringsSep "\n" (e: "export ${lib.escapeShellArg e}") envArgs}
-                    ${lib.optionalString cfg.honcho.enable ''
-                      if [ -r ${lib.escapeShellArg honchoEnvPath} ]; then
-                        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
-                          case "$_k" in "" | \#*) continue ;; esac
-                          export "$_k=$_v"
-                        done < ${lib.escapeShellArg honchoEnvPath}
-                        unset _k _v
-                      fi
-                    ''}
-                    cd ${lib.escapeShellArg workspaceDir}
-                    exec "$@"
+          set -euo pipefail
+          if [ "$#" -eq 0 ]; then
+            echo "usage: hermes-ctl <gui-status | upgrade-status | drain-kanban | resume-kanban | gateway-reload [--force] | rex-reload [--force] | command [args...]>" >&2
+            exit 2
+          fi
+          if [ "$1" = "gui-status" ]; then
+            echo "UID ${toString cfg.uid} Aqua session:"
+            /bin/launchctl print gui/${toString cfg.uid} >/dev/null 2>&1 && echo "  gui/${toString cfg.uid}: active" || echo "  gui/${toString cfg.uid}: INACTIVE"
+            /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-rex >/dev/null 2>&1 && echo "  org.nixos.hermes-rex: loaded" || echo "  org.nixos.hermes-rex: NOT loaded"
+            [ -f ${lib.escapeShellArg gatewayReloadPendingFile} ] && echo "  ai.hermes.gateway: RELOAD PENDING (draining in background; force with 'sudo hermes-ctl gateway-reload --force')" || true
+            [ -f ${lib.escapeShellArg rexReloadPendingFile} ] && echo "  org.nixos.hermes-rex: RELOAD PENDING (draining in background; force with 'sudo hermes-ctl rex-reload --force')" || true
+            /usr/bin/xcode-select -p 2>/dev/null | sed 's/^/  xcode-select: /' || echo "  xcode-select: unset"
+            ${lib.optionalString (cfg.androidSdkDir != null) ''
+              [ -d ${lib.escapeShellArg cfg.androidSdkDir} ] && echo "  ANDROID_HOME: ${cfg.androidSdkDir} (present)" || echo "  ANDROID_HOME: ${cfg.androidSdkDir} (missing)"
+            ''}
+            ${lib.optionalString cfg.colima.enable ''
+              /bin/launchctl print gui/${toString cfg.uid}/org.nixos.hermes-colima >/dev/null 2>&1 && echo "  org.nixos.hermes-colima: loaded" || echo "  org.nixos.hermes-colima: NOT loaded"
+              [ -S ${lib.escapeShellArg colimaSocket} ] && echo "  colima socket: ready" || echo "  colima socket: not listening"
+            ''}
+            ${lib.optionalString cfg.qmd.enable ''
+              /bin/launchctl print system/org.nixos.hermes-qmd >/dev/null 2>&1 && echo "  org.nixos.hermes-qmd: loaded" || echo "  org.nixos.hermes-qmd: NOT loaded"
+            ''}
+            exit 0
+          fi
+          if [ "$1" = "upgrade-status" ]; then
+            exec ${lib.escapeShellArg drainReloadBin} ${lib.escapeShellArgs upgradeStatusArgs}
+          fi
+          if [ "$1" = "drain-kanban" ] || [ "$1" = "resume-kanban" ]; then
+            exec ${lib.escapeShellArg drainReloadBin} "$1" --hermes-home ${lib.escapeShellArg hermesHome}
+          fi
+          ${lib.concatMapStringsSep "\n" (e: "export ${lib.escapeShellArg e}") envArgs}
+          ${lib.optionalString cfg.honcho.enable ''
+            if [ -r ${lib.escapeShellArg honchoEnvPath} ]; then
+              while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+                case "$_k" in "" | \#*) continue ;; esac
+                export "$_k=$_v"
+              done < ${lib.escapeShellArg honchoEnvPath}
+              unset _k _v
+            fi
+          ''}
+          cd ${lib.escapeShellArg workspaceDir}
+          exec "$@"
         '';
 
         hermesCtl = pkgs.writeShellScriptBin "hermes-ctl" ''
           set -euo pipefail
+          if [ "''${1:-}" = "gateway-reload" ]; then
+            force=0
+            [ "''${2:-}" = "--force" ] && force=1
+            if [ "$(/usr/bin/id -u)" -ne 0 ]; then
+              echo "hermes-ctl gateway-reload requires root to reload system/ai.hermes.gateway; run: sudo hermes-ctl gateway-reload" >&2
+              exit 1
+            fi
+            if [ "$force" -ne 1 ]; then
+              running=$(${lib.escapeShellArg drainReloadBin} running-kanban-count --hermes-home ${lib.escapeShellArg hermesHome} 2>/dev/null || echo "-1")
+              if [ "$running" != "0" ]; then
+                echo "hermes-gateway: refusing reload while $running Kanban task(s) are running (pass --force to override)." >&2
+                exit 1
+              fi
+            fi
+            /bin/launchctl kickstart -k system/ai.hermes.gateway
+            if [ -f ${lib.escapeShellArg gatewayDesiredHashFile} ]; then
+              /bin/cp ${lib.escapeShellArg gatewayDesiredHashFile} ${lib.escapeShellArg gatewayActiveHashFile}
+              /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg gatewayActiveHashFile}
+              /bin/chmod 0600 ${lib.escapeShellArg gatewayActiveHashFile}
+            fi
+            /bin/rm -f ${lib.escapeShellArg gatewayReloadPendingFile}
+            echo "hermes-gateway: reloaded system/ai.hermes.gateway"
+            exit 0
+          fi
           if [ "''${1:-}" = "rex-reload" ]; then
             force=0
             [ "''${2:-}" = "--force" ] && force=1
@@ -858,7 +885,8 @@ in
                       defer_reload=1
                       /usr/bin/touch ${lib.escapeShellArg rexReloadPendingFile}
                       /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg rexReloadPendingFile}
-                      echo "hermes-rex: updated plist/binary on disk; deferred reload while $active_sessions active Rex session(s) are running (run 'sudo hermes-ctl rex-reload' once idle)." >&2
+                      echo "hermes-rex: updated plist/binary on disk; deferred reload while $active_sessions active Rex session(s) are running; background drain queued (org.nixos.hermes-drain-reload)." >&2
+                      /bin/launchctl kickstart system/org.nixos.hermes-drain-reload >/dev/null 2>&1 || true
                     fi
                   fi
                 ''}
@@ -1416,11 +1444,22 @@ in
                 )
               );
 
+              environment.etc = {
+                "hermes/launch-gateway".source = hermesLaunch;
+                "hermes/drain-reload".source = hermesDrainReloadLaunch;
+              }
+              // lib.optionalAttrs cfg.rex.enable {
+                "hermes/launch-rex".source = hermesRexLaunch;
+              }
+              // lib.optionalAttrs cfg.colima.enable {
+                "hermes/launch-colima".source = hermesColimaLaunch;
+              };
+
               launchd.daemons.hermes-agent = {
-                command = "${hermesLaunch}";
                 serviceConfig = {
                   # Matches upstream macOS launchd label so Hermes's orphan reaper excludes it.
                   Label = "ai.hermes.gateway";
+                  ProgramArguments = wait4pathArgs "/etc/hermes/launch-gateway";
                   UserName = cfg.user;
                   GroupName = cfg.group;
                   WorkingDirectory = workspaceDir;
@@ -1432,7 +1471,7 @@ in
                   StandardOutPath = "${logDir}/gateway.stdout.log";
                   StandardErrorPath = "${logDir}/gateway.stderr.log";
                   EnvironmentVariables =
-                    sharedEnv
+                    stableAgentEnv
                     // {
                       HERMES_SUPERVISED_CHILD = "1";
                       HERMES_RESTART_DRAIN_TIMEOUT = "30";
@@ -1443,24 +1482,55 @@ in
                 };
               };
 
-              # Run after sops-install-secrets (mkAfter=1500); restart only when secret templates changed.
+              launchd.daemons.hermes-drain-reload = {
+                serviceConfig = {
+                  Label = "org.nixos.hermes-drain-reload";
+                  ProgramArguments = wait4pathArgs "/etc/hermes/drain-reload";
+                  WorkingDirectory = workspaceDir;
+                  RunAtLoad = true;
+                  KeepAlive = false;
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/drain-reload.stdout.log";
+                  StandardErrorPath = "${logDir}/drain-reload.stderr.log";
+                };
+              };
+
+              # Run after sops-install-secrets (mkAfter=1500); defer gateway reload while Kanban turns run.
               system.activationScripts.postActivation.text = lib.mkOrder 2000 ''
-                secrets_hash=$(
+                desired_gateway_hash=$(
                   {
+                    printf 'launch=%s\n' ${lib.escapeShellArg "${hermesLaunch}"}
                     [ -r ${
                       lib.escapeShellArg config.sops.templates."hermes-web.env".path
                     } ] && /usr/bin/shasum -a 256 ${lib.escapeShellArg config.sops.templates."hermes-web.env".path}
                     ${lib.optionalString cfg.honcho.enable "[ -r ${lib.escapeShellArg honchoEnvPath} ] && /usr/bin/shasum -a 256 ${lib.escapeShellArg honchoEnvPath}"}
                   } | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'
                 )
-                stamp=${lib.escapeShellArg "${hermesHome}/.gateway-secrets-hash"}
-                old_hash=$(/bin/cat "$stamp" 2>/dev/null || true)
-                if [ "$secrets_hash" != "$old_hash" ]; then
-                  printf '%s\n' "$secrets_hash" > "$stamp"
-                  /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} "$stamp"
-                  /bin/chmod 0600 "$stamp"
-                  if [ -n "$old_hash" ] && /bin/launchctl print system/ai.hermes.gateway >/dev/null 2>&1; then
-                    /bin/launchctl kickstart -k system/ai.hermes.gateway >/dev/null 2>&1 || true
+                printf '%s\n' "$desired_gateway_hash" > ${lib.escapeShellArg gatewayDesiredHashFile}
+                /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg gatewayDesiredHashFile}
+                /bin/chmod 0600 ${lib.escapeShellArg gatewayDesiredHashFile}
+                active_gateway_hash=$(/bin/cat ${lib.escapeShellArg gatewayActiveHashFile} 2>/dev/null || true)
+                if [ -z "$active_gateway_hash" ]; then
+                  printf '%s\n' "$desired_gateway_hash" > ${lib.escapeShellArg gatewayActiveHashFile}
+                  /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg gatewayActiveHashFile}
+                  /bin/chmod 0600 ${lib.escapeShellArg gatewayActiveHashFile}
+                  /bin/rm -f ${lib.escapeShellArg gatewayReloadPendingFile}
+                elif [ "$desired_gateway_hash" = "$active_gateway_hash" ]; then
+                  /bin/rm -f ${lib.escapeShellArg gatewayReloadPendingFile}
+                elif /bin/launchctl print system/ai.hermes.gateway >/dev/null 2>&1; then
+                  running_kanban=$(${lib.escapeShellArg drainReloadBin} running-kanban-count --hermes-home ${lib.escapeShellArg hermesHome} 2>/dev/null || echo "0")
+                  if [ "$running_kanban" = "0" ]; then
+                    if /bin/launchctl kickstart -k system/ai.hermes.gateway >/dev/null 2>&1; then
+                      printf '%s\n' "$desired_gateway_hash" > ${lib.escapeShellArg gatewayActiveHashFile}
+                      /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg gatewayActiveHashFile}
+                      /bin/chmod 0600 ${lib.escapeShellArg gatewayActiveHashFile}
+                      /bin/rm -f ${lib.escapeShellArg gatewayReloadPendingFile}
+                    fi
+                  else
+                    /usr/bin/touch ${lib.escapeShellArg gatewayReloadPendingFile}
+                    /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg gatewayReloadPendingFile}
+                    echo "hermes-gateway: deferred reload while $running_kanban Kanban task(s) are running; background drain queued (org.nixos.hermes-drain-reload)." >&2
+                    /bin/launchctl kickstart system/org.nixos.hermes-drain-reload >/dev/null 2>&1 || true
                   fi
                 fi
               '';
@@ -1522,9 +1592,9 @@ in
             ))
             (lib.mkIf (cfg.rex.enable && !cfg.guiUser) {
               launchd.daemons.hermes-rex = {
-                command = "${hermesRexLaunch}";
                 serviceConfig = {
                   Label = "org.nixos.hermes-rex";
+                  ProgramArguments = wait4pathArgs "/etc/hermes/launch-rex";
                   UserName = cfg.user;
                   GroupName = cfg.group;
                   WorkingDirectory = reposDir;
@@ -1534,7 +1604,7 @@ in
                   ProcessType = "Background";
                   StandardOutPath = "${logDir}/rex.stdout.log";
                   StandardErrorPath = "${logDir}/rex.stderr.log";
-                  EnvironmentVariables = sharedEnv;
+                  EnvironmentVariables = stableAgentEnv;
                 };
               };
             })

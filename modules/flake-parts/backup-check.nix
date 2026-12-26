@@ -227,6 +227,7 @@ let
     && lib.assertMsg (lib.all usesWait4Path [
       ms1Eval.config.launchd.daemons.caddy
       ms1Eval.config.launchd.daemons.hermes-agent
+      ms1Eval.config.launchd.daemons.hermes-drain-reload
       ms1Eval.config.launchd.daemons.hermes-pf
       ms1Eval.config.launchd.daemons.gitea-runner-primer
       ms1Eval.config.launchd.daemons.gitea-runner-sccache-webdav
@@ -234,6 +235,7 @@ let
       ms1Eval.config.launchd.user.agents.colima
       darwinEnabledEval.config.launchd.daemons.caddy
       darwinEnabledEval.config.launchd.daemons.hermes-agent
+      darwinEnabledEval.config.launchd.daemons.hermes-drain-reload
       darwinEnabledEval.config.launchd.daemons.hermes-pf
       darwinEnabledEval.config.launchd.daemons.gitea-runner-primer
       darwinEnabledEval.config.launchd.daemons.gitea-runner-sccache-webdav
@@ -277,7 +279,18 @@ let
         (
           lib.hasInfix "deferred reload while" ms1Eval.config.system.activationScripts.postActivation.text
           && lib.hasInfix ".reload-pending" ms1Eval.config.system.activationScripts.postActivation.text
+          && lib.hasInfix ".gateway-reload-pending" ms1Eval.config.system.activationScripts.postActivation.text
+          && lib.hasInfix "org.nixos.hermes-drain-reload" ms1Eval.config.system.activationScripts.postActivation.text
           && lib.hasInfix ".desired-rex-bin" ms1Eval.config.system.activationScripts.postActivation.text
+          && !(lib.hasInfix "/nix/store/" (
+            builtins.toJSON ms1Eval.config.launchd.daemons.hermes-agent.serviceConfig.EnvironmentVariables
+          ))
+          && !(lib.hasInfix "/nix/store/" (
+            builtins.toJSON ms1Eval.config.launchd.daemons.hermes-agent.serviceConfig.ProgramArguments
+          ))
+          && !(lib.hasInfix "/nix/store/" (
+            builtins.toJSON ms1Eval.config.launchd.daemons.hermes-drain-reload.serviceConfig.ProgramArguments
+          ))
           && builtins.any (
             p: (p.pname or p.name or "") == "rustup"
           ) wslEval.config.my.hermesWorker.extraPackages
@@ -285,7 +298,7 @@ let
             p: (p.pname or p.name or "") == "mise"
           ) wslEval.config.my.hermesWorker.extraPackages
         )
-        "pp-ms1 hermes-rex activation must defer reload while Rex sessions are active and pp-wsl1 hermesWorker must include rustup and mise"
+        "pp-ms1 hermes gateway/rex plists must stay hash-free with deferred background drain-and-reload and pp-wsl1 hermesWorker must include rustup and mise"
     &&
       lib.assertMsg
         (
@@ -321,6 +334,16 @@ in
             }
             ''
               cp "$summaryPath" "$out"
+            '';
+
+        hermes-drain-reload-test =
+          pkgs.runCommand "hermes-drain-reload-test"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              PYTHONPATH=${../../pkgs/hermes-drain-reload} python3 -m unittest discover -s ${../../pkgs/hermes-drain-reload} -p 'test_*.py' -v
+              touch "$out"
             '';
 
         git-pages-config-check =

@@ -23,6 +23,7 @@
   hermes-automation = pkgs.callPackage ./hermes-automation {
     inherit (inputs) uv2nix pyproject-nix pyproject-build-systems;
   };
+  hermes-drain-reload = pkgs.callPackage ./hermes-drain-reload { };
   hermes-fleet-policy = pkgs.callPackage ./hermes-fleet-policy { };
   hermes-kanban-mcp = pkgs.callPackage ./hermes-kanban-mcp { };
   hermes-mcp-sync = pkgs.callPackage ./hermes-mcp-sync { };

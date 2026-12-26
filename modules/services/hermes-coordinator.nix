@@ -887,11 +887,11 @@ in
                     /bin/rm -f ${lib.escapeShellArg rexReloadPendingFile}
                   ''}
                 fi
-              elif [ ! -f ${lib.escapeShellArg rexActiveBinFile} ]; then
-                ${lib.optionalString deferWhenRexBusy ''
+              ${lib.optionalString deferWhenRexBusy ''
+                elif [ ! -f ${lib.escapeShellArg rexActiveBinFile} ]; then
                   printf '%s\n' "$desired_rex" > ${lib.escapeShellArg rexActiveBinFile}
                   /usr/sbin/chown ${lib.escapeShellArg cfg.user}:${lib.escapeShellArg cfg.group} ${lib.escapeShellArg rexActiveBinFile}
-                ''}
+              ''}
               fi
             fi
           ''}

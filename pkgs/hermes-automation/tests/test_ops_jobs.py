@@ -670,9 +670,17 @@ def test_hermes_hygiene_watch_doctor_checks(tmp_path: Path) -> None:
         sdb.execute("INSERT INTO sessions VALUES ('s_hot', 'Bot Chat', 10, 10, 1000000, 2000000, NULL, 0)")
         sdb.execute("INSERT INTO sessions VALUES ('s_bot_ok', 'Bot Chat', 100, 100, 20000000, 0, NULL, 0)")
         sdb.execute(
+            "INSERT INTO sessions VALUES ('s_bot_huge', 'Bot Chat', 1000, 1349, 20000000, 0, NULL, 0)"
+        )
+        sdb.execute(
             "INSERT INTO sessions VALUES ('s_norm_cum', 'Feature work', 100, 100, 6000000, 0, NULL, 0)"
         )
         sdb.execute("INSERT INTO sessions VALUES ('s_done', 'Old', 1, 1, 9000000, 0, 12345.0, 0)")
+        sdb.execute("CREATE TABLE messages (session_id TEXT, content TEXT)")
+        sdb.execute("INSERT INTO messages VALUES ('s_bot_huge', ?)", ("x" * 2048,))
+        sdb.execute("CREATE TABLE session_admissions (target_session_id TEXT, status TEXT)")
+        sdb.execute("INSERT INTO session_admissions VALUES ('local-stuck-critic-1', 'unknown')")
+        sdb.execute("INSERT INTO session_admissions VALUES ('local-ok-1', 'settled')")
         sdb.commit()
     finally:
         sdb.close()
@@ -704,10 +712,14 @@ def test_hermes_hygiene_watch_doctor_checks(tmp_path: Path) -> None:
     assert "Kanban boards disk footprint" in out
     assert "Bot Chat" in out
     assert "s_bot_ok" not in out
+    assert "s_bot_huge" in out
+    assert "send /reset" in out
     assert "s_norm_cum" in out
     assert "s_done" not in out
     assert "Stuck cron deliveries" in out
     assert "1 undelivered row(s)" in out
+    assert "Unsettled `unknown` session admissions" in out
+    assert "local-stuck-critic" in out
 
 
 def test_worker_disk_watch_load_contention_warning(tmp_path: Path) -> None:

@@ -352,6 +352,8 @@ in
             Record the checkout, Rex session, and block IDs with the task so you can reconnect
             before starting another worker.
             Report the tested revision and result to the originating chat.
+            On PATH, `date` is GNU/uutils `date` (`date -d ...`; call `/bin/date -j ...` if BSD flags are needed).
+            Unattended cron and `-q` turns block inline `-e`/`-c` scripts (`python3 -c`, `sh -c`); use `jq`, dedicated tools (`fleet_gitea_read`), or file scripts instead.
           ''
           + (
             if cfg.extraAgentsMd != "" then

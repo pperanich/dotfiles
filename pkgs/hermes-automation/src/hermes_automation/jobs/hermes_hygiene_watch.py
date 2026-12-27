@@ -30,6 +30,8 @@ DEFAULT_LOG_MAX_MB = 100.0
 DEFAULT_PENDING_DELTA_STEP = 10
 DEFAULT_MAX_TOKENS_PER_TURN = 250_000
 DEFAULT_MAX_INPUT_TOKENS = 5_000_000
+DEFAULT_MAX_BOT_CHAT_MESSAGES = 500
+DEFAULT_MAX_BOT_CHAT_MIB = 4.0
 DEFAULT_DELIVERY_STALE_MINUTES = 15.0
 _YAML_POLICY_FILE_RE = re.compile(r"^\s*(?:common_file|file)\s*:\s*['\"]?([^'\"#\n]+?)['\"]?\s*(?:#.*)?$")
 _STUCK_BUCKET_ORDER = {"24h": 1, "72h": 2, "168h": 3, "unknown": 1}
@@ -227,8 +229,10 @@ def check_bloated_sessions(
     *,
     max_tokens_per_turn: int = DEFAULT_MAX_TOKENS_PER_TURN,
     max_input_tokens: int = DEFAULT_MAX_INPUT_TOKENS,
+    max_bot_chat_messages: int = DEFAULT_MAX_BOT_CHAT_MESSAGES,
+    max_bot_chat_mib: float = DEFAULT_MAX_BOT_CHAT_MIB,
 ) -> list[dict[str, Any]]:
-    """Return active non-archived sessions exceeding prompt-size thresholds."""
+    """Return active non-archived sessions exceeding prompt-size or Bot Chat size thresholds."""
     dbs: list[tuple[str, Path]] = [("default", state_root / "state.db")]
     profiles_dir = state_root / "profiles"
     if profiles_dir.is_dir():
@@ -236,11 +240,14 @@ def check_bloated_sessions(
             if prof.is_dir():
                 dbs.append((prof.name, prof / "state.db"))
     findings: list[dict[str, Any]] = []
+    max_bot_chat_bytes = int(max_bot_chat_mib * 1024 * 1024)
     for prof_name, db_path in dbs:
         if not db_path.is_file():
             continue
+        msg_stats: dict[str, tuple[int, int]] = {}
         try:
             with open_sqlite_ro(db_path) as conn:
+                tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
                 if "id" not in cols or "input_tokens" not in cols:
                     continue
@@ -259,25 +266,78 @@ def check_bloated_sessions(
                     f"SELECT id, {title_expr}, {calls_expr}, {msgs_expr}, "
                     f"COALESCE(input_tokens, 0), {cache_expr} FROM sessions {where_clause}"
                 ).fetchall()
+                if "messages" in tables:
+                    bot_ids = [str(sid) for sid, title, *_ in rows if str(title or "").strip() == "Bot Chat"]
+                    for sid in bot_ids:
+                        cnt, total_bytes = conn.execute(
+                            "SELECT COUNT(*), COALESCE(SUM(length(content)), 0) "
+                            "FROM messages WHERE session_id = ?",
+                            (sid,),
+                        ).fetchone()
+                        msg_stats[sid] = (int(cnt or 0), int(total_bytes or 0))
         except sqlite3.Error:
             continue
         for sid, title, api_calls, msg_count, in_tok, cache_tok in rows:
+            sid_str = str(sid)
             calls = max(int(api_calls or 0), int(msg_count or 0), 1)
             in_int = int(in_tok or 0)
             cache_int = int(cache_tok or 0)
             avg_per_turn = (in_int + cache_int) // calls
             is_bot_chat = str(title or "").strip() == "Bot Chat"
-            if avg_per_turn > max_tokens_per_turn or (not is_bot_chat and in_int > max_input_tokens):
+            stored_rows, stored_bytes = msg_stats.get(sid_str, (int(msg_count or 0), 0))
+            bot_rows = max(int(msg_count or 0), stored_rows)
+            bot_bloated = is_bot_chat and (
+                bot_rows > max_bot_chat_messages or stored_bytes > max_bot_chat_bytes
+            )
+            if (
+                avg_per_turn > max_tokens_per_turn
+                or (not is_bot_chat and in_int > max_input_tokens)
+                or bot_bloated
+            ):
                 findings.append(
                     {
                         "profile": prof_name,
-                        "session_id": str(sid),
+                        "session_id": sid_str,
                         "title": str(title or ""),
                         "avg_tokens_per_turn": avg_per_turn,
                         "input_tokens": in_int,
                         "cache_read_tokens": cache_int,
+                        "message_rows": bot_rows if is_bot_chat else int(msg_count or 0),
+                        "content_mib": round(stored_bytes / (1024 * 1024), 2),
                     }
                 )
+    return findings
+
+
+def check_unknown_admissions(state_root: Path) -> list[dict[str, Any]]:
+    """Return profiles holding unsettled 'unknown' session admissions blocking replay."""
+    dbs: list[tuple[str, Path]] = [("default", state_root / "state.db")]
+    profiles_dir = state_root / "profiles"
+    if profiles_dir.is_dir():
+        for prof in sorted(profiles_dir.iterdir()):
+            if prof.is_dir():
+                dbs.append((prof.name, prof / "state.db"))
+    findings: list[dict[str, Any]] = []
+    for prof_name, db_path in dbs:
+        if not db_path.is_file():
+            continue
+        try:
+            with open_sqlite_ro(db_path) as conn:
+                tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "session_admissions" not in tables:
+                    continue
+                cols = {row[1] for row in conn.execute("PRAGMA table_info(session_admissions)")}
+                if "status" not in cols or "target_session_id" not in cols:
+                    continue
+                rows = conn.execute(
+                    "SELECT DISTINCT target_session_id FROM session_admissions "
+                    "WHERE status = 'unknown' ORDER BY target_session_id"
+                ).fetchall()
+        except sqlite3.Error:
+            continue
+        sessions = [str(r[0]) for r in rows if r and r[0]]
+        if sessions:
+            findings.append({"profile": prof_name, "count": len(sessions), "sessions": sessions})
     return findings
 
 
@@ -393,12 +453,15 @@ def _diff_findings(
     bloated_logs: list[dict[str, Any]],
     bloated_sessions: list[dict[str, Any]],
     stuck_deliveries: list[dict[str, Any]],
+    unknown_admissions: list[dict[str, Any]],
     stale_hours: float,
     pending_delta_step: int,
     kanban_max_gb: float,
     log_max_mb: float,
     max_tokens_per_turn: int,
     max_input_tokens: int,
+    max_bot_chat_messages: int,
+    max_bot_chat_mib: float,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     prev_stuck = prev_state.get("stuck_cards") if isinstance(prev_state.get("stuck_cards"), dict) else {}
     next_stuck: dict[str, str] = {}
@@ -475,17 +538,18 @@ def _diff_findings(
     emit_sess: list[dict[str, Any]] = []
     for item in bloated_sessions:
         key = f"{item['profile']}:{item['session_id']}"
-        pair = [
+        quad = [
             int(item["avg_tokens_per_turn"]) // max(max_tokens_per_turn, 1),
             int(item["input_tokens"]) // max(max_input_tokens, 1),
+            int(item.get("message_rows", 0)) // max(max_bot_chat_messages, 1),
+            int(float(item.get("content_mib", 0.0)) // max(max_bot_chat_mib, 0.1)),
         ]
-        next_sess[key] = pair
-        prev_pair = prev_sess.get(key)
+        next_sess[key] = quad
+        prev_quad = prev_sess.get(key)
         if (
-            not isinstance(prev_pair, list)
-            or len(prev_pair) != 2
-            or pair[0] > int(prev_pair[0])
-            or pair[1] > int(prev_pair[1])
+            not isinstance(prev_quad, list)
+            or len(prev_quad) != 4
+            or any(quad[i] > int(prev_quad[i]) for i in range(4))
         ):
             emit_sess.append(item)
 
@@ -496,6 +560,18 @@ def _diff_findings(
         next_deliv[item["profile"]] = int(item["count"])
         if item["profile"] not in prev_deliv or int(item["count"]) > int(prev_deliv[item["profile"]]):
             emit_deliv.append(item)
+
+    prev_unknown = (
+        prev_doc.get("unknown_admissions") if isinstance(prev_doc.get("unknown_admissions"), dict) else {}
+    )
+    next_unknown: dict[str, list[str]] = {}
+    emit_unknown: list[dict[str, Any]] = []
+    for item in unknown_admissions:
+        cur_sids = sorted(str(s) for s in item["sessions"])
+        next_unknown[item["profile"]] = cur_sids
+        prev_sids = prev_unknown.get(item["profile"])
+        if not isinstance(prev_sids, list) or any(s not in prev_sids for s in cur_sids):
+            emit_unknown.append(item)
 
     next_state = {
         "stuck_cards": next_stuck,
@@ -508,6 +584,7 @@ def _diff_findings(
             "logs": next_logs,
             "sessions": next_sess,
             "deliveries": next_deliv,
+            "unknown_admissions": next_unknown,
         },
     }
     emitted = {
@@ -521,6 +598,7 @@ def _diff_findings(
         "logs": emit_logs,
         "sessions": emit_sess,
         "deliveries": emit_deliv,
+        "unknown_admissions": emit_unknown,
     }
     return emitted, next_state
 
@@ -595,14 +673,17 @@ def _format_hygiene(
         lines.append("")
     if emitted["sessions"]:
         lines.append(
-            f"**High-token active sessions (>{max_tokens_per_turn:,}/turn or >{max_input_tokens:,} input):**"
+            f"**High-token or oversized active sessions (>{max_tokens_per_turn:,}/turn, >{max_input_tokens:,} input, or Bot Chat >{DEFAULT_MAX_BOT_CHAT_MESSAGES} msgs):**"
         )
         for item in emitted["sessions"]:
             title = f" ({item['title']})" if item["title"] else ""
+            size_hint = ""
+            if item.get("title") == "Bot Chat" and (item.get("message_rows") or item.get("content_mib")):
+                size_hint = f", {item['message_rows']:,} msgs, {item['content_mib']} MiB stored (send /reset)"
             lines.append(
                 f"- `{item['profile']}` `{item['session_id'][:14]}...`{title}: "
                 f"{item['avg_tokens_per_turn']:,} avg tokens/turn, "
-                f"{item['input_tokens']:,} input, {item['cache_read_tokens']:,} cache-read"
+                f"{item['input_tokens']:,} input, {item['cache_read_tokens']:,} cache-read{size_hint}"
             )
         lines.append("")
     if emitted["deliveries"]:
@@ -610,6 +691,12 @@ def _format_hygiene(
         for item in emitted["deliveries"]:
             age_txt = f", oldest {item['oldest_minutes']}m" if item["oldest_minutes"] is not None else ""
             lines.append(f"- `{item['profile']}`: {item['count']} undelivered row(s){age_txt}")
+        lines.append("")
+    if emitted.get("unknown_admissions"):
+        lines.append("**Unsettled `unknown` session admissions (run `hermes sessions discard --yes <id>`):**")
+        for item in emitted["unknown_admissions"]:
+            sample = ", ".join(f"`{s[:18]}...`" for s in item["sessions"][:3])
+            lines.append(f"- `{item['profile']}`: {item['count']} session(s) ({sample})")
         lines.append("")
     return "\n".join(lines).strip()
 
@@ -631,6 +718,8 @@ def run_hygiene(
     log_max_mb: float = DEFAULT_LOG_MAX_MB,
     max_tokens_per_turn: int = DEFAULT_MAX_TOKENS_PER_TURN,
     max_input_tokens: int = DEFAULT_MAX_INPUT_TOKENS,
+    max_bot_chat_messages: int = DEFAULT_MAX_BOT_CHAT_MESSAGES,
+    max_bot_chat_mib: float = DEFAULT_MAX_BOT_CHAT_MIB,
     now_ts: float | None = None,
     rex_lister: Callable[[], list[dict[str, Any]]] = list_sessions,
 ) -> str:
@@ -650,8 +739,11 @@ def run_hygiene(
         state_root,
         max_tokens_per_turn=max_tokens_per_turn,
         max_input_tokens=max_input_tokens,
+        max_bot_chat_messages=max_bot_chat_messages,
+        max_bot_chat_mib=max_bot_chat_mib,
     )
     stuck_deliveries = check_stuck_cron_deliveries(state_root, now_ts=now_ts)
+    unknown_admissions = check_unknown_admissions(state_root)
 
     if state_path is not None and not full:
         loaded, ok = load_json_state(state_path)
@@ -669,12 +761,15 @@ def run_hygiene(
             bloated_logs=bloated_logs,
             bloated_sessions=bloated_sessions,
             stuck_deliveries=stuck_deliveries,
+            unknown_admissions=unknown_admissions,
             stale_hours=stale_hours,
             pending_delta_step=pending_delta_step,
             kanban_max_gb=kanban_max_gb,
             log_max_mb=log_max_mb,
             max_tokens_per_turn=max_tokens_per_turn,
             max_input_tokens=max_input_tokens,
+            max_bot_chat_messages=max_bot_chat_messages,
+            max_bot_chat_mib=max_bot_chat_mib,
         )
         save_json_state(state_path, next_state)
     else:
@@ -689,6 +784,7 @@ def run_hygiene(
             "logs": bloated_logs,
             "sessions": bloated_sessions,
             "deliveries": stuck_deliveries,
+            "unknown_admissions": unknown_admissions,
         }
 
     return _format_hygiene(
@@ -734,6 +830,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_max_mb=env_float("HERMES_LOG_MAX_MB", DEFAULT_LOG_MAX_MB),
         max_tokens_per_turn=env_int("HERMES_SESSION_MAX_TOKENS_PER_TURN", DEFAULT_MAX_TOKENS_PER_TURN),
         max_input_tokens=env_int("HERMES_SESSION_MAX_INPUT_TOKENS", DEFAULT_MAX_INPUT_TOKENS),
+        max_bot_chat_messages=env_int("HERMES_BOT_CHAT_MAX_MESSAGES", DEFAULT_MAX_BOT_CHAT_MESSAGES),
+        max_bot_chat_mib=env_float("HERMES_BOT_CHAT_MAX_MIB", DEFAULT_MAX_BOT_CHAT_MIB),
     )
     if out:
         print(out)

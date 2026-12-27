@@ -252,16 +252,21 @@ def check_bloated_sessions(
                 if "id" not in cols or "input_tokens" not in cols:
                     continue
                 ended_expr = "ended_at" if "ended_at" in cols else "NULL"
+                end_reason_expr = "COALESCE(end_reason, '')" if "end_reason" in cols else "''"
                 archived_expr = "COALESCE(archived, 0)" if "archived" in cols else "0"
                 title_expr = "COALESCE(title, '')" if "title" in cols else "''"
                 calls_expr = "COALESCE(api_call_count, 0)" if "api_call_count" in cols else "0"
                 msgs_expr = "COALESCE(message_count, 0)" if "message_count" in cols else "0"
                 cache_expr = "COALESCE(cache_read_tokens, 0)" if "cache_read_tokens" in cols else "0"
-                where_clause = (
-                    f"WHERE {ended_expr} IS NULL AND {archived_expr} = 0"
-                    if "ended_at" in cols or "archived" in cols
-                    else ""
-                )
+                if "ended_at" in cols or "archived" in cols:
+                    bot_reaped = (
+                        f"({title_expr} = 'Bot Chat' AND {end_reason_expr} = 'ws_orphan_reap')"
+                        if "end_reason" in cols
+                        else "0"
+                    )
+                    where_clause = f"WHERE {archived_expr} = 0 AND ({ended_expr} IS NULL OR {bot_reaped})"
+                else:
+                    where_clause = ""
                 rows = conn.execute(
                     f"SELECT id, {title_expr}, {calls_expr}, {msgs_expr}, "
                     f"COALESCE(input_tokens, 0), {cache_expr} FROM sessions {where_clause}"

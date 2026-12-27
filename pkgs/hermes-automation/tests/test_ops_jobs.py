@@ -665,17 +665,21 @@ def test_hermes_hygiene_watch_doctor_checks(tmp_path: Path) -> None:
     try:
         sdb.execute(
             "CREATE TABLE sessions (id TEXT, title TEXT, api_call_count INT, message_count INT, "
-            "input_tokens INT, cache_read_tokens INT, ended_at REAL, archived INT)"
-        )
-        sdb.execute("INSERT INTO sessions VALUES ('s_hot', 'Bot Chat', 10, 10, 1000000, 2000000, NULL, 0)")
-        sdb.execute("INSERT INTO sessions VALUES ('s_bot_ok', 'Bot Chat', 100, 100, 20000000, 0, NULL, 0)")
-        sdb.execute(
-            "INSERT INTO sessions VALUES ('s_bot_huge', 'Bot Chat', 1000, 1349, 20000000, 0, NULL, 0)"
+            "input_tokens INT, cache_read_tokens INT, ended_at REAL, end_reason TEXT, archived INT)"
         )
         sdb.execute(
-            "INSERT INTO sessions VALUES ('s_norm_cum', 'Feature work', 100, 100, 6000000, 0, NULL, 0)"
+            "INSERT INTO sessions VALUES ('s_hot', 'Bot Chat', 10, 10, 1000000, 2000000, NULL, '', 0)"
         )
-        sdb.execute("INSERT INTO sessions VALUES ('s_done', 'Old', 1, 1, 9000000, 0, 12345.0, 0)")
+        sdb.execute(
+            "INSERT INTO sessions VALUES ('s_bot_ok', 'Bot Chat', 100, 100, 20000000, 0, NULL, '', 0)"
+        )
+        sdb.execute(
+            "INSERT INTO sessions VALUES ('s_bot_huge', 'Bot Chat', 1000, 1349, 20000000, 0, 12345.0, 'ws_orphan_reap', 0)"
+        )
+        sdb.execute(
+            "INSERT INTO sessions VALUES ('s_norm_cum', 'Feature work', 100, 100, 6000000, 0, NULL, '', 0)"
+        )
+        sdb.execute("INSERT INTO sessions VALUES ('s_done', 'Old', 1, 1, 9000000, 0, 12345.0, 'closed', 0)")
         sdb.execute("CREATE TABLE messages (session_id TEXT, content TEXT)")
         sdb.execute("INSERT INTO messages VALUES ('s_bot_huge', ?)", ("x" * 2048,))
         sdb.execute("CREATE TABLE session_admissions (target_session_id TEXT, status TEXT)")

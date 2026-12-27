@@ -202,10 +202,18 @@ in
           "morning-context.py" = "${pkgs.hermes-automation}/share/hermes-scripts/morning-context.py";
         };
         critic."gitea-pr-critic.py" = "${pkgs.hermes-automation}/share/hermes-scripts/gitea-pr-critic.py";
-        ferro."market-research-context.py" =
-          "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
-        feedme."market-research-context.py" =
-          "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+        ferro = {
+          "market-research-context.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+          "triage-promote-context.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/triage-promote-context.py";
+        };
+        feedme = {
+          "market-research-context.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+          "triage-promote-context.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/triage-promote-context.py";
+        };
         brightframe."market-research-context.py" =
           "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
         passage."market-research-context.py" =

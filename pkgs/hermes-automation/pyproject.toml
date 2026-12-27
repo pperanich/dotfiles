@@ -18,6 +18,7 @@ market-research-context = "hermes_automation.jobs.market_research_context:main"
 morning-context = "hermes_automation.jobs.morning_context:main"
 public-tls-watch = "hermes_automation.jobs.public_tls_watch:main"
 redteam-audit-watch = "hermes_automation.jobs.redteam_audit_watch:main"
+triage-promote-context = "hermes_automation.jobs.triage_promote_context:main"
 upstream-releases-check = "hermes_automation.jobs.upstream_releases:main"
 wiki-garden-check = "hermes_automation.jobs.wiki_garden_check:main"
 worker-disk-watch = "hermes_automation.jobs.worker_disk_watch:main"
@@ -34,6 +35,7 @@ cron-scripts = [
   "morning-context",
   "public-tls-watch",
   "redteam-audit-watch",
+  "triage-promote-context",
   "upstream-releases-check",
   "wiki-garden-check",
   "worker-disk-watch",

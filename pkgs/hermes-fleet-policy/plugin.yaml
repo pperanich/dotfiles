@@ -29,3 +29,4 @@ provides_tools:
   - gitea_queue_integration_merge
   - gitea_submit_pr_review
   - kanban_attach_file
+  - kanban_promote_triage

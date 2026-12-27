@@ -12,6 +12,11 @@ if __package__:
         handle_kanban_attach_file,
         is_kanban_attach_allowed,
     )
+    from .fleet_policy.kanban_promote_tool import (
+        KANBAN_PROMOTE_TRIAGE_TOOL_SCHEMA,
+        handle_kanban_promote_triage,
+        is_triage_promote_allowed_for_active_profile,
+    )
     from .fleet_policy.loader import (
         MAX_SECTION_CHARS,
         render_common_section,
@@ -41,6 +46,11 @@ else:
         KANBAN_ATTACH_FILE_TOOL_SCHEMA,
         handle_kanban_attach_file,
         is_kanban_attach_allowed,
+    )
+    from fleet_policy.kanban_promote_tool import (
+        KANBAN_PROMOTE_TRIAGE_TOOL_SCHEMA,
+        handle_kanban_promote_triage,
+        is_triage_promote_allowed_for_active_profile,
     )
     from fleet_policy.loader import (
         MAX_SECTION_CHARS,
@@ -153,4 +163,11 @@ def register(ctx: Any) -> None:
         schema=KANBAN_ATTACH_FILE_TOOL_SCHEMA,
         handler=lambda params, **_: handle_kanban_attach_file(params),
         check_fn=is_kanban_attach_allowed,
+    )
+    ctx.register_tool(
+        name="kanban_promote_triage",
+        toolset="fleet_kanban_promote",
+        schema=KANBAN_PROMOTE_TRIAGE_TOOL_SCHEMA,
+        handler=lambda params, **_: handle_kanban_promote_triage(params),
+        check_fn=is_triage_promote_allowed_for_active_profile,
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sqlite3
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -18,6 +19,11 @@ if str(_PKG_ROOT) not in sys.path:
 
 from fleet_policy.kanban_attach_tool import (  # noqa: E402
     handle_kanban_attach_file,
+)
+from fleet_policy.kanban_promote_tool import (  # noqa: E402
+    check_promotion_eligibility,
+    handle_kanban_promote_triage,
+    is_triage_promote_allowed_for_active_profile,
 )
 from fleet_policy.loader import (  # noqa: E402
     MAX_SECTION_CHARS,
@@ -195,6 +201,7 @@ def test_multiplex_idempotent_registration(tmp_path: Path) -> None:
     assert ("gitea_queue_integration_merge", "fleet_merge") in tools
     assert ("gitea_submit_pr_review", "fleet_merge") in tools
     assert ("kanban_attach_file", "fleet_kanban_attach") in tools
+    assert ("kanban_promote_triage", "fleet_kanban_promote") in tools
 
 
 def test_merge_tool_fail_closed_and_argument_validation(tmp_path: Path) -> None:
@@ -1282,3 +1289,196 @@ def test_compare_commits_tool_gating_incremental_diff_and_rebase_detection(tmp_p
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_kanban_promote_triage_scope_ci_gate_and_args(tmp_path: Path) -> None:
+    state_root = tmp_path / ".hermes"
+    ferro_home = state_root / "profiles" / "ferro"
+    feedme_home = state_root / "profiles" / "feedme"
+    passage_home = state_root / "profiles" / "passage"
+    for p in (ferro_home, feedme_home, passage_home, state_root / "state"):
+        p.mkdir(parents=True)
+
+    # Only ferro and feedme are enabled; other profiles, workers, and delegated children are blocked.
+    assert is_triage_promote_allowed_for_active_profile(hermes_home=ferro_home, env={}) is True
+    assert is_triage_promote_allowed_for_active_profile(hermes_home=feedme_home, env={}) is True
+    assert is_triage_promote_allowed_for_active_profile(hermes_home=passage_home, env={}) is False
+    assert (
+        is_triage_promote_allowed_for_active_profile(
+            hermes_home=ferro_home, env={"HERMES_KANBAN_TASK": "t_11112222"}
+        )
+        is False
+    )
+    assert (
+        is_triage_promote_allowed_for_active_profile(
+            hermes_home=ferro_home, env={"HERMES_DELEGATED_CHILD_CONTEXT": "1"}
+        )
+        is False
+    )
+    # Profile directory wins over spoofed HERMES_PROFILE env.
+    assert (
+        is_triage_promote_allowed_for_active_profile(
+            hermes_home=passage_home, env={"HERMES_PROFILE": "ferro"}
+        )
+        is False
+    )
+
+    promoted_calls: list[tuple[str, str, str, str, int]] = []
+
+    def fake_promote(
+        board: str, task_id: str, *, profile: str, reason: str, max_active: int
+    ) -> dict[str, Any]:
+        promoted_calls.append((board, task_id, profile, reason, max_active))
+        return {
+            "ok": True,
+            "board": board,
+            "task_id": task_id,
+            "title": "Test card",
+            "status": "ready",
+            "active_after": 1,
+            "cap": max_active,
+            "reason": reason,
+        }
+
+    # Cross-board promotion refused.
+    cross = json.loads(
+        handle_kanban_promote_triage(
+            {"task_id": "t_aaaabbbb", "board": "feed-me", "reason": "High priority milestone fix"},
+            hermes_home=ferro_home,
+            env={},
+            promote_fn=fake_promote,
+        )
+    )
+    assert cross["ok"] is False and "only promote on board 'ferro'" in cross["error"]
+
+    # Unauthorized profile refused.
+    unauth = json.loads(
+        handle_kanban_promote_triage(
+            {"task_id": "t_aaaabbbb", "reason": "High priority milestone fix"},
+            hermes_home=passage_home,
+            env={},
+            promote_fn=fake_promote,
+        )
+    )
+    assert unauth["ok"] is False and "disabled for profile 'passage'" in unauth["error"]
+
+    # Dispatched worker refused.
+    worker = json.loads(
+        handle_kanban_promote_triage(
+            {"task_id": "t_aaaabbbb", "reason": "High priority milestone fix"},
+            hermes_home=ferro_home,
+            env={"HERMES_KANBAN_TASK": "t_99998888"},
+            promote_fn=fake_promote,
+        )
+    )
+    assert worker["ok"] is False and "dispatched Kanban worker" in worker["error"]
+
+    # Short reason and over-cap max_active refused.
+    short = json.loads(
+        handle_kanban_promote_triage(
+            {"task_id": "t_aaaabbbb", "reason": "short"},
+            hermes_home=ferro_home,
+            env={},
+            promote_fn=fake_promote,
+        )
+    )
+    assert short["ok"] is False and "at least 10 characters" in short["error"]
+
+    over_cap = json.loads(
+        handle_kanban_promote_triage(
+            {"task_id": "t_aaaabbbb", "reason": "High priority milestone fix", "max_active": 3},
+            hermes_home=ferro_home,
+            env={},
+            promote_fn=fake_promote,
+        )
+    )
+    assert over_cap["ok"] is False and "between 1 and 2" in over_cap["error"]
+
+    # Red main blocks promotion; green main allows it.
+    health_path = state_root / "state" / "gitea-main-health.json"
+    health_path.write_text(
+        json.dumps(
+            {
+                "repos": {
+                    "pperanich/ferro": {"state": "red"},
+                    "pperanich/feed-me": {"state": "green"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    red_res = json.loads(
+        handle_kanban_promote_triage(
+            {"task_id": "t_aaaabbbb", "reason": "Unblocks conformance wave"},
+            hermes_home=ferro_home,
+            env={},
+            promote_fn=fake_promote,
+        )
+    )
+    assert red_res["ok"] is False and "main CI is currently red" in red_res["error"]
+
+    ok_feedme = json.loads(
+        handle_kanban_promote_triage(
+            {"task_id": "t_28194e07", "reason": "Restores Android CI and unblocks todo child"},
+            hermes_home=feedme_home,
+            env={},
+            promote_fn=fake_promote,
+        )
+    )
+    assert ok_feedme["ok"] is True
+    assert promoted_calls == [
+        ("feed-me", "t_28194e07", "feedme", "Restores Android CI and unblocks todo child", 2)
+    ]
+
+
+def test_kanban_promote_triage_sqlite_eligibility_checks() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY,
+            title TEXT,
+            status TEXT,
+            assignee TEXT,
+            block_recurrences INTEGER DEFAULT 0,
+            block_kind TEXT
+        );
+        CREATE TABLE task_links (
+            parent_id TEXT,
+            child_id TEXT
+        );
+        INSERT INTO tasks VALUES ('t_run1', 'Active 1', 'running', 'ferro', 0, NULL);
+        INSERT INTO tasks VALUES ('t_elig', 'Eligible code card', 'triage', 'ferro', 0, NULL);
+        INSERT INTO tasks VALUES ('t_other', 'Critic followup', 'triage', 'critic', 0, NULL);
+        INSERT INTO tasks VALUES ('t_bloop', 'Looped card', 'triage', 'ferro', 2, 'manual');
+        INSERT INTO tasks VALUES ('t_child', 'Blocked by parent', 'triage', 'ferro', 0, NULL);
+        INSERT INTO tasks VALUES ('t_ready', 'Already ready', 'ready', 'ferro', 0, NULL);
+        INSERT INTO task_links VALUES ('t_elig', 't_child');
+        """
+    )
+
+    # Cap reached (1 running + 1 ready == 2) refuses even eligible card.
+    info, err = check_promotion_eligibility(conn, "t_elig", expected_assignee="ferro", max_active=2)
+    assert info is None and err is not None and "2 active card(s) (cap 2)" in err
+
+    # Free one active slot -> eligible card passes!
+    conn.execute("UPDATE tasks SET status = 'done' WHERE id = 't_ready'")
+    info, err = check_promotion_eligibility(conn, "t_elig", expected_assignee="ferro", max_active=2)
+    assert err is None and info == {"task_id": "t_elig", "title": "Eligible code card", "active_before": 1}
+
+    # Wrong assignee refused.
+    info, err = check_promotion_eligibility(conn, "t_other", expected_assignee="ferro", max_active=2)
+    assert info is None and err is not None and "only @ferro cards" in err
+
+    # Prior block recurrences refused.
+    info, err = check_promotion_eligibility(conn, "t_bloop", expected_assignee="ferro", max_active=2)
+    assert info is None and err is not None and "block history" in err
+
+    # Open parent dependency refused.
+    info, err = check_promotion_eligibility(conn, "t_child", expected_assignee="ferro", max_active=2)
+    assert info is None and err is not None and "unsatisfied parent dependencies: t_elig (triage)" in err
+
+    # Non-triage status refused.
+    info, err = check_promotion_eligibility(conn, "t_run1", expected_assignee="ferro", max_active=2)
+    assert info is None and err is not None and "only 'triage' tasks" in err
+    conn.close()

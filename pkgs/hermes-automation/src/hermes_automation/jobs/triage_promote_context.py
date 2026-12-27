@@ -443,6 +443,9 @@ def evaluate_triage_promote_gate(
 ) -> tuple[bool, str]:
     """Return ``(should_wake, output_text)`` for Hermes's cron pre-agent wake gate."""
     now = time.time() if now_ts is None else now_ts
+    # Stay quiet while the gateway is draining for a pending reload (max_spawn=0).
+    if (paths.state_root / ".gateway-reload-pending").is_file():
+        return False, WAKE_FALSE_LINE
     ci_state = read_main_ci_state(paths.state_root, project.repo)
     if ci_state == "red":
         return False, WAKE_FALSE_LINE

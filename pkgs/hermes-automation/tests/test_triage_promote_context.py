@@ -137,6 +137,13 @@ def test_wake_false_when_at_cap_red_main_or_no_eligible_cards(tmp_path: Path) ->
     conn.commit()
     conn.close()
 
+    # Pending gateway drain/reload suppresses wake until restart finishes.
+    pending_sentinel = paths.state_root / ".gateway-reload-pending"
+    pending_sentinel.write_text("pending\n", encoding="utf-8")
+    woke_drain, out_drain = tpc.evaluate_triage_promote_gate(project, paths, dry_run=True, now_ts=1000.0)
+    assert woke_drain is False and json.loads(out_drain) == {"wakeAgent": False}
+    pending_sentinel.unlink()
+
     woke, out = tpc.evaluate_triage_promote_gate(project, paths, dry_run=True, now_ts=1000.0)
     assert woke is True
     assert "t_child" in out

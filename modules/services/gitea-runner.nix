@@ -497,8 +497,20 @@ _: {
             -exec /bin/rm -rf -- {} +
         fi
 
-        if [ -x /usr/bin/xcrun ]; then
+        if [ -x /usr/bin/xcrun ] && ! /usr/bin/pgrep -u ${lib.escapeShellArg cfg.user} -iE 'xcodebuild|simctl|xctest' >/dev/null 2>&1; then
+          /usr/bin/xcrun simctl shutdown all >/dev/null 2>&1 || true
           /usr/bin/xcrun simctl delete unavailable >/dev/null 2>&1 || true
+          sim_devices=${lib.escapeShellArg "${cfg.stateDir}/Library/Developer/CoreSimulator/Devices"}
+          if [ -d "$sim_devices" ]; then
+            max_sim_kib=$((${toString cfg.cachePrune.simulatorMaxDeviceGiB} * 1024 * 1024))
+            for dev_dir in "$sim_devices"/*; do
+              [ -d "$dev_dir" ] || continue
+              dev_kib=$(${pkgs.coreutils}/bin/du -sk "$dev_dir" | ${pkgs.coreutils}/bin/cut -f1)
+              if [ "$dev_kib" -ge "$max_sim_kib" ]; then
+                /usr/bin/xcrun simctl erase "$(/usr/bin/basename "$dev_dir")" >/dev/null 2>&1 || true
+              fi
+            done
+          fi
         fi
       '';
     in
@@ -634,6 +646,12 @@ _: {
             type = lib.types.ints.positive;
             default = 2;
             description = "Remove runner Xcode DerivedData directories untouched for this many days.";
+          };
+
+          simulatorMaxDeviceGiB = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 2;
+            description = "Erase idle runner CoreSimulator devices larger than this many GiB.";
           };
         };
       };

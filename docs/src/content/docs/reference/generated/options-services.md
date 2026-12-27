@@ -2879,6 +2879,15 @@ Daily prune of actcache, stale Xcode DerivedData, and unavailable simulators.
 - **Platform**: Darwin
 - **Declared in**: `modules/services/gitea-runner.nix`
 
+#### `my.giteaRunner.cachePrune.simulatorMaxDeviceGiB`
+
+Erase idle runner CoreSimulator devices larger than this many GiB.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `2`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/gitea-runner.nix`
+
 #### `my.giteaRunner.capacity`
 
 Maximum number of concurrent jobs the runner will execute.

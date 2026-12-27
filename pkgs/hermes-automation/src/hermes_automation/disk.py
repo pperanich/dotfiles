@@ -18,8 +18,8 @@ _TASK_ID_RE = re.compile(r"(?:^|[^A-Za-z0-9])(t_[0-9a-f]{6,12})(?:[^A-Za-z0-9]|$
 
 
 def is_target_dir_name(name: str) -> bool:
-    """Return True for Cargo target directory names (`target`, `cargo-target`, `*-target`)."""
-    return name in {"target", "cargo-target"} or name.endswith("-target")
+    """Return True for Cargo target directory names (`target`, `cargo-target`, `target-*`, `*-target`)."""
+    return name in {"target", "cargo-target"} or name.startswith("target-") or name.endswith("-target")
 
 
 def target_dir_owner_stem(name: str) -> str:

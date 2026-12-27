@@ -99,6 +99,7 @@ def test_disk_helpers(tmp_path: Path) -> None:
     assert disk.is_cargo_target_dir(tmp_path / "missing") is False
     assert disk.is_target_dir_name("target") is True
     assert disk.is_target_dir_name("cargo-target") is True
+    assert disk.is_target_dir_name("target-diag") is True
     assert disk.is_target_dir_name("feed-me-crux-http-0-20-1-target") is True
     assert disk.is_target_dir_name("src") is False
     assert disk.target_dir_owner_stem("feed-me-crux-http-0-20-1-probe-target") == "feed-me-crux-http-0-20-1"

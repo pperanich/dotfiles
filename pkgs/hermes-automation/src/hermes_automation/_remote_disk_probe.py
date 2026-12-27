@@ -43,7 +43,7 @@ def _collect_load_metrics(active_ps_blob: str) -> dict[str, Any]:
 
 
 def _is_target_dir_name(name: str) -> bool:
-    return name in {"target", "cargo-target"} or name.endswith("-target")
+    return name in {"target", "cargo-target"} or name.startswith("target-") or name.endswith("-target")
 
 
 def _target_owner_stem(name: str) -> str:
@@ -229,6 +229,75 @@ def _try_prune_merged(wt: Path, fetched_parents: set[Path], *, fetch_origin: boo
         return None
 
 
+def _prune_shared_cargo_targets(
+    targets_root: Path,
+    *,
+    max_total_gib: float,
+    active_rex_blob: str,
+    active_ps_blob: str,
+    now: float,
+    stale_days: float = 2.0,
+) -> list[dict[str, Any]]:
+    if not targets_root.is_dir():
+        return []
+    cargo_busy = bool(re.search(r"\b(?:cargo|rustc)\b", active_ps_blob))
+    cleaned: list[dict[str, Any]] = []
+    entries: list[tuple[float, int, Path]] = []
+    for entry in sorted(targets_root.iterdir()):
+        if not entry.is_dir() or entry.is_symlink():
+            continue
+        if (
+            entry.name in active_rex_blob
+            or str(entry) in active_rex_blob
+            or entry.name in active_ps_blob
+            or str(entry) in active_ps_blob
+        ):
+            continue
+        if not cargo_busy:
+            for inc in (entry / "debug" / "incremental", entry / "release" / "incremental"):
+                if inc.is_dir() and not inc.is_symlink():
+                    sz = _du_bytes(inc)
+                    shutil.rmtree(inc, ignore_errors=True)
+                    if sz > 0:
+                        cleaned.append(
+                            {
+                                "worktree": f"cargo-targets/{entry.name}/{inc.parent.name}/incremental",
+                                "path": str(inc),
+                                "reclaimed_gib": round(sz / GIB, 2),
+                            }
+                        )
+        mtime = _worktree_latest_mtime(entry)
+        size_b = _du_bytes(entry)
+        if not cargo_busy and stale_days > 0 and mtime > 0 and mtime <= (now - stale_days * 86400.0):
+            shutil.rmtree(entry, ignore_errors=True)
+            cleaned.append(
+                {
+                    "worktree": f"cargo-targets/{entry.name}",
+                    "path": str(entry),
+                    "reclaimed_gib": round(size_b / GIB, 2),
+                }
+            )
+            continue
+        entries.append((mtime, size_b, entry))
+
+    if not cargo_busy and max_total_gib >= 0:
+        cap_b = int(max_total_gib * GIB)
+        total_b = sum(sz for _, sz, _ in entries)
+        for _mtime, sz, entry in sorted(entries, key=lambda item: item[0]):
+            if total_b <= cap_b:
+                break
+            shutil.rmtree(entry, ignore_errors=True)
+            total_b -= sz
+            cleaned.append(
+                {
+                    "worktree": f"cargo-targets/{entry.name}",
+                    "path": str(entry),
+                    "reclaimed_gib": round(sz / GIB, 2),
+                }
+            )
+    return cleaned
+
+
 def run_probe(
     *,
     host_id: str,
@@ -239,6 +308,8 @@ def run_probe(
     disk_path: str = "/",
     extra_dirs: dict[str, str] | None = None,
     prune_merged_hours: float = 2.0,
+    cargo_targets_dir: str | None = None,
+    cargo_targets_max_gib: float = 50.0,
     fetch_origin: bool = True,
     now_ts: float | None = None,
 ) -> dict[str, Any]:
@@ -246,53 +317,64 @@ def run_probe(
     now = time.time() if now_ts is None else now_ts
     cleaned: list[dict[str, Any]] = []
     pruned: list[dict[str, Any]] = []
-    if wt_root.is_dir():
-        ps_ok = active_ps_blob is not None
-        if active_ps_blob is None:
-            try:
-                ps_proc = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=False)
-                if ps_proc.returncode == 0:
-                    active_ps_blob = ps_proc.stdout
-                    ps_ok = True
-            except (OSError, subprocess.SubprocessError):
-                ps_ok = False
+    ps_ok = active_ps_blob is not None
+    if active_ps_blob is None:
+        try:
+            ps_proc = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=False)
+            if ps_proc.returncode == 0:
+                active_ps_blob = ps_proc.stdout
+                ps_ok = True
+        except (OSError, subprocess.SubprocessError):
+            ps_ok = False
 
-        if ps_ok and active_ps_blob is not None:
-            cutoff = now - auto_clean_days * 86400.0
-            prune_cutoff = now - prune_merged_hours * 3600.0
-            fetched_parents: set[Path] = set()
-            for wt in sorted(wt_root.iterdir()):
-                if not wt.is_dir() or wt.is_symlink():
+    if wt_root.is_dir() and ps_ok and active_ps_blob is not None:
+        cutoff = now - auto_clean_days * 86400.0
+        prune_cutoff = now - prune_merged_hours * 3600.0
+        fetched_parents: set[Path] = set()
+        for wt in sorted(wt_root.iterdir()):
+            if not wt.is_dir() or wt.is_symlink():
+                continue
+            stem = _target_owner_stem(wt.name)
+            if wt.name in active_rex_blob or str(wt) in active_rex_blob:
+                continue
+            if wt.name in active_ps_blob or str(wt) in active_ps_blob:
+                continue
+            if stem and (stem in active_rex_blob or stem in active_ps_blob):
+                continue
+            is_standalone_target = _is_target_dir_name(wt.name) and _is_cargo_target(wt)
+            mtime = _worktree_latest_mtime(wt)
+            if (
+                not is_standalone_target
+                and prune_merged_hours >= 0
+                and (prune_merged_hours == 0 or (mtime > 0 and mtime <= prune_cutoff))
+            ):
+                pruned_entry = _try_prune_merged(wt, fetched_parents, fetch_origin=fetch_origin)
+                if pruned_entry is not None:
+                    pruned.append(pruned_entry)
                     continue
-                stem = _target_owner_stem(wt.name)
-                if wt.name in active_rex_blob or str(wt) in active_rex_blob:
-                    continue
-                if wt.name in active_ps_blob or str(wt) in active_ps_blob:
-                    continue
-                if stem and (stem in active_rex_blob or stem in active_ps_blob):
-                    continue
-                is_standalone_target = _is_target_dir_name(wt.name) and _is_cargo_target(wt)
-                mtime = _worktree_latest_mtime(wt)
-                if (
-                    not is_standalone_target
-                    and prune_merged_hours >= 0
-                    and (prune_merged_hours == 0 or (mtime > 0 and mtime <= prune_cutoff))
-                ):
-                    pruned_entry = _try_prune_merged(wt, fetched_parents, fetch_origin=fetch_origin)
-                    if pruned_entry is not None:
-                        pruned.append(pruned_entry)
-                        continue
-                if auto_clean_days > 0 and mtime > 0 and mtime <= cutoff:
-                    for target_dir in _find_cargo_targets(wt):
-                        size_b = _du_bytes(target_dir)
-                        shutil.rmtree(target_dir, ignore_errors=True)
-                        cleaned.append(
-                            {
-                                "worktree": wt.name,
-                                "path": str(target_dir),
-                                "reclaimed_gib": round(size_b / GIB, 2),
-                            }
-                        )
+            if auto_clean_days > 0 and mtime > 0 and mtime <= cutoff:
+                for target_dir in _find_cargo_targets(wt):
+                    size_b = _du_bytes(target_dir)
+                    shutil.rmtree(target_dir, ignore_errors=True)
+                    cleaned.append(
+                        {
+                            "worktree": wt.name,
+                            "path": str(target_dir),
+                            "reclaimed_gib": round(size_b / GIB, 2),
+                        }
+                    )
+
+    if ps_ok and active_ps_blob is not None:
+        ct_root = Path(cargo_targets_dir) if cargo_targets_dir else (Path.home() / ".cache" / "cargo-targets")
+        cleaned.extend(
+            _prune_shared_cargo_targets(
+                ct_root,
+                max_total_gib=cargo_targets_max_gib,
+                active_rex_blob=active_rex_blob,
+                active_ps_blob=active_ps_blob,
+                now=now,
+            )
+        )
 
     usage = shutil.disk_usage(disk_path)
     worktrees: list[dict[str, Any]] = []
@@ -315,6 +397,7 @@ def run_probe(
     dirs_to_check = extra_dirs or {
         "sccache": "/var/cache/feedme-sccache",
         "cargo": str(Path.home() / ".cargo"),
+        "cargo_targets": str(Path.home() / ".cache" / "cargo-targets"),
     }
     extras: dict[str, float] = {}
     for label, raw_path in dirs_to_check.items():

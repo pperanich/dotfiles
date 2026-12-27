@@ -1312,3 +1312,158 @@ def test_clean_orphaned_cache_worktree_dirs_and_shutdown_idle_simulators(tmp_pat
     assert "ferro-worktrees/t_22a0af5f-target" in out
     assert "iPhone 18 Pro" in out
     assert "\u2014" not in out
+
+
+def test_clean_shared_cargo_targets_and_nested_proof_dd_and_bloated_simulators(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    six_hours_ago = now - 6 * 3600.0
+    three_days_ago = now - 72 * 3600.0
+
+    # 1) Nested derived-data inside /tmp/kanban-proof-<tid>/ preserves logs & screenshots.
+    tmp_dir = tmp_path / "tmp"
+    proof = tmp_dir / "kanban-proof-t_13e03f70"
+    dd1 = proof / "derived-data"
+    dd2 = proof / "round2" / "derived-data"
+    (dd1 / "Build" / "Products").mkdir(parents=True)
+    (dd2 / "ModuleCache.noindex").mkdir(parents=True)
+    (proof / "r4-ci.log").write_text("ok", encoding="utf-8")
+    (proof / "round2" / "shot.png").write_bytes(b"png")
+    for p in (dd1 / "Build", dd1, dd2 / "ModuleCache.noindex", dd2):
+        os.utime(p, (three_days_ago, three_days_ago))
+
+    _t, dds = disk_watch.clean_external_cache_dirs(
+        cache_root=None,
+        library_caches_dir=None,
+        temp_dirs=(tmp_dir,),
+        auto_clean_days=1.0,
+        min_prune_hours=2.0,
+        active_rex_blob="",
+        active_ps_blob="",
+        task_statuses={("ferro", "t_13e03f70"): "triage"},
+        now_ts=now,
+    )
+    assert {d["name"] for d in dds} == {
+        "kanban-proof-t_13e03f70/derived-data",
+        "kanban-proof-t_13e03f70/round2/derived-data",
+    }
+    assert not dd1.exists()
+    assert not dd2.exists()
+    assert (proof / "r4-ci.log").is_file()
+    assert (proof / "round2" / "shot.png").is_file()
+
+    # 2) Shared ~/.cache/cargo-targets pruning: incremental stripped, stale/done task removed,
+    #    busy cargo preserves shared repo dir, and size cap evicts oldest idle shared dir.
+    ct_root = tmp_path / "cargo-targets"
+    done_dir = ct_root / "feed-me-t_28db06e7"
+    (done_dir / "debug" / "incremental").mkdir(parents=True)
+    (done_dir / "debug" / "bin").write_bytes(b"a" * 4096)
+    for p in (done_dir / "debug", done_dir):
+        os.utime(p, (six_hours_ago, six_hours_ago))
+
+    old_shared = ct_root / "ferro-strength-profile"
+    (old_shared / "debug" / "incremental").mkdir(parents=True)
+    (old_shared / "debug" / "bin").write_bytes(b"b" * 4096)
+    for p in (old_shared / "debug", old_shared):
+        os.utime(p, (three_days_ago, three_days_ago))
+
+    fresh_a = ct_root / "ferro"
+    (fresh_a / "debug" / "incremental" / "x").mkdir(parents=True)
+    (fresh_a / "debug" / "incremental" / "x" / "blob").write_bytes(b"i" * 4096)
+    (fresh_a / "debug" / "bin").write_bytes(b"c" * 4096)
+    os.utime(fresh_a / "debug", (now - 3600.0, now - 3600.0))
+    os.utime(fresh_a, (now - 3600.0, now - 3600.0))
+
+    fresh_b = ct_root / "feed-me"
+    (fresh_b / "debug").mkdir(parents=True)
+    (fresh_b / "debug" / "bin").write_bytes(b"d" * 4096)
+    os.utime(fresh_b / "debug", (now - 60.0, now - 60.0))
+    os.utime(fresh_b, (now - 60.0, now - 60.0))
+
+    # While cargo is busy, shared dirs stay untouched; done task-scoped dir still cleans.
+    busy_cleaned = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="",
+        active_ps_blob="cargo test -p ferro",
+        auto_clean_days=1.0,
+        shared_stale_days=2.0,
+        min_prune_hours=2.0,
+        max_total_gib=0.0,
+        task_statuses={("feed-me", "t_28db06e7"): "done"},
+        now_ts=now,
+    )
+    assert any(c["worktree"] == "cargo-targets/feed-me-t_28db06e7" for c in busy_cleaned)
+    assert not done_dir.exists()
+    assert old_shared.is_dir()
+    assert (fresh_a / "debug" / "incremental").is_dir()
+
+    # When cargo is idle, incremental is stripped, stale old_shared is removed, and max_total_gib=0 evicts fresh dirs.
+    idle_cleaned = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="",
+        active_ps_blob="",
+        auto_clean_days=1.0,
+        shared_stale_days=2.0,
+        min_prune_hours=2.0,
+        max_total_gib=0.0,
+        now_ts=now,
+    )
+    names = {c["worktree"] for c in idle_cleaned}
+    assert "cargo-targets/ferro/debug/incremental" in names
+    assert "cargo-targets/ferro-strength-profile" in names
+    assert "cargo-targets/ferro" in names
+    assert "cargo-targets/feed-me" in names
+    assert not old_shared.exists()
+    assert not fresh_a.exists()
+    assert not fresh_b.exists()
+
+    # 3) Bloated idle CoreSimulator erasure skips when Apple builds run and erases oversized devices when idle.
+    sim_root = tmp_path / "Devices"
+    big_dev = sim_root / "UUID-BIG"
+    small_dev = sim_root / "UUID-SMALL"
+    big_dev.mkdir(parents=True)
+    small_dev.mkdir(parents=True)
+    (big_dev / "poster.bin").write_bytes(b"z" * 16384)
+    (small_dev / "tiny.bin").write_bytes(b"s" * 10)
+
+    sim_calls: list[list[str]] = []
+
+    def fake_simctl(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        sim_calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    assert (
+        disk_watch.erase_bloated_idle_simulators(
+            sim_root, "xcodebuild test", max_device_gib=0.000008, platform="darwin", runner=fake_simctl
+        )
+        == []
+    )
+    erased = disk_watch.erase_bloated_idle_simulators(
+        sim_root, "zsh", max_device_gib=0.000008, platform="darwin", runner=fake_simctl
+    )
+    assert [e["udid"] for e in erased] == ["UUID-BIG"]
+    assert sim_calls == [
+        ["xcrun", "simctl", "erase", "UUID-BIG"],
+        ["xcrun", "simctl", "delete", "unavailable"],
+    ]
+
+    # 4) Remote disk probe bounds cargo-targets too.
+    rem_ct = tmp_path / "remote-ct"
+    rem_old = rem_ct / "ferro"
+    (rem_old / "debug" / "incremental").mkdir(parents=True)
+    (rem_old / "debug" / "bin").write_bytes(b"r" * 4096)
+    os.utime(rem_old / "debug", (three_days_ago, three_days_ago))
+    os.utime(rem_old, (three_days_ago, three_days_ago))
+    rem_res = _remote_disk_probe.run_probe(
+        host_id="pp-wsl1",
+        worktree_root=str(tmp_path / "empty-wt"),
+        auto_clean_days=1.0,
+        active_rex_blob="",
+        active_ps_blob="",
+        disk_path=str(tmp_path),
+        extra_dirs={},
+        cargo_targets_dir=str(rem_ct),
+        cargo_targets_max_gib=50.0,
+        now_ts=now,
+    )
+    assert any(c["worktree"] == "cargo-targets/ferro" for c in rem_res["cleaned_targets"])
+    assert not rem_old.exists()

@@ -57,13 +57,14 @@ in
             # Share compiled Rust dependency artifacts across concurrent Kanban/Rex worktrees.
             file.".cargo/config.toml".text = ''
               [build]
+              incremental = false
               rustc-wrapper = "${pkgs.sccache}/bin/sccache"
               rustflags = ["--remap-path-prefix=${config.home.homeDirectory}/.cargo/registry/src=/cargo-registry"]
 
               [env]
               CARGO_INCREMENTAL = { value = "0", force = false }
               SCCACHE_DIR = { value = "${sccacheDir}", force = false }
-              SCCACHE_CACHE_SIZE = { value = "25G", force = false }
+              SCCACHE_CACHE_SIZE = { value = "15G", force = false }
             '';
           };
         }
@@ -76,7 +77,7 @@ in
       CARGO_INCREMENTAL = "0";
       OPENCODE_CONFIG_DIR = "${config.home.homeDirectory}/.config/opencode/profiles/default/";
       SCCACHE_DIR = sccacheDir;
-      SCCACHE_CACHE_SIZE = "25G";
+      SCCACHE_CACHE_SIZE = "15G";
     };
   };
 

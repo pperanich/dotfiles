@@ -291,6 +291,7 @@ let
           && !(lib.hasInfix "/nix/store/" (
             builtins.toJSON ms1Eval.config.launchd.daemons.hermes-drain-reload.serviceConfig.ProgramArguments
           ))
+          && ms1Eval.config.launchd.daemons.hermes-drain-reload.serviceConfig.StartInterval == 300
           && builtins.any (
             p: (p.pname or p.name or "") == "rustup"
           ) wslEval.config.my.hermesWorker.extraPackages

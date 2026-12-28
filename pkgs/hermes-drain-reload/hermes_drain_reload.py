@@ -335,10 +335,18 @@ def drain_and_reload(
             log("another drain-reload instance holds lock; exiting")
             return 0
 
-        boot_ts = (ops.boot_time or (lambda: default_boot_time(ops.run)))()
         gw_pending_file = hermes_home / ".gateway-reload-pending"
         gw_active_file = hermes_home / ".gateway-active-hash"
         gw_desired_file = hermes_home / ".gateway-desired-hash"
+        rex_pending_file = rex_state_dir / ".reload-pending" if rex_state_dir is not None else None
+
+        if not gw_pending_file.is_file() and not (rex_pending_file and rex_pending_file.is_file()):
+            restored, msg = resume_kanban(hermes_home, uid=uid, gid=gid)
+            if restored:
+                log(f"no reload pending; {msg}")
+            return 0
+
+        boot_ts = (ops.boot_time or (lambda: default_boot_time(ops.run)))()
 
         gw_pending = _clear_if_stale_marker(
             gw_pending_file,
@@ -349,9 +357,9 @@ def drain_and_reload(
         )
 
         rex_pending = False
-        if rex_state_dir is not None:
+        if rex_state_dir is not None and rex_pending_file is not None:
             rex_pending = _clear_if_stale_marker(
-                rex_state_dir / ".reload-pending",
+                rex_pending_file,
                 rex_state_dir / ".active-rex-bin",
                 rex_state_dir / ".desired-rex-bin",
                 boot_ts=boot_ts,

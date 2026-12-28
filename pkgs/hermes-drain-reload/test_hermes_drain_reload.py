@@ -205,6 +205,57 @@ class DrainReloadTests(unittest.TestCase):
         self.assertTrue((self.home / ".gateway-reload-pending").exists())
         self.assertEqual(hdr.read_max_spawn(self.home), "4")
 
+        # Subsequent periodic tick once the running task finishes must complete the reload.
+        _init_kanban_db(db, [("t_1", "done", "long build")])
+        rc2 = hdr.drain_and_reload(
+            hermes_home=self.home,
+            gateway_label="ai.hermes.gateway",
+            rex_state_dir=None,
+            rex_plist=None,
+            rex_bin=None,
+            rex_label="org.nixos.hermes-rex",
+            user=None,
+            uid=None,
+            gid=None,
+            poll_seconds=5.0,
+            timeout_seconds=10.0,
+            ops=ops,
+        )
+        self.assertEqual(rc2, 0)
+        self.assertIn(["/bin/launchctl", "kickstart", "-k", "system/ai.hermes.gateway"], calls)
+        self.assertFalse((self.home / ".gateway-reload-pending").exists())
+        self.assertEqual(hdr.read_max_spawn(self.home), "4")
+
+    def test_idle_tick_runs_no_subprocesses(self) -> None:
+        calls: list[list[str]] = []
+        boot_calls = [0]
+
+        def fail_boot() -> float | None:
+            boot_calls[0] += 1
+            return 10.0
+
+        ops = hdr.Ops(
+            run=lambda argv: (calls.append(argv), subprocess.CompletedProcess(argv, 0, "", ""))[1],
+            boot_time=fail_boot,
+        )
+        rc = hdr.drain_and_reload(
+            hermes_home=self.home,
+            gateway_label="ai.hermes.gateway",
+            rex_state_dir=self.rex_state,
+            rex_plist=self.rex_plist,
+            rex_bin="/bin/rex",
+            rex_label="org.nixos.hermes-rex",
+            user="hermes",
+            uid=502,
+            gid=502,
+            poll_seconds=1.0,
+            timeout_seconds=10.0,
+            ops=ops,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [])
+        self.assertEqual(boot_calls[0], 0)
+
     def test_boot_recovery_clears_preboot_markers_and_restores_max_spawn(self) -> None:
         hdr.drain_kanban(self.home)
         self.assertEqual(hdr.read_max_spawn(self.home), "0")

@@ -1490,6 +1490,7 @@ in
                   ProgramArguments = wait4pathArgs "/etc/hermes/drain-reload";
                   WorkingDirectory = workspaceDir;
                   RunAtLoad = true;
+                  StartInterval = 300;
                   KeepAlive = false;
                   ProcessType = "Background";
                   StandardOutPath = "${logDir}/drain-reload.stdout.log";

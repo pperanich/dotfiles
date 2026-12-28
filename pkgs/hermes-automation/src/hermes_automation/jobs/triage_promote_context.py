@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -30,6 +31,14 @@ MAX_DIGEST_CHARS = 9000
 MAX_BODY_EXCERPT_CHARS = 220
 
 WAKE_FALSE_LINE = json.dumps({"wakeAgent": False})
+
+_HUMAN_TITLE_PREFIX_RE = re.compile(r"^\s*(?:owner|operator)\s*:", re.IGNORECASE)
+_HOLD_MARKER_RE = re.compile(
+    r"(?:<!--\s*hermes-hold\b|hold\s+before\b|owner\s+approval\s+required"
+    r"|approval-required\s+list|do\s+not\s+auto-?promote|outside\s+the\s+owner-approved)",
+    re.IGNORECASE,
+)
+_PR_REF_RE = re.compile(r"(?:/pulls/\d+\b|\bPR\s*#\d+\b)", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +104,7 @@ class TriageCandidate:
 class BoardSnapshot:
     active_cards: tuple[BoardTaskBrief, ...]
     waiting_todo: tuple[BoardTaskBrief, ...]
+    blocked_open_prs: tuple[BoardTaskBrief, ...]
     recent_done: tuple[BoardTaskBrief, ...]
     eligible_triage: tuple[TriageCandidate, ...]
 
@@ -203,21 +213,28 @@ def query_board_snapshot(
     """Query active cards, waiting todo cards, recent done cards, and eligible triage candidates."""
     db_path = state_root / "kanban" / "boards" / project.board / "kanban.db"
     if not db_path.is_file():
-        return BoardSnapshot(active_cards=(), waiting_todo=(), recent_done=(), eligible_triage=())
+        return BoardSnapshot(
+            active_cards=(), waiting_todo=(), blocked_open_prs=(), recent_done=(), eligible_triage=()
+        )
 
     try:
         with open_sqlite_ro(db_path) as conn:
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "tasks" not in tables:
-                return BoardSnapshot(active_cards=(), waiting_todo=(), recent_done=(), eligible_triage=())
+                return BoardSnapshot(
+                    active_cards=(), waiting_todo=(), blocked_open_prs=(), recent_done=(), eligible_triage=()
+                )
             cols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
             if "id" not in cols or "status" not in cols:
-                return BoardSnapshot(active_cards=(), waiting_todo=(), recent_done=(), eligible_triage=())
+                return BoardSnapshot(
+                    active_cards=(), waiting_todo=(), blocked_open_prs=(), recent_done=(), eligible_triage=()
+                )
 
             title_expr = "title" if "title" in cols else "''"
             assignee_expr = "COALESCE(assignee, '')" if "assignee" in cols else "''"
             priority_expr = "COALESCE(priority, 0)" if "priority" in cols else "0"
             body_expr = "COALESCE(body, '')" if "body" in cols else "''"
+            result_expr = "COALESCE(result, '')" if "result" in cols else "''"
             created_expr = "created_at" if "created_at" in cols else "NULL"
             updated_expr = "updated_at" if "updated_at" in cols else "NULL"
             completed_expr = "completed_at" if "completed_at" in cols else "NULL"
@@ -232,10 +249,22 @@ def query_board_snapshot(
                     for p, c in conn.execute("SELECT parent_id, child_id FROM task_links").fetchall()
                 ]
 
+            comments_by_task: dict[str, list[str]] = {}
+            if "task_comments" in tables:
+                ccols = {row[1] for row in conn.execute("PRAGMA table_info(task_comments)")}
+                cbody = "body" if "body" in ccols else ("content" if "content" in ccols else "")
+                if cbody and "task_id" in ccols:
+                    for ctid, ctext in conn.execute(
+                        f"SELECT task_id, {cbody} FROM task_comments ORDER BY rowid DESC"
+                    ).fetchall():
+                        bucket = comments_by_task.setdefault(str(ctid), [])
+                        if len(bucket) < 10 and ctext:
+                            bucket.append(str(ctext))
+
             rows = conn.execute(
                 f"SELECT id, {title_expr}, status, {assignee_expr}, {priority_expr}, {body_expr}, "
-                f"{created_expr}, {updated_expr}, {completed_expr}, {block_rec_expr}, {block_kind_expr} "
-                "FROM tasks"
+                f"{result_expr}, {created_expr}, {updated_expr}, {completed_expr}, {block_rec_expr}, "
+                f"{block_kind_expr} FROM tasks"
             ).fetchall()
 
             status_by_id: dict[str, str] = {str(r[0]): str(r[2] or "").strip().lower() for r in rows}
@@ -248,6 +277,7 @@ def query_board_snapshot(
 
             active_cards: list[BoardTaskBrief] = []
             waiting_todo: list[BoardTaskBrief] = []
+            blocked_open_prs: list[BoardTaskBrief] = []
             done_rows: list[tuple[float, str, BoardTaskBrief]] = []
             eligible_triage: list[TriageCandidate] = []
 
@@ -258,6 +288,7 @@ def query_board_snapshot(
                 assignee_raw,
                 priority_raw,
                 body_raw,
+                result_raw,
                 created_raw,
                 updated_raw,
                 completed_raw,
@@ -278,6 +309,24 @@ def query_board_snapshot(
                             title=title,
                         )
                     )
+                elif status == "blocked":
+                    texts = (
+                        title,
+                        str(body_raw or ""),
+                        str(result_raw or ""),
+                        *comments_by_task.get(tid, ()),
+                    )
+                    if any(_PR_REF_RE.search(t) for t in texts) and not any(
+                        _HOLD_MARKER_RE.search(t) for t in texts
+                    ):
+                        blocked_open_prs.append(
+                            BoardTaskBrief(
+                                task_id=tid,
+                                status="blocked",
+                                assignee=assignee or "unassigned",
+                                title=title,
+                            )
+                        )
                 elif status == "todo":
                     open_parents = tuple(
                         sorted(
@@ -317,6 +366,11 @@ def query_board_snapshot(
                 elif status == "triage":
                     if assignee != project.assignee:
                         continue
+                    if _HUMAN_TITLE_PREFIX_RE.search(title):
+                        continue
+                    triage_texts = (title, str(body_raw or ""), *comments_by_task.get(tid, ()))
+                    if any(_HOLD_MARKER_RE.search(t) for t in triage_texts):
+                        continue
                     try:
                         block_rec = int(block_rec_raw or 0)
                     except (TypeError, ValueError):
@@ -349,11 +403,14 @@ def query_board_snapshot(
                         )
                     )
     except sqlite3.Error:
-        return BoardSnapshot(active_cards=(), waiting_todo=(), recent_done=(), eligible_triage=())
+        return BoardSnapshot(
+            active_cards=(), waiting_todo=(), blocked_open_prs=(), recent_done=(), eligible_triage=()
+        )
 
     active_order = {s: i for i, s in enumerate(ACTIVE_STATUSES)}
     active_cards.sort(key=lambda c: (active_order.get(c.status, 99), c.task_id))
     waiting_todo.sort(key=lambda c: c.task_id)
+    blocked_open_prs.sort(key=lambda c: c.task_id)
     done_rows.sort(key=lambda item: (item[0], item[1]), reverse=True)
     recent_done = tuple(item[2] for item in done_rows[:recent_done_limit])
     eligible_triage.sort(key=lambda c: (0 if c.unblocks_todo else 1, -c.priority, c.created_ts, c.task_id))
@@ -361,6 +418,7 @@ def query_board_snapshot(
     return BoardSnapshot(
         active_cards=tuple(active_cards),
         waiting_todo=tuple(waiting_todo),
+        blocked_open_prs=tuple(blocked_open_prs),
         recent_done=recent_done,
         eligible_triage=tuple(eligible_triage),
     )
@@ -508,6 +566,12 @@ def evaluate_triage_promote_gate(
         for card in snapshot.waiting_todo:
             parents = ", ".join(card.open_parents) if card.open_parents else "none"
             lines.append(f"- {card.task_id} [@{card.assignee}, waiting on: {parents}] {card.title}")
+
+    if snapshot.blocked_open_prs:
+        lines.append("")
+        lines.append("**Blocked cards with open PRs (avoid overlapping files/branches):**")
+        for card in snapshot.blocked_open_prs[:6]:
+            lines.append(f"- {card.task_id} [@{card.assignee}] {card.title}")
 
     lines.append("")
     lines.append(f"**Recently completed cards (last {len(snapshot.recent_done)}):**")

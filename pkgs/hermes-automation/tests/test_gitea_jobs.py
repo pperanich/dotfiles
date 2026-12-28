@@ -1560,3 +1560,91 @@ def test_redteam_audit_watch_enriches_missing_loc_for_unseen_prs_only(tmp_path: 
     assert len(kanban_calls) == 1
     body = kanban_calls[0][1][kanban_calls[0][1].index("--body") + 1]
     assert "+3800/-1400" in body
+
+
+def test_reconcile_queued_merges_auto_refreshes_outdated_green_pr(tmp_path: Path) -> None:
+    db_path = tmp_path / "kanban" / "boards" / "feed-me" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY,
+            title TEXT,
+            status TEXT,
+            assignee TEXT,
+            body TEXT,
+            result TEXT,
+            completion_contract TEXT
+        );
+        CREATE TABLE task_comments (task_id TEXT, body TEXT);
+        INSERT INTO tasks VALUES (
+            't_200',
+            'Fix GCP spend forecast',
+            'scheduled',
+            'critic',
+            '',
+            '',
+            ''
+        );
+        INSERT INTO task_comments VALUES (
+            't_200',
+            'Queued auto-merge <!-- hermes-queued-merge: repo=pperanich/feed-me pr=200 sha=111111111111 implementer=feedme -->'
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    kanban_calls: list[tuple[str, list[str]]] = []
+    refresh_calls: list[tuple[str, int, str | None]] = []
+    refresh_counts: dict[str, int] = {}
+
+    def fake_pr(_repo: str, _num: int) -> dict[str, object]:
+        return {
+            "state": "open",
+            "merged": False,
+            "mergeable": True,
+            "head_sha": "111111111111aaaa",
+            "base_sha": "bbbbbbbbbbbb9999",
+            "merge_base": "aaaaaaaaaaaa0000",
+            "title": "fix(monitoring): forecast GCP spend",
+            "ci_state": "success",
+            "failed_contexts": [],
+        }
+
+    def fake_refresh(repo: str, pr_num: int, *, title: str | None = None) -> dict[str, object]:
+        refresh_calls.append((repo, pr_num, title))
+        return {"ok": True, "head_sha": "222222222222bbbb"}
+
+    actions = ci.reconcile_queued_merges(
+        tmp_path,
+        pr_fetcher=fake_pr,
+        kanban_runner=lambda b, a: kanban_calls.append((b, list(a))) or (True, "ok"),
+        main_shas_by_repo={"pperanich/feed-me": "bbbbbbbbbbbb9999"},
+        branch_refresher=fake_refresh,
+        refresh_counts_state=refresh_counts,
+        max_outdated_refreshes=2,
+        now_ts=1000.0,
+    )
+    assert refresh_calls == [("pperanich/feed-me", 200, "fix(monitoring): forecast GCP spend")]
+    assert refresh_counts["pperanich/feed-me#200"] == 1
+    assert any("Refreshed outdated queued PR" in a and "2222222" in a for a in actions)
+    assert any(cmd[0] == "comment" and "sha=222222222222bbbb" in cmd[2] for _b, cmd in kanban_calls)
+
+    # Exceeding max_outdated_refreshes reopens the card to the implementer.
+    refresh_counts["pperanich/feed-me#200"] = 2
+    kanban_calls.clear()
+    actions2 = ci.reconcile_queued_merges(
+        tmp_path,
+        pr_fetcher=fake_pr,
+        kanban_runner=lambda b, a: kanban_calls.append((b, list(a))) or (True, "ok"),
+        main_shas_by_repo={"pperanich/feed-me": "bbbbbbbbbbbb9999"},
+        branch_refresher=fake_refresh,
+        refresh_counts_state=refresh_counts,
+        max_outdated_refreshes=2,
+        now_ts=1100.0,
+    )
+    assert any("exceeded 2 outdated-branch refreshes" in a for a in actions2)
+    assert ("feed-me", ["assign", "t_200", "feedme"]) in kanban_calls
+    assert any(cmd[0] == "unblock" for _b, cmd in kanban_calls)

@@ -30,6 +30,7 @@ TRACKS_MARKER_PREFIX = "<!-- hermes-tracks:"
 RED_MAIN_PAUSE_PREFIX = "<!-- hermes-red-main-pause:"
 DEFAULT_GITEA_BASE_URL = "https://gitea.prestonperanich.com"
 MAX_STATE_ENTRIES = 500
+MAX_OUTDATED_REFRESHES = 3
 
 _QUEUED_MERGE_RE = re.compile(
     r"<!--\s*hermes-queued-merge:\s*repo=([^\s]+)\s+pr=(\d+)\s+sha=([0-9a-fA-F]{7,40})(?:\s+implementer=([^\s]+))?\s*-->"
@@ -300,11 +301,58 @@ def fetch_pr_status(repo: str, pr_number: int, client: GiteaClient | None = None
         "mergeable": pr.get("mergeable"),
         "head_sha": head_sha,
         "base_sha": base_sha,
+        "base_ref": str((pr.get("base") or {}).get("ref") or "main").strip(),
+        "merge_base": str(pr.get("merge_base") or "").strip(),
+        "title": str(pr.get("title") or "").strip(),
         "merge_commit_sha": str(pr.get("merge_commit_sha") or "").strip(),
         "html_url": str(pr.get("html_url") or ""),
         "ci_state": ci_state,
         "failed_contexts": failed_contexts,
     }
+
+
+def refresh_outdated_queued_pr(
+    repo: str,
+    pr_number: int,
+    *,
+    title: str | None = None,
+    client: GiteaClient | None = None,
+) -> dict[str, Any]:
+    """Cancel stale auto-merge, merge base into an outdated PR branch, and re-queue auto-merge."""
+    api = client or GiteaClient.from_env()
+    try:
+        api.delete(f"/api/v1/repos/{repo}/pulls/{pr_number}/merge", ignore_not_found=True, timeout=20.0)
+        api.post_empty(f"/api/v1/repos/{repo}/pulls/{pr_number}/update?style=merge", timeout=30.0)
+        pr = api.get_json(f"/api/v1/repos/{repo}/pulls/{pr_number}", timeout=15.0)
+    except Exception as exc:
+        return {"ok": False, "conflict": "conflict" in str(exc).lower(), "error": str(exc)}
+    if not isinstance(pr, dict):
+        return {"ok": False, "conflict": False, "error": f"unexpected PR payload for {repo}#{pr_number}"}
+    new_sha = str((pr.get("head") or {}).get("sha") or "").strip()
+    if pr.get("mergeable") is False:
+        return {
+            "ok": False,
+            "conflict": True,
+            "head_sha": new_sha,
+            "error": f"merge conflict after updating {repo}#{pr_number} onto base",
+        }
+    if not new_sha:
+        return {"ok": False, "conflict": False, "error": "refreshed PR missing head sha"}
+    payload: dict[str, Any] = {
+        "Do": "squash",
+        "head_commit_id": new_sha,
+        "merge_when_checks_succeed": True,
+        "delete_branch_after_merge": True,
+        "force_merge": False,
+    }
+    clean_title = str(title or pr.get("title") or "").strip()
+    if clean_title:
+        payload["MergeTitleField"] = clean_title
+    try:
+        api.post_json(f"/api/v1/repos/{repo}/pulls/{pr_number}/merge", payload, timeout=30.0)
+    except Exception as exc:
+        return {"ok": False, "conflict": False, "head_sha": new_sha, "error": str(exc)}
+    return {"ok": True, "head_sha": new_sha}
 
 
 def diff_repo_state(
@@ -427,12 +475,18 @@ def reconcile_queued_merges(
     kanban_runner: Callable[[str, Sequence[str]], tuple[bool, str]] | None = None,
     repo_profiles: Mapping[str, str] = DEFAULT_REPO_PROFILES,
     contract_blocked_state: dict[str, Any] | None = None,
+    main_shas_by_repo: Mapping[str, str] | None = None,
+    branch_refresher: Callable[..., dict[str, Any]] | None = None,
+    refresh_counts_state: dict[str, Any] | None = None,
+    max_outdated_refreshes: int = MAX_OUTDATED_REFRESHES,
     gitea_base_url: str | None = None,
     now_ts: float | None = None,
 ) -> list[str]:
     """Reconcile Kanban cards parked in blocked/scheduled waiting on Gitea queued_for_ci merges."""
     now = time.time() if now_ts is None else now_ts
     runner = kanban_runner or (lambda b, a: default_kanban_runner(b, a, state_root=state_root))
+    refresher = branch_refresher or refresh_outdated_queued_pr
+    refreshes = refresh_counts_state if refresh_counts_state is not None else {}
     actions: list[str] = []
     marked = query_marked_kanban_tasks(
         state_root,
@@ -454,6 +508,7 @@ def reconcile_queued_merges(
 
         sha7 = (info.get("head_sha") or marker_sha)[:7]
         if info.get("merged"):
+            refreshes.pop(f"{repo}#{pr_num}", None)
             msg = _complete_merged_card(
                 runner,
                 board=task.board,
@@ -504,9 +559,99 @@ def reconcile_queued_merges(
                 actions.append(f"- Failed reopening `[{task.board}]` #{task.card_id}: {err_u}")
             continue
 
+        # Auto-refresh green queued PRs held behind main by block_on_outdated_branch=true.
+        merge_base = str(info.get("merge_base") or "").strip().lower()
+        main_tip = str((main_shas_by_repo or {}).get(repo) or info.get("base_sha") or "").strip().lower()
+        if (
+            ci_state == "success"
+            and mergeable is not False
+            and merge_base
+            and main_tip
+            and not (merge_base.startswith(main_tip[:12]) or main_tip.startswith(merge_base[:12]))
+        ):
+            refresh_key = f"{repo}#{pr_num}"
+            prior_refreshes = int(refreshes.get(refresh_key) or 0)
+            implementer = (
+                parsed.get("implementer") or task.implementer or repo_profiles.get(repo) or task.board
+            )
+            if prior_refreshes >= max_outdated_refreshes:
+                reason = (
+                    f"Reopened from queued_for_ci on {repo}#{pr_num} ({sha7}): branch stayed outdated "
+                    f"behind main after {prior_refreshes} automatic refresh(es)"
+                )
+                if implementer and implementer != task.assignee:
+                    runner(task.board, ["assign", task.card_id, implementer])
+                ok_u, err_u = runner(task.board, ["unblock", task.card_id, "--reason", reason])
+                if ok_u:
+                    actions.append(
+                        f"- Reopened `[{task.board}]` #{task.card_id} -> `{implementer}`: "
+                        f"`{repo}` PR #{pr_num} exceeded {max_outdated_refreshes} outdated-branch refreshes"
+                    )
+                else:
+                    actions.append(f"- Failed reopening `[{task.board}]` #{task.card_id}: {err_u}")
+                continue
+
+            res = refresher(repo, pr_num, title=info.get("title"))
+            if res.get("ok") and res.get("head_sha"):
+                new_sha = str(res["head_sha"]).strip()
+                new_sha7 = new_sha[:7]
+                refreshes[refresh_key] = prior_refreshes + 1
+                impl_part = f" implementer={implementer}" if implementer else ""
+                marker = f"<!-- hermes-queued-merge: repo={repo} pr={pr_num} sha={new_sha}{impl_part} -->"
+                runner(
+                    task.board,
+                    [
+                        "comment",
+                        task.card_id,
+                        (
+                            f"Auto-updated outdated queued PR #{pr_num} on {repo} onto main "
+                            f"({sha7} -> {new_sha7}, refresh {prior_refreshes + 1}/{max_outdated_refreshes}) "
+                            f"and re-queued auto-merge. {marker}"
+                        ),
+                    ],
+                )
+                if task.status == "blocked":
+                    runner(
+                        task.board,
+                        [
+                            "schedule",
+                            task.card_id,
+                            f"Waiting on Gitea CI auto-merge for {repo}#{pr_num} ({new_sha7}) {marker}",
+                        ],
+                    )
+                actions.append(
+                    f"- Refreshed outdated queued PR `[{task.board}]` #{task.card_id}: "
+                    f"`{repo}` PR #{pr_num} ({sha7} -> `{new_sha7}`)"
+                )
+                continue
+
+            err_detail = str(res.get("error") or "branch update failed")
+            if res.get("conflict"):
+                reason = f"Reopened from queued_for_ci on {repo}#{pr_num} ({sha7}): {err_detail}"
+                if implementer and implementer != task.assignee:
+                    runner(task.board, ["assign", task.card_id, implementer])
+                ok_u, err_u = runner(task.board, ["unblock", task.card_id, "--reason", reason])
+                if ok_u:
+                    actions.append(
+                        f"- Reopened `[{task.board}]` #{task.card_id} -> `{implementer}`: "
+                        f"`{repo}` PR #{pr_num} (branch refresh conflict)"
+                    )
+                else:
+                    actions.append(f"- Failed reopening `[{task.board}]` #{task.card_id}: {err_u}")
+                continue
+            actions.append(
+                f"- Refresh failed for outdated queued PR `[{task.board}]` #{task.card_id} "
+                f"(`{repo}`#{pr_num}): {err_detail}"
+            )
+            continue
+
         # Pending CI: park blocked cards into scheduled so they stay out of the human blocked column.
         if task.status == "blocked":
-            marker = f"<!-- hermes-queued-merge: repo={repo} pr={pr_num} sha={info.get('head_sha') or marker_sha} -->"
+            impl_part = f" implementer={parsed['implementer']}" if parsed.get("implementer") else ""
+            marker = (
+                f"<!-- hermes-queued-merge: repo={repo} pr={pr_num} "
+                f"sha={info.get('head_sha') or marker_sha}{impl_part} -->"
+            )
             ok_s, _ = runner(
                 task.board,
                 [
@@ -924,6 +1069,11 @@ def run_watch(
         if ok and loaded and isinstance(loaded.get("reconciled_notices"), dict)
         else {}
     )
+    queued_merge_refreshes: dict[str, Any] = (
+        dict(loaded["queued_merge_refreshes"])
+        if ok and loaded and isinstance(loaded.get("queued_merge_refreshes"), dict)
+        else {}
+    )
     failures_by_repo: dict[str, list[dict[str, Any]]] = {}
     pulls_by_repo: dict[str, list[dict[str, Any]]] = {}
     errors_by_repo: dict[str, str] = {}
@@ -953,12 +1103,19 @@ def run_watch(
 
     reconcile_actions: list[str] = []
     if state_root is not None:
+        main_shas = {
+            repo: str(info.get("sha") or "").strip()
+            for repo, info in repos_health.items()
+            if str(info.get("sha") or "").strip()
+        }
         reconcile_actions.extend(
             reconcile_queued_merges(
                 state_root,
                 pr_fetcher=pr_status_fetcher,
                 kanban_runner=kanban_runner,
                 contract_blocked_state=contract_blocked,
+                main_shas_by_repo=main_shas,
+                refresh_counts_state=queued_merge_refreshes,
                 gitea_base_url=gitea_base_url,
                 now_ts=now_ts,
             )
@@ -996,6 +1153,7 @@ def run_watch(
             "repos": next_repos,
             "contract_blocked": _prune_state_map(contract_blocked),
             "reconciled_notices": _prune_state_map(reconciled_notices),
+            "queued_merge_refreshes": _prune_state_map(queued_merge_refreshes),
         },
     )
 

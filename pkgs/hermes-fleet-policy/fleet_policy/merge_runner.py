@@ -1159,50 +1159,121 @@ def run_merge(
             }
 
     merge_url = f"{base_url}/api/v1/repos/{repo}/pulls/{pr_number}/merge"
-    payload: dict[str, object] = {
-        "Do": "squash",
-        "head_commit_id": actual_head_sha,
-        "merge_when_checks_succeed": True,
-        "delete_branch_after_merge": True,
-        "force_merge": False,
-    }
-    if title:
-        payload["MergeTitleField"] = title.strip()
-    if message:
-        payload["MergeMessageField"] = message.strip()
-
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        merge_url,
-        data=body,
-        method="POST",
-        headers=_headers(token, content_type="application/json"),
-    )
-    try:
+    def _post_merge(commit_sha: str) -> tuple[int, str]:
+        payload: dict[str, object] = {
+            "Do": "squash",
+            "head_commit_id": commit_sha,
+            "merge_when_checks_succeed": True,
+            "delete_branch_after_merge": True,
+            "force_merge": False,
+        }
+        if title:
+            payload["MergeTitleField"] = title.strip()
+        if message:
+            payload["MergeMessageField"] = message.strip()
+        req = urllib.request.Request(
+            merge_url,
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers=_headers(token, content_type="application/json"),
+        )
         with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
-            code = int(resp.status)
-            raw = resp.read(8192).decode("utf-8", errors="replace").strip()
-            status = "merged" if code == 200 else "queued_for_ci" if code == 201 else "accepted"
-            out: dict[str, Any] = {
-                "ok": True,
-                "status": status,
-                "http_status": code,
-                "repo": repo,
-                "pr_number": pr_number,
-                "head_sha": actual_head_sha,
-                "base_branch": base_ref,
-                "ci_state": ci_state,
-                "status_counts": status_counts,
-                "detail": raw[:400],
-            }
-            if status == "queued_for_ci":
-                marker = f"<!-- hermes-queued-merge: repo={repo} pr={pr_number} sha={actual_head_sha} -->"
-                out["kanban_marker"] = marker
-                out["next_action"] = (
-                    "Do NOT call kanban_complete yet. Call kanban_block with kind='transient' and include "
-                    f"kanban_marker ({marker}) so gitea-ci-watch completes on merge or reopens on CI failure."
-                )
-            return out
+            return int(resp.status), resp.read(8192).decode("utf-8", errors="replace").strip()
+
+    def _try_refresh_outdated_branch() -> tuple[str | None, str | None]:
+        """Merge base branch into PR when Gitea holds a green PR due to block_on_outdated_branch."""
+        merge_base = str(pr_data.get("merge_base") or "").strip()
+        if not merge_base:
+            return None, None
+        try:
+            br = _get_json(f"{base_url}/api/v1/repos/{repo}/branches/{urllib.parse.quote(base_ref, safe='')}", token, ctx)
+        except Exception:
+            return None, None
+        base_tip = str(((br or {}).get("commit") or {}).get("id") or "").strip() if isinstance(br, dict) else ""
+        if not base_tip or _sha_matches(merge_base, base_tip):
+            return None, None
+
+        # Cancel stale auto-merge on the outdated SHA before updating the PR branch.
+        del_req = urllib.request.Request(merge_url, method="DELETE", headers=_headers(token))
+        try:
+            with urllib.request.urlopen(del_req, context=ctx, timeout=20):
+                pass
+        except urllib.error.HTTPError as exc:
+            if int(exc.code) != 404:
+                return None, f"failed cancelling stale auto-merge before branch update (HTTP {exc.code})"
+        except Exception as exc:
+            return None, f"failed cancelling stale auto-merge before branch update: {exc}"
+
+        upd_url = f"{base_url}/api/v1/repos/{repo}/pulls/{pr_number}/update?style=merge"
+        upd_req = urllib.request.Request(upd_url, data=b"", method="POST", headers=_headers(token))
+        try:
+            with urllib.request.urlopen(upd_req, context=ctx, timeout=30):
+                pass
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(4096).decode("utf-8", errors="replace").strip()
+            return None, f"PR branch is outdated behind {base_ref} and auto-update failed: {_sanitize_error(detail, token) or f'HTTP {exc.code}'}"
+        except Exception as exc:
+            return None, f"PR branch is outdated behind {base_ref} and auto-update failed: {_sanitize_error(str(exc), token)}"
+
+        try:
+            refreshed_pr = _get_json(pr_url, token, ctx)
+        except Exception as exc:
+            return None, f"failed reading refreshed PR head after branch update: {_sanitize_error(str(exc), token)}"
+        new_sha = str((refreshed_pr.get("head") or {}).get("sha") or "").strip() if isinstance(refreshed_pr, dict) else ""
+        if not new_sha or _sha_matches(new_sha, actual_head_sha):
+            return None, None
+        if isinstance(refreshed_pr, dict) and refreshed_pr.get("mergeable") is False:
+            return None, f"PR #{pr_number} became unmergeable after updating onto {base_ref}"
+        return new_sha, None
+
+    try:
+        code, raw = _post_merge(actual_head_sha)
+        status = "merged" if code == 200 else "queued_for_ci" if code == 201 else "accepted"
+        effective_sha = actual_head_sha
+        branch_updated = False
+
+        # Green PR held as queued_for_ci usually means block_on_outdated_branch=true; refresh once.
+        if status == "queued_for_ci" and ci_state == "success":
+            new_sha, refresh_err = _try_refresh_outdated_branch()
+            if refresh_err:
+                return {
+                    "ok": False,
+                    "status": "rejected",
+                    "repo": repo,
+                    "pr_number": pr_number,
+                    "head_sha": actual_head_sha,
+                    "error": refresh_err[:500],
+                }
+            if new_sha:
+                code, raw = _post_merge(new_sha)
+                status = "merged" if code == 200 else "queued_for_ci" if code == 201 else "accepted"
+                effective_sha = new_sha
+                branch_updated = True
+                ci_state = "pending"
+
+        out: dict[str, Any] = {
+            "ok": True,
+            "status": status,
+            "http_status": code,
+            "repo": repo,
+            "pr_number": pr_number,
+            "head_sha": effective_sha,
+            "base_branch": base_ref,
+            "ci_state": ci_state,
+            "status_counts": status_counts,
+            "detail": raw[:400],
+        }
+        if branch_updated:
+            out["branch_updated"] = True
+            out["previous_head_sha"] = actual_head_sha
+        if status == "queued_for_ci":
+            marker = f"<!-- hermes-queued-merge: repo={repo} pr={pr_number} sha={effective_sha} -->"
+            out["kanban_marker"] = marker
+            out["next_action"] = (
+                "Do NOT call kanban_complete yet. Call kanban_block with kind='transient' and include "
+                f"kanban_marker ({marker}) so gitea-ci-watch completes on merge or reopens on CI failure."
+            )
+        return out
     except urllib.error.HTTPError as exc:
         err_body = exc.read(8192).decode("utf-8", errors="replace").strip()
         return {

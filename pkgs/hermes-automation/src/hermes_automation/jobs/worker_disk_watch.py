@@ -764,6 +764,7 @@ def clean_shared_cargo_targets(
     auto_clean_days: float = 1.0,
     shared_stale_days: float = 2.0,
     min_prune_hours: float = 2.0,
+    terminal_prune_hours: float | None = None,
     max_total_gib: float = 50.0,
     task_statuses: Mapping[tuple[str, str], str] | None = None,
     now_ts: float | None = None,
@@ -774,12 +775,21 @@ def clean_shared_cargo_targets(
         return []
     now = time.time() if now_ts is None else now_ts
     cargo_busy = bool(re.search(r"\b(?:cargo|rustc)\b", active_ps_blob))
+    effective_terminal_hours = (
+        terminal_prune_hours
+        if terminal_prune_hours is not None
+        else (
+            0.0
+            if emergency
+            else (min(min_prune_hours, 1.0 / 6.0) if min_prune_hours > 0 else min_prune_hours)
+        )
+    )
     statuses_by_id: dict[str, set[str]] = {}
     for (_board, tid), status in (task_statuses or {}).items():
         statuses_by_id.setdefault(tid, set()).add(status)
 
     cleaned: list[dict[str, Any]] = []
-    remaining: list[tuple[float, int, Path, str | None]] = []
+    remaining: list[tuple[int, float, int, Path, str | None]] = []
 
     def _is_entry_busy(entry: Path, task_id: str | None) -> bool:
         tokens = [entry.name, str(entry)]
@@ -792,6 +802,39 @@ def clean_shared_cargo_targets(
             continue
         task_id = extract_task_id(entry.name)
         busy = _is_entry_busy(entry, task_id) or (task_id is None and cargo_busy)
+        # Snapshot mtime BEFORE pruning incremental/, which otherwise touches debug/release mtime to now.
+        mtime = _derived_data_latest_mtime(entry)
+        card_states = statuses_by_id.get(task_id) if task_id else None
+        is_terminal = bool(task_id is not None and card_states and card_states <= {"done", "archived"})
+        is_protected = bool(not emergency and card_states and (card_states & PROTECTED_CARD_STATUSES))
+
+        if not busy and not is_protected:
+            stale = False
+            if is_terminal and effective_terminal_hours >= 0:
+                stale = effective_terminal_hours == 0 or (
+                    mtime > 0 and mtime <= (now - effective_terminal_hours * 3600.0)
+                )
+            elif task_id is not None and auto_clean_days > 0:
+                stale = mtime > 0 and mtime <= (now - auto_clean_days * 86400.0)
+            elif task_id is None and shared_stale_days > 0:
+                stale = mtime > 0 and mtime <= (now - shared_stale_days * 86400.0)
+
+            if stale:
+                size_b = dir_size_bytes(entry)
+                try:
+                    shutil.rmtree(entry)
+                except OSError:
+                    remaining.append((0 if is_terminal else 1, mtime, size_b, entry, task_id))
+                    continue
+                cleaned.append(
+                    {
+                        "worktree": f"cargo-targets/{entry.name}",
+                        "path": str(entry),
+                        "reclaimed_gib": round(size_b / GIB, 2),
+                    }
+                )
+                continue
+
         if not busy:
             for profile in ("debug", "release"):
                 inc = entry / profile / "incremental"
@@ -809,47 +852,13 @@ def clean_shared_cargo_targets(
                         }
                     )
 
-        mtime = _derived_data_latest_mtime(entry)
         size_b = dir_size_bytes(entry)
-        if busy:
-            remaining.append((mtime, size_b, entry, task_id))
-            continue
-
-        card_states = statuses_by_id.get(task_id) if task_id else None
-        is_protected = bool(not emergency and card_states and (card_states & PROTECTED_CARD_STATUSES))
-        if is_protected:
-            remaining.append((mtime, size_b, entry, task_id))
-            continue
-
-        stale = False
-        if task_id is not None:
-            if card_states and card_states <= {"done", "archived"} and min_prune_hours >= 0:
-                stale = mtime > 0 and mtime <= (now - min_prune_hours * 3600.0)
-            elif auto_clean_days > 0:
-                stale = mtime > 0 and mtime <= (now - auto_clean_days * 86400.0)
-        elif shared_stale_days > 0:
-            stale = mtime > 0 and mtime <= (now - shared_stale_days * 86400.0)
-
-        if stale:
-            try:
-                shutil.rmtree(entry)
-            except OSError:
-                remaining.append((mtime, size_b, entry, task_id))
-                continue
-            cleaned.append(
-                {
-                    "worktree": f"cargo-targets/{entry.name}",
-                    "path": str(entry),
-                    "reclaimed_gib": round(size_b / GIB, 2),
-                }
-            )
-            continue
-        remaining.append((mtime, size_b, entry, task_id))
+        remaining.append((0 if is_terminal else 1, mtime, size_b, entry, task_id))
 
     if max_total_gib >= 0:
         cap_b = int(max_total_gib * GIB)
-        total_b = sum(sz for _, sz, _, _ in remaining)
-        for _mtime, sz, entry, task_id in sorted(remaining, key=lambda item: item[0]):
+        total_b = sum(sz for _, _, sz, _, _ in remaining)
+        for _prio, _mtime, sz, entry, task_id in sorted(remaining, key=lambda item: (item[0], item[1])):
             if total_b <= cap_b:
                 break
             if _is_entry_busy(entry, task_id) or (task_id is None and cargo_busy):
@@ -1274,6 +1283,7 @@ def inspect_local_host(
                 active_ps,
                 auto_clean_days=effective_clean_days,
                 min_prune_hours=prune_merged_hours,
+                terminal_prune_hours=0.0 if pre_usage.used_pct >= pressure_clean_pct else None,
                 max_total_gib=effective_ct_max_gib,
                 task_statuses=task_statuses,
                 now_ts=now,

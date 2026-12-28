@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,7 @@ from .merge_runner import (
     DEFAULT_ALLOWED_BRANCHES,
     DEFAULT_MAX_DIFF_CHARS,
     DENIED_REPOS,
+    _load_critic_token,
     compare_commits,
     get_file_at_ref,
     get_pr_file_diff,
@@ -240,6 +241,18 @@ def _fleet_policy_settings(*, hermes_home: Path | None = None) -> dict[str, Any]
 
 def is_merge_allowed_for_active_profile(*, hermes_home: Path | None = None) -> bool:
     return _fleet_policy_settings(hermes_home=hermes_home).get("allow_integration_merge") is True
+
+
+def is_submit_review_allowed_for_active_profile(
+    *,
+    hermes_home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Expose gitea_submit_pr_review only when dedicated critic Gitea auth is actually configured."""
+    if not is_merge_allowed_for_active_profile(hermes_home=hermes_home):
+        return False
+    source = os.environ if env is None else env
+    return bool(_load_critic_token(source))
 
 
 def is_gitea_read_allowed_for_active_profile(*, hermes_home: Path | None = None) -> bool:

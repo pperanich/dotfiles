@@ -104,3 +104,37 @@ class GiteaClient:
             raise GiteaError(f"Gitea HTTP {exc.code} on {api_path}: {detail or exc.reason}") from exc
         except urllib.error.URLError as exc:
             raise GiteaError(f"Gitea request failed on {api_path}: {exc.reason}") from exc
+
+    def post_empty(self, api_path: str, *, timeout: float = 30.0) -> Any:
+        req = urllib.request.Request(
+            self._url(api_path),
+            data=b"",
+            method="POST",
+            headers=self._headers(accept="application/json"),
+        )
+        try:
+            with urllib.request.urlopen(req, context=self.ssl_context, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(4096).decode("utf-8", errors="replace").strip()
+            raise GiteaError(f"Gitea HTTP {exc.code} on {api_path}: {detail or exc.reason}") from exc
+        except urllib.error.URLError as exc:
+            raise GiteaError(f"Gitea request failed on {api_path}: {exc.reason}") from exc
+
+    def delete(self, api_path: str, *, ignore_not_found: bool = False, timeout: float = 20.0) -> int:
+        req = urllib.request.Request(
+            self._url(api_path),
+            method="DELETE",
+            headers=self._headers(accept="application/json"),
+        )
+        try:
+            with urllib.request.urlopen(req, context=self.ssl_context, timeout=timeout) as resp:
+                return int(resp.status)
+        except urllib.error.HTTPError as exc:
+            if ignore_not_found and int(exc.code) == 404:
+                return 404
+            detail = exc.read(4096).decode("utf-8", errors="replace").strip()
+            raise GiteaError(f"Gitea HTTP {exc.code} on {api_path}: {detail or exc.reason}") from exc
+        except urllib.error.URLError as exc:
+            raise GiteaError(f"Gitea request failed on {api_path}: {exc.reason}") from exc

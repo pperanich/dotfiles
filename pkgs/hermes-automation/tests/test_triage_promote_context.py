@@ -232,3 +232,35 @@ def test_main_rejects_disallowed_profile_and_supports_help(
 
     assert tpc.main(["--dry-run"]) == 0
     assert json.loads(capsys.readouterr().out) == {"wakeAgent": False}
+
+
+def test_hold_markers_owner_prefixes_excluded_and_blocked_prs_surfaced(tmp_path: Path) -> None:
+    paths = _make_paths(tmp_path, "ferro")
+    db_path = _init_board_db(paths.state_root, "ferro")
+    _write_main_health(paths.state_root, "pperanich/ferro", "green")
+
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE task_comments (task_id TEXT, body TEXT);
+        INSERT INTO tasks VALUES ('t_owner', 'Owner: add Apple Team ID', 'triage', 'ferro', 99, 'Manual.', 1, 1, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_op', 'Operator: clean live catalog', 'triage', 'ferro', 98, 'Manual.', 2, 2, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_holdb', 'Ferro Web backend', 'triage', 'ferro', 97, '<!-- hermes-hold --> wait', 3, 3, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_holdc', 'Server hardening', 'triage', 'ferro', 96, 'Server.', 4, 4, NULL, 0, NULL);
+        INSERT INTO task_comments VALUES ('t_holdc', 'HOLD before removing WIP draft status');
+        INSERT INTO tasks VALUES ('t_good', 'Implement workout chart export', 'triage', 'ferro', 80, 'Code task.', 5, 5, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_blkpr', 'Fix blocked PR work', 'blocked', 'ferro', 90, 'Tracks PR #75', 6, 6, NULL, 1, 'needs_input');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    woke, out = tpc.evaluate_triage_promote_gate(tpc.PROJECTS["ferro"], paths, dry_run=True, now_ts=1000.0)
+    assert woke is True
+    assert "t_good" in out
+    assert "t_owner" not in out
+    assert "t_op" not in out
+    assert "t_holdb" not in out
+    assert "t_holdc" not in out
+    assert "Blocked cards with open PRs" in out
+    assert "t_blkpr" in out

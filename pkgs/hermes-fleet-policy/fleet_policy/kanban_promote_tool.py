@@ -23,6 +23,12 @@ MAX_REASON_CHARS = 400
 
 _TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_HUMAN_TITLE_PREFIX_RE = re.compile(r"^\s*(?:owner|operator)\s*:", re.IGNORECASE)
+_HOLD_MARKER_RE = re.compile(
+    r"(?:<!--\s*hermes-hold\b|hold\s+before\b|owner\s+approval\s+required"
+    r"|approval-required\s+list|do\s+not\s+auto-?promote|outside\s+the\s+owner-approved)",
+    re.IGNORECASE,
+)
 
 KANBAN_PROMOTE_TRIAGE_TOOL_SCHEMA: dict[str, Any] = {
     "name": "kanban_promote_triage",
@@ -177,19 +183,22 @@ def check_promotion_eligibility(
         )
 
     title_expr = "title" if "title" in cols else "''"
+    body_expr = "COALESCE(body, '')" if "body" in cols else "''"
     assignee_expr = "assignee" if "assignee" in cols else "''"
     block_rec_expr = "COALESCE(block_recurrences, 0)" if "block_recurrences" in cols else "0"
     block_kind_expr = "COALESCE(block_kind, '')" if "block_kind" in cols else "''"
 
     row = conn.execute(
-        f"SELECT id, {title_expr}, status, {assignee_expr}, {block_rec_expr}, {block_kind_expr} "
+        f"SELECT id, {title_expr}, {body_expr}, status, {assignee_expr}, {block_rec_expr}, {block_kind_expr} "
         "FROM tasks WHERE id = ?",
         (task_id,),
     ).fetchone()
     if row is None:
         return None, f"task {task_id} not found on board"
 
-    tid, title, status, assignee, block_rec, block_kind = row
+    tid, title, body, status, assignee, block_rec, block_kind = row
+    title_str = str(title or "")
+    body_str = str(body or "")
     status_str = str(status or "").strip().lower()
     if status_str != "triage":
         return None, f"task {tid} is {status_str!r}; only 'triage' tasks can be promoted"
@@ -201,13 +210,31 @@ def check_promotion_eligibility(
             f"only @{expected_assignee} cards may be promoted by this profile"
         )
 
+    if _HUMAN_TITLE_PREFIX_RE.search(title_str):
+        return None, f"task {tid} is an Owner/Operator checklist and requires manual promotion"
+
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    comment_texts: list[str] = []
+    if "task_comments" in tables:
+        ccols = {r[1] for r in conn.execute("PRAGMA table_info(task_comments)")}
+        cbody = "body" if "body" in ccols else ("content" if "content" in ccols else "")
+        if cbody:
+            comment_texts = [
+                str(r[0] or "")
+                for r in conn.execute(
+                    f"SELECT {cbody} FROM task_comments WHERE task_id = ? ORDER BY rowid DESC LIMIT 10",
+                    (task_id,),
+                ).fetchall()
+            ]
+    if any(_HOLD_MARKER_RE.search(text) for text in (title_str, body_str, *comment_texts)):
+        return None, f"task {tid} carries an explicit owner hold or approval-required marker"
+
     if int(block_rec or 0) > 0 or str(block_kind or "").strip():
         return None, (
             f"task {tid} has prior block history (block_recurrences={int(block_rec or 0)}, "
             f"block_kind={str(block_kind or '')!r}); requires manual review before promotion"
         )
 
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "task_links" in tables:
         open_parents = conn.execute(
             "SELECT p.id, p.status FROM task_links l "

@@ -40,6 +40,7 @@ if __package__:
         handle_gitea_submit_pr_review,
         is_gitea_read_allowed_for_active_profile,
         is_merge_allowed_for_active_profile,
+        is_submit_review_allowed_for_active_profile,
     )
 else:
     from fleet_policy.kanban_attach_tool import (
@@ -75,6 +76,7 @@ else:
         handle_gitea_submit_pr_review,
         is_gitea_read_allowed_for_active_profile,
         is_merge_allowed_for_active_profile,
+        is_submit_review_allowed_for_active_profile,
     )
 
 _LOG = logging.getLogger(__name__)
@@ -155,7 +157,7 @@ def register(ctx: Any) -> None:
         toolset="fleet_merge",
         schema=SUBMIT_REVIEW_TOOL_SCHEMA,
         handler=lambda params, **_: handle_gitea_submit_pr_review(params),
-        check_fn=is_merge_allowed_for_active_profile,
+        check_fn=is_submit_review_allowed_for_active_profile,
     )
     ctx.register_tool(
         name="kanban_attach_file",

@@ -1467,3 +1467,31 @@ def test_clean_shared_cargo_targets_and_nested_proof_dd_and_bloated_simulators(t
     )
     assert any(c["worktree"] == "cargo-targets/ferro" for c in rem_res["cleaned_targets"])
     assert not rem_old.exists()
+
+
+def test_clean_shared_cargo_targets_does_not_clobber_mtime_on_done_dir_with_incremental(
+    tmp_path: Path,
+) -> None:
+    now = 2_000_000_000.0
+    twenty_min_ago = now - 1200.0
+    ct_root = tmp_path / "cargo-targets"
+    done_with_inc = ct_root / "feed-me-t_e6fd0ac8"
+    (done_with_inc / "debug" / "incremental" / "crate").mkdir(parents=True)
+    (done_with_inc / "debug" / "incremental" / "crate" / "dep.bin").write_bytes(b"i" * 4096)
+    (done_with_inc / "debug" / "app").write_bytes(b"a" * 4096)
+    os.utime(done_with_inc / "debug", (twenty_min_ago, twenty_min_ago))
+    os.utime(done_with_inc, (twenty_min_ago, twenty_min_ago))
+
+    cleaned = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="",
+        active_ps_blob="",
+        auto_clean_days=1.0,
+        shared_stale_days=2.0,
+        min_prune_hours=2.0,
+        max_total_gib=50.0,
+        task_statuses={("feed-me", "t_e6fd0ac8"): "done"},
+        now_ts=now,
+    )
+    assert any(c["worktree"] == "cargo-targets/feed-me-t_e6fd0ac8" for c in cleaned)
+    assert not done_with_inc.exists()

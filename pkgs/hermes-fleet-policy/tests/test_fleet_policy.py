@@ -53,6 +53,7 @@ from fleet_policy.merge_tool import (  # noqa: E402
     handle_gitea_submit_pr_review,
     is_gitea_read_allowed_for_active_profile,
     is_merge_allowed_for_active_profile,
+    is_submit_review_allowed_for_active_profile,
 )
 
 
@@ -1481,4 +1482,126 @@ def test_kanban_promote_triage_sqlite_eligibility_checks() -> None:
     # Non-triage status refused.
     info, err = check_promotion_eligibility(conn, "t_run1", expected_assignee="ferro", max_active=2)
     assert info is None and err is not None and "only 'triage' tasks" in err
+
+    # Owner/Operator titles and explicit hold markers (body or comments) refused.
+    conn.executescript(
+        """
+        ALTER TABLE tasks ADD COLUMN body TEXT DEFAULT '';
+        CREATE TABLE task_comments (task_id TEXT, body TEXT);
+        INSERT INTO tasks VALUES ('t_owner', 'Owner: add Apple Team ID', 'triage', 'ferro', 0, NULL, '');
+        INSERT INTO tasks VALUES ('t_holdb', 'Ferro Web backend', 'triage', 'ferro', 0, NULL, '<!-- hermes-hold --> wait');
+        INSERT INTO tasks VALUES ('t_holdc', 'Server hardening', 'triage', 'ferro', 0, NULL, '');
+        INSERT INTO task_comments VALUES ('t_holdc', 'HOLD before removing WIP draft status');
+        """
+    )
+    for bad_tid in ("t_owner", "t_holdb", "t_holdc"):
+        info, err = check_promotion_eligibility(conn, bad_tid, expected_assignee="ferro", max_active=2)
+        assert info is None and err is not None
     conn.close()
+
+
+def test_submit_review_tool_hidden_without_critic_token(tmp_path: Path) -> None:
+    critic_home = tmp_path / "critic"
+    critic_home.mkdir()
+    (critic_home / "config.yaml").write_text(
+        "plugins:\n  enabled: [fleet-policy]\n  entries:\n    fleet-policy:\n      settings:\n"
+        "        allow_integration_merge: true\n",
+        encoding="utf-8",
+    )
+    assert is_merge_allowed_for_active_profile(hermes_home=critic_home) is True
+    assert is_submit_review_allowed_for_active_profile(hermes_home=critic_home, env={}) is False
+    assert (
+        is_submit_review_allowed_for_active_profile(
+            hermes_home=critic_home,
+            env={"HERMES_GITEA_CRITIC_TOKEN": "critic-tok-123"},
+        )
+        is True
+    )
+
+
+def test_run_merge_auto_refreshes_outdated_green_branch() -> None:
+    old_sha = "1111111111111111111111111111111111111111"
+    new_sha = "2222222222222222222222222222222222222222"
+    old_base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    main_tip = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    state = {"head": old_sha, "merge_base": old_base, "ops": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, payload: Any) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.path == "/api/v1/repos/pperanich/feed-me/pulls/200":
+                self._send(
+                    200,
+                    {
+                        "state": "open",
+                        "draft": False,
+                        "mergeable": True,
+                        "base": {"ref": "main"},
+                        "head": {"sha": state["head"]},
+                        "merge_base": state["merge_base"],
+                    },
+                )
+            elif self.path == f"/api/v1/repos/pperanich/feed-me/commits/{old_sha}/status":
+                self._send(200, {"state": "success", "statuses": [{"context": "CI / Presubmit", "status": "success"}]})
+            elif self.path == "/api/v1/repos/pperanich/feed-me/branches/main":
+                self._send(200, {"name": "main", "commit": {"id": main_tip}})
+            else:
+                self._send(404, {"message": "not found"})
+
+        def do_DELETE(self) -> None:
+            if self.path == "/api/v1/repos/pperanich/feed-me/pulls/200/merge":
+                state["ops"].append("DELETE /merge")
+                self._send(204, {})
+            else:
+                self._send(404, {})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or "0")
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            if self.path == "/api/v1/repos/pperanich/feed-me/pulls/200/merge":
+                state["ops"].append(f"POST /merge {body.get('head_commit_id', '')[:7]}")
+                self._send(201, {"queued": True})
+            elif self.path == "/api/v1/repos/pperanich/feed-me/pulls/200/update?style=merge":
+                state["ops"].append("POST /update")
+                state["head"] = new_sha
+                state["merge_base"] = main_tip
+                self._send(200, {})
+            else:
+                self._send(404, {})
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        res = run_merge(
+            "pperanich/feed-me",
+            200,
+            old_sha,
+            env={"HERMES_GITEA_URL": f"http://127.0.0.1:{port}", "HERMES_GITEA_TOKEN": "tok-1"},
+        )
+        assert res["ok"] is True
+        assert res["status"] == "queued_for_ci"
+        assert res["branch_updated"] is True
+        assert res["head_sha"] == new_sha
+        assert res["previous_head_sha"] == old_sha
+        assert f"sha={new_sha}" in res["kanban_marker"]
+        assert state["ops"] == [
+            f"POST /merge {old_sha[:7]}",
+            "DELETE /merge",
+            "POST /update",
+            f"POST /merge {new_sha[:7]}",
+        ]
+    finally:
+        srv.shutdown()
+        srv.server_close()

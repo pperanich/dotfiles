@@ -756,6 +756,28 @@ def clean_external_cache_dirs(
     return cleaned_targets, cleaned_dd
 
 
+def _has_unscoped_cargo_build(active_ps_blob: str, targets_root: Path) -> bool:
+    """Return True when a non-CI cargo/rustc process may be using targets_root without naming a subdir."""
+    root_prefix = f"{targets_root}/"
+    for line in active_ps_blob.splitlines():
+        if not re.search(r"\b(?:cargo|rustc)\b", line):
+            continue
+        if "/gitea-runner/" in line and str(targets_root) not in line:
+            continue
+        if root_prefix in line:
+            continue
+        return True
+    return False
+
+
+def _cargo_target_eviction_priority(name: str, task_id: str | None, is_terminal: bool) -> int:
+    if is_terminal:
+        return 0
+    if task_id is not None or re.search(r"-[0-9a-f]{7,}$", name):
+        return 1
+    return 2
+
+
 def clean_shared_cargo_targets(
     targets_root: Path,
     active_rex_blob: str,
@@ -774,7 +796,7 @@ def clean_shared_cargo_targets(
     if not targets_root.is_dir():
         return []
     now = time.time() if now_ts is None else now_ts
-    cargo_busy = bool(re.search(r"\b(?:cargo|rustc)\b", active_ps_blob))
+    cargo_busy = _has_unscoped_cargo_build(active_ps_blob, targets_root)
     effective_terminal_hours = (
         terminal_prune_hours
         if terminal_prune_hours is not None
@@ -807,6 +829,7 @@ def clean_shared_cargo_targets(
         card_states = statuses_by_id.get(task_id) if task_id else None
         is_terminal = bool(task_id is not None and card_states and card_states <= {"done", "archived"})
         is_protected = bool(not emergency and card_states and (card_states & PROTECTED_CARD_STATUSES))
+        prio = _cargo_target_eviction_priority(entry.name, task_id, is_terminal)
 
         if not busy and not is_protected:
             stale = False
@@ -824,7 +847,7 @@ def clean_shared_cargo_targets(
                 try:
                     shutil.rmtree(entry)
                 except OSError:
-                    remaining.append((0 if is_terminal else 1, mtime, size_b, entry, task_id))
+                    remaining.append((prio, mtime, size_b, entry, task_id))
                     continue
                 cleaned.append(
                     {
@@ -853,11 +876,43 @@ def clean_shared_cargo_targets(
                     )
 
         size_b = dir_size_bytes(entry)
-        remaining.append((0 if is_terminal else 1, mtime, size_b, entry, task_id))
+        remaining.append((prio, mtime, size_b, entry, task_id))
 
     if max_total_gib >= 0:
         cap_b = int(max_total_gib * GIB)
         total_b = sum(sz for _, _, sz, _, _ in remaining)
+        # First shed oversized debug/release build dirs before evicting entire shared target dirs.
+        if total_b > cap_b:
+            updated_remaining: list[tuple[int, float, int, Path, str | None]] = []
+            for prio, mtime, sz, entry, task_id in sorted(remaining, key=lambda item: (item[0], item[1])):
+                cur_sz = sz
+                if total_b > cap_b and not (
+                    _is_entry_busy(entry, task_id) or (task_id is None and cargo_busy)
+                ):
+                    card_states = statuses_by_id.get(task_id) if task_id else None
+                    if emergency or not (card_states and (card_states & PROTECTED_CARD_STATUSES)):
+                        for profile in ("debug", "release"):
+                            if total_b <= cap_b:
+                                break
+                            bdir = entry / profile / "build"
+                            if bdir.is_dir() and not bdir.is_symlink():
+                                bsz = dir_size_bytes(bdir)
+                                try:
+                                    shutil.rmtree(bdir)
+                                except OSError:
+                                    continue
+                                total_b = max(0, total_b - bsz)
+                                cur_sz = max(0, cur_sz - bsz)
+                                cleaned.append(
+                                    {
+                                        "worktree": f"cargo-targets/{entry.name}/{profile}/build",
+                                        "path": str(bdir),
+                                        "reclaimed_gib": round(bsz / GIB, 2),
+                                    }
+                                )
+                updated_remaining.append((prio, mtime, cur_sz, entry, task_id))
+            remaining = updated_remaining
+
         for _prio, _mtime, sz, entry, task_id in sorted(remaining, key=lambda item: (item[0], item[1])):
             if total_b <= cap_b:
                 break
@@ -870,7 +925,7 @@ def clean_shared_cargo_targets(
                 shutil.rmtree(entry)
             except OSError:
                 continue
-            total_b -= sz
+            total_b = max(0, total_b - sz)
             cleaned.append(
                 {
                     "worktree": f"cargo-targets/{entry.name}",

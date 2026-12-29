@@ -1495,3 +1495,71 @@ def test_clean_shared_cargo_targets_does_not_clobber_mtime_on_done_dir_with_incr
     )
     assert any(c["worktree"] == "cargo-targets/feed-me-t_e6fd0ac8" for c in cleaned)
     assert not done_with_inc.exists()
+
+
+def test_clean_shared_cargo_targets_ignores_gitea_runner_and_sheds_debug_build_before_eviction(
+    tmp_path: Path,
+) -> None:
+    now = 2_000_000_000.0
+    ct_root = tmp_path / "cargo-targets"
+
+    # Canonical shared ferro target with large debug/build and preserved release binary.
+    ferro = ct_root / "ferro"
+    (ferro / "debug" / "build" / "crate").mkdir(parents=True)
+    (ferro / "debug" / "build" / "crate" / "out.rlib").write_bytes(b"b" * 32_768)
+    (ferro / "release").mkdir(parents=True)
+    (ferro / "release" / "ferro").write_bytes(b"r" * 100)
+    os.utime(ferro / "debug", (now - 120.0, now - 120.0))
+    os.utime(ferro, (now - 120.0, now - 120.0))
+
+    # Rogue per-SHA target dir created by a worker; newer than ferro but should evict first.
+    rogue = ct_root / "ferro-de56819"
+    (rogue / "debug" / "build").mkdir(parents=True)
+    (rogue / "debug" / "build" / "blob").write_bytes(b"x" * 32_768)
+    (rogue / "debug" / "app").write_bytes(b"a" * 100)
+    os.utime(rogue / "debug", (now - 30.0, now - 30.0))
+    os.utime(rogue, (now - 30.0, now - 30.0))
+
+    # Gitea runner cargo/rustc and rustc targeting feed-me must NOT block ferro cleanup.
+    ps_blob = "\n".join(
+        [
+            "/private/var/lib/gitea-runner/.rustup/toolchains/stable/bin/cargo test",
+            "/private/var/lib/gitea-runner/.rustup/toolchains/stable/bin/rustc --out-dir /private/var/lib/gitea-runner/work/x/target/debug/build/foo",
+            f"/Users/hermes/.rustup/bin/rustc --out-dir {ct_root}/feed-me/debug/build/bar",
+        ]
+    )
+
+    cleaned = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="",
+        active_ps_blob=ps_blob,
+        auto_clean_days=1.0,
+        shared_stale_days=2.0,
+        min_prune_hours=2.0,
+        max_total_gib=20_000.0 / disk_watch.GIB,
+        now_ts=now,
+    )
+    names = [c["worktree"] for c in cleaned]
+    assert names == [
+        "cargo-targets/ferro-de56819/debug/build",
+        "cargo-targets/ferro/debug/build",
+    ]
+    assert not (ferro / "debug" / "build").exists()
+    assert (ferro / "release" / "ferro").is_file()
+    assert not (rogue / "debug" / "build").exists()
+
+    # Tighter cap evicts newer rogue per-SHA dir before older canonical shared ferro dir.
+    ferro_sz = disk_watch.dir_size_bytes(ferro)
+    cleaned2 = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="",
+        active_ps_blob=ps_blob,
+        auto_clean_days=1.0,
+        shared_stale_days=2.0,
+        min_prune_hours=2.0,
+        max_total_gib=ferro_sz / disk_watch.GIB,
+        now_ts=now,
+    )
+    assert [c["worktree"] for c in cleaned2] == ["cargo-targets/ferro-de56819"]
+    assert not rogue.exists()
+    assert (ferro / "release" / "ferro").is_file()

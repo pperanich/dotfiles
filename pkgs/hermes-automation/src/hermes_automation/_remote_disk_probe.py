@@ -229,6 +229,19 @@ def _try_prune_merged(wt: Path, fetched_parents: set[Path], *, fetch_origin: boo
         return None
 
 
+def _has_unscoped_cargo_build(active_ps_blob: str, targets_root: Path) -> bool:
+    root_prefix = f"{targets_root}/"
+    for line in active_ps_blob.splitlines():
+        if not re.search(r"\b(?:cargo|rustc)\b", line):
+            continue
+        if "/gitea-runner/" in line and str(targets_root) not in line:
+            continue
+        if root_prefix in line:
+            continue
+        return True
+    return False
+
+
 def _prune_shared_cargo_targets(
     targets_root: Path,
     *,
@@ -240,9 +253,9 @@ def _prune_shared_cargo_targets(
 ) -> list[dict[str, Any]]:
     if not targets_root.is_dir():
         return []
-    cargo_busy = bool(re.search(r"\b(?:cargo|rustc)\b", active_ps_blob))
+    cargo_busy = _has_unscoped_cargo_build(active_ps_blob, targets_root)
     cleaned: list[dict[str, Any]] = []
-    entries: list[tuple[float, int, Path]] = []
+    entries: list[tuple[int, float, int, Path]] = []
     for entry in sorted(targets_root.iterdir()):
         if not entry.is_dir() or entry.is_symlink():
             continue
@@ -252,6 +265,18 @@ def _prune_shared_cargo_targets(
             or entry.name in active_ps_blob
             or str(entry) in active_ps_blob
         ):
+            continue
+        mtime = _worktree_latest_mtime(entry)
+        if not cargo_busy and stale_days > 0 and mtime > 0 and mtime <= (now - stale_days * 86400.0):
+            size_b = _du_bytes(entry)
+            shutil.rmtree(entry, ignore_errors=True)
+            cleaned.append(
+                {
+                    "worktree": f"cargo-targets/{entry.name}",
+                    "path": str(entry),
+                    "reclaimed_gib": round(size_b / GIB, 2),
+                }
+            )
             continue
         if not cargo_busy:
             for inc in (entry / "debug" / "incremental", entry / "release" / "incremental"):
@@ -266,28 +291,40 @@ def _prune_shared_cargo_targets(
                                 "reclaimed_gib": round(sz / GIB, 2),
                             }
                         )
-        mtime = _worktree_latest_mtime(entry)
         size_b = _du_bytes(entry)
-        if not cargo_busy and stale_days > 0 and mtime > 0 and mtime <= (now - stale_days * 86400.0):
-            shutil.rmtree(entry, ignore_errors=True)
-            cleaned.append(
-                {
-                    "worktree": f"cargo-targets/{entry.name}",
-                    "path": str(entry),
-                    "reclaimed_gib": round(size_b / GIB, 2),
-                }
-            )
-            continue
-        entries.append((mtime, size_b, entry))
+        prio = 1 if re.search(r"(?:-t_[0-9a-f]{8}|-[0-9a-f]{7,})$", entry.name) else 2
+        entries.append((prio, mtime, size_b, entry))
 
     if not cargo_busy and max_total_gib >= 0:
         cap_b = int(max_total_gib * GIB)
-        total_b = sum(sz for _, sz, _ in entries)
-        for _mtime, sz, entry in sorted(entries, key=lambda item: item[0]):
+        total_b = sum(sz for _, _, sz, _ in entries)
+        if total_b > cap_b:
+            updated: list[tuple[int, float, int, Path]] = []
+            for prio, mtime, sz, entry in sorted(entries, key=lambda item: (item[0], item[1])):
+                cur_sz = sz
+                for bdir in (entry / "debug" / "build", entry / "release" / "build"):
+                    if total_b <= cap_b:
+                        break
+                    if bdir.is_dir() and not bdir.is_symlink():
+                        bsz = _du_bytes(bdir)
+                        shutil.rmtree(bdir, ignore_errors=True)
+                        total_b = max(0, total_b - bsz)
+                        cur_sz = max(0, cur_sz - bsz)
+                        if bsz > 0:
+                            cleaned.append(
+                                {
+                                    "worktree": f"cargo-targets/{entry.name}/{bdir.parent.name}/build",
+                                    "path": str(bdir),
+                                    "reclaimed_gib": round(bsz / GIB, 2),
+                                }
+                            )
+                updated.append((prio, mtime, cur_sz, entry))
+            entries = updated
+        for _prio, _mtime, sz, entry in sorted(entries, key=lambda item: (item[0], item[1])):
             if total_b <= cap_b:
                 break
             shutil.rmtree(entry, ignore_errors=True)
-            total_b -= sz
+            total_b = max(0, total_b - sz)
             cleaned.append(
                 {
                     "worktree": f"cargo-targets/{entry.name}",

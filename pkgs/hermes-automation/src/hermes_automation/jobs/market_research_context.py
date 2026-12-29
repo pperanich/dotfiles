@@ -92,11 +92,22 @@ PROJECTS: dict[str, MarketProject] = {
             "AI travel companion, itinerary organization, trip logistics, and mobile-first travel planning"
         ),
     ),
+    "golfcoach": MarketProject(
+        slug="golfcoach",
+        board="golf-swing-coach",
+        repo="pperanich/golf-swing-coach",
+        display_name="Golf Swing Coach",
+        domain_focus=(
+            "100% on-device iOS/Android AI golf swing capture, hands-free auto-clipping, "
+            "P1-P8 phase detection, 2D/3D biomechanics overlays over real video, and honest freemium coaching"
+        ),
+    ),
 }
 
 PROJECT_ALIASES: dict[str, str] = {
     "feed-me": "feedme",
     "fuji-recipe-lab": "brightframe",
+    "golf-swing-coach": "golfcoach",
 }
 
 BOOTSTRAP_LENS = ResearchLens(

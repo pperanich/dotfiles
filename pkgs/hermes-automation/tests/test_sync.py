@@ -16,7 +16,7 @@ from hermes_automation.sync import reconciler
 
 def test_packaged_catalog_loads_and_validates() -> None:
     catalog = cat_mod.load_catalog()
-    assert len(catalog.jobs) == 26
+    assert len(catalog.jobs) == 28
     assert len(catalog.webhooks) == 6
     by_key = {j.key: j for j in catalog.jobs}
     assert by_key[("critic", "gitea-pr-critic")].enabled is False
@@ -45,6 +45,7 @@ def test_packaged_catalog_loads_and_validates() -> None:
         if not job.no_agent:
             assert job.deliver == "inbox", f"{job.profile}/{job.name} should deliver to inbox"
     expected_market = {
+        "golfcoach": "0 9 * * 1",
         "ferro": "0 9 * * 2",
         "feedme": "0 9 * * 3",
         "brightframe": "0 9 * * 4",
@@ -60,7 +61,11 @@ def test_packaged_catalog_loads_and_validates() -> None:
         assert f"/Users/hermes/wiki/market/{proj}/" in job.prompt
         assert "[SILENT]" in job.prompt
         assert "\u2014" not in job.prompt
-    for prof, repo_dir in (("ferro", "/Users/hermes/repos/ferro"), ("feedme", "/Users/hermes/repos/feed-me")):
+    for prof, repo_dir in (
+        ("ferro", "/Users/hermes/repos/ferro"),
+        ("feedme", "/Users/hermes/repos/feed-me"),
+        ("golfcoach", "/Users/hermes/repos/golf-swing-coach"),
+    ):
         job = by_key[(prof, "triage-promote")]
         assert job.schedule == "*/15 * * * *"
         assert job.deliver == "inbox"
@@ -304,7 +309,7 @@ def test_new_webhook_requires_secret_and_redacts_display_command(tmp_path: Path)
 
 def test_sync_cli_validate_and_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert sync_cli.main(["validate"]) == 0
-    assert "26 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
+    assert "28 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
 
     assert sync_cli.main(["list", "--profile", "critic"]) == 0
     out = capsys.readouterr().out

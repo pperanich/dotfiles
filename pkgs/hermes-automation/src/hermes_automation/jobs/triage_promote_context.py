@@ -1,4 +1,4 @@
-"""Zero-token wakeAgent pre-gate injecting board status and triage candidates for ferro/feedme."""
+"""Zero-token wakeAgent pre-gate injecting board status and triage candidates for ferro/feedme/golfcoach."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class TriagePromoteProject:
     display_name: str
 
 
-# Strictly scoped to ferro and feed-me; no other boards may auto-promote from triage.
+# Strictly scoped to ferro, feed-me, and golf-swing-coach; no other boards may auto-promote from triage.
 PROJECTS: dict[str, TriagePromoteProject] = {
     "ferro": TriagePromoteProject(
         slug="ferro",
@@ -69,10 +69,19 @@ PROJECTS: dict[str, TriagePromoteProject] = {
         repo_dir_name="feed-me",
         display_name="FeedMe",
     ),
+    "golfcoach": TriagePromoteProject(
+        slug="golfcoach",
+        board="golf-swing-coach",
+        assignee="golfcoach",
+        repo="pperanich/golf-swing-coach",
+        repo_dir_name="golf-swing-coach",
+        display_name="Golf Swing Coach",
+    ),
 }
 
 PROJECT_ALIASES: dict[str, str] = {
     "feed-me": "feedme",
+    "golf-swing-coach": "golfcoach",
 }
 
 

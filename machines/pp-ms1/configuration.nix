@@ -218,6 +218,12 @@ in
           "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
         passage."market-research-context.py" =
           "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+        golfcoach = {
+          "market-research-context.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/market-research-context.py";
+          "triage-promote-context.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/triage-promote-context.py";
+        };
       };
       plugins = {
         # Copy only runtime plugin assets (exclude ui/, tests/, bin/, CI, and dev manifests).
@@ -254,7 +260,7 @@ in
           {
             name = "wiki-projects";
             path = "${config.my.hermesCoordinator.stateDir}/wiki/projects";
-            context = "Active project docs (feed-me, brightframe, ferro, passage, dotfiles).";
+            context = "Active project docs (feed-me, brightframe, ferro, passage, golf-swing-coach, dotfiles).";
           }
           {
             name = "wiki-workflows";
@@ -284,7 +290,7 @@ in
           {
             name = "wiki-market";
             path = "${config.my.hermesCoordinator.stateDir}/wiki/market";
-            context = "Per-project competitive landscape, competitor profiles, UX patterns, and product opportunities for ferro, feedme, brightframe, and passage.";
+            context = "Per-project competitive landscape, competitor profiles, UX patterns, and product opportunities for ferro, feedme, brightframe, passage, and golfcoach.";
           }
         ];
       };
@@ -293,9 +299,10 @@ in
         "ferro"
         "fuji-recipe-lab"
         "passage"
+        "golf-swing-coach"
       ];
       extraEnv = {
-        HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/pages,pperanich/passage,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
+        HERMES_GITEA_WATCH_REPOS = "pperanich/feed-me,pperanich/dotfiles,pperanich/ferro,pperanich/fuji-recipe-lab,pperanich/pages,pperanich/passage,pperanich/golf-swing-coach,pperanich/hermes-wiki,pperanich/hermes-rex-cockpit";
         HERMES_WIKI_DIR = "${config.my.hermesCoordinator.stateDir}/wiki";
         REX_COCKPIT_HOSTS = builtins.toJSON [
           {
@@ -305,7 +312,7 @@ in
             default_cwd = "${config.my.hermesCoordinator.stateDir}/repos";
             worktree_root = "${config.my.hermesCoordinator.stateDir}/repos/.worktrees";
             enabled = true;
-            max_workers = 4;
+            max_workers = 6;
             cargo_build_jobs = 2;
             cargo_target_root = "${config.my.hermesCoordinator.stateDir}/.cache/cargo-targets";
           }
@@ -316,7 +323,7 @@ in
             default_cwd = "/home/hermes/repos";
             worktree_root = "/home/hermes/repos/.worktrees";
             enabled = true;
-            max_workers = 4;
+            max_workers = 6;
             cargo_build_jobs = 3;
             cargo_target_root = "/home/hermes/.cache/cargo-targets";
           }

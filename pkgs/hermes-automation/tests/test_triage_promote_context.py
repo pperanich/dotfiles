@@ -67,9 +67,14 @@ def test_resolve_project_strictly_scoped_to_ferro_and_feedme(tmp_path: Path) -> 
     assert tpc.resolve_project("ferro").board == "ferro"
     assert tpc.resolve_project("feedme").board == "feed-me"
     assert tpc.resolve_project("feed-me").slug == "feedme"
+    assert tpc.resolve_project("golfcoach").board == "golf-swing-coach"
+    assert tpc.resolve_project("golf-swing-coach").slug == "golfcoach"
 
     ferro_home = tmp_path / ".hermes" / "profiles" / "ferro"
     assert tpc.resolve_project(hermes_home=ferro_home, env={}).slug == "ferro"
+
+    golfcoach_home = tmp_path / ".hermes" / "profiles" / "golfcoach"
+    assert tpc.resolve_project(hermes_home=golfcoach_home, env={}).slug == "golfcoach"
 
     feedme_scripts = tmp_path / ".hermes" / "profiles" / "feedme" / "scripts"
     assert tpc.resolve_project(env={}, cwd=feedme_scripts).slug == "feedme"
@@ -228,7 +233,7 @@ def test_main_rejects_disallowed_profile_and_supports_help(
     monkeypatch.setenv("HERMES_HOME", str(paths.hermes_home))
 
     assert tpc.main(["--project", "passage"]) == 2
-    assert "allowed: feedme, ferro" in capsys.readouterr().err
+    assert "allowed: feedme, ferro, golfcoach" in capsys.readouterr().err
 
     assert tpc.main(["--dry-run"]) == 0
     assert json.loads(capsys.readouterr().out) == {"wakeAgent": False}

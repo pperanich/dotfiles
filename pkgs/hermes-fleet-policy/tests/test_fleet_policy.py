@@ -1296,13 +1296,15 @@ def test_kanban_promote_triage_scope_ci_gate_and_args(tmp_path: Path) -> None:
     state_root = tmp_path / ".hermes"
     ferro_home = state_root / "profiles" / "ferro"
     feedme_home = state_root / "profiles" / "feedme"
+    golfcoach_home = state_root / "profiles" / "golfcoach"
     passage_home = state_root / "profiles" / "passage"
-    for p in (ferro_home, feedme_home, passage_home, state_root / "state"):
+    for p in (ferro_home, feedme_home, golfcoach_home, passage_home, state_root / "state"):
         p.mkdir(parents=True)
 
-    # Only ferro and feedme are enabled; other profiles, workers, and delegated children are blocked.
+    # Only ferro, feedme, and golfcoach are enabled; other profiles, workers, and delegated children are blocked.
     assert is_triage_promote_allowed_for_active_profile(hermes_home=ferro_home, env={}) is True
     assert is_triage_promote_allowed_for_active_profile(hermes_home=feedme_home, env={}) is True
+    assert is_triage_promote_allowed_for_active_profile(hermes_home=golfcoach_home, env={}) is True
     assert is_triage_promote_allowed_for_active_profile(hermes_home=passage_home, env={}) is False
     assert (
         is_triage_promote_allowed_for_active_profile(

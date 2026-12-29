@@ -21,6 +21,7 @@ DEFAULT_REDTEAM_REPOS = (
     "pperanich/ferro",
     "pperanich/fuji-recipe-lab",
     "pperanich/passage",
+    "pperanich/golf-swing-coach",
 )
 DEFAULT_PR_THRESHOLD = 5
 DEFAULT_LOC_THRESHOLD = 5000

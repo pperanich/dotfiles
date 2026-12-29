@@ -49,6 +49,7 @@ DEFAULT_REPO_PROFILES: dict[str, str] = {
     "pperanich/feed-me": "feedme",
     "pperanich/fuji-recipe-lab": "brightframe",
     "pperanich/passage": "passage",
+    "pperanich/golf-swing-coach": "golfcoach",
 }
 
 

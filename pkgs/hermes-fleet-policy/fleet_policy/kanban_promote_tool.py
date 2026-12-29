@@ -1,4 +1,4 @@
-"""Scoped triage-to-ready Kanban promotion tool for ferro and feedme orchestrators."""
+"""Scoped triage-to-ready Kanban promotion tool for ferro, feedme, and golfcoach orchestrators."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-# Hard allowlist: only ferro and feedme may promote triage cards, and only on their own boards.
+# Hard allowlist: only ferro, feedme, and golfcoach may promote triage cards, and only on their own boards.
 ALLOWED_PROFILE_BOARDS: dict[str, tuple[str, str]] = {
     "ferro": ("ferro", "pperanich/ferro"),
     "feedme": ("feed-me", "pperanich/feed-me"),
+    "golfcoach": ("golf-swing-coach", "pperanich/golf-swing-coach"),
 }
 
 ACTIVE_STATUSES: tuple[str, ...] = ("ready", "running", "in_progress", "review", "scheduled")
@@ -34,7 +35,7 @@ KANBAN_PROMOTE_TRIAGE_TOOL_SCHEMA: dict[str, Any] = {
     "name": "kanban_promote_triage",
     "description": (
         "Promote one eligible triage Kanban card to ready on this project's own board "
-        "(strictly scoped to ferro and feedme orchestrators). Enforces the active-card cap (<= 2), "
+        "(strictly scoped to ferro, feedme, and golfcoach orchestrators). Enforces the active-card cap (<= 2), "
         "green main CI, assignee match, zero open parent dependencies, and zero prior block recurrences, "
         "preserving the card's existing spec untouched and recording the prioritization rationale."
     ),

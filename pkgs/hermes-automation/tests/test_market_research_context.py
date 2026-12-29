@@ -86,6 +86,8 @@ def test_project_resolution_precedence_and_errors() -> None:
     # Aliases normalize cleanly.
     assert mrc.resolve_project("feed-me", env={}).slug == "feedme"
     assert mrc.resolve_project("fuji-recipe-lab", env={}).slug == "brightframe"
+    assert mrc.resolve_project("golf-swing-coach", env={}).slug == "golfcoach"
+    assert mrc.resolve_project("golfcoach", env={}).board == "golf-swing-coach"
 
     # Unknown or missing projects raise clear ValueError.
     with pytest.raises(ValueError, match="Unknown market-research project"):

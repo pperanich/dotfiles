@@ -20,6 +20,7 @@ _DEFAULT_PROFILE_REPOS: dict[str, str] = {
     "feedme": "pperanich/feed-me",
     "brightframe": "pperanich/fuji-recipe-lab",
     "passage": "pperanich/passage",
+    "golfcoach": "pperanich/golf-swing-coach",
 }
 
 

@@ -1563,3 +1563,261 @@ def test_clean_shared_cargo_targets_ignores_gitea_runner_and_sheds_debug_build_b
     assert [c["worktree"] for c in cleaned2] == ["cargo-targets/ferro-de56819"]
     assert not rogue.exists()
     assert (ferro / "release" / "ferro").is_file()
+
+
+def test_uid_scoped_ps_allows_cleanup_while_other_user_ci_builds_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 2_000_000_000.0
+    two_days_ago = now - 48 * 3600.0
+
+    wt_root = tmp_path / ".worktrees"
+    wt_root.mkdir()
+    cache_dir = tmp_path / ".cache"
+    repos_dir = tmp_path / "repos"
+    sim_dir = tmp_path / "Devices"
+
+    # Shared cargo target + ad-hoc top-level cache target + main repo target + bloated simulator.
+    ferro_ct = cache_dir / "cargo-targets" / "ferro"
+    (ferro_ct / "debug" / "build").mkdir(parents=True)
+    (ferro_ct / "debug" / "build" / "blob").write_bytes(b"a" * 32_768)
+    os.utime(ferro_ct / "debug", (two_days_ago, two_days_ago))
+    os.utime(ferro_ct, (two_days_ago, two_days_ago))
+
+    ad_hoc_tgt = cache_dir / "ferro-audit-target"
+    (ad_hoc_tgt / "debug").mkdir(parents=True)
+    (ad_hoc_tgt / "CACHEDIR.TAG").write_text("Signature", encoding="utf-8")
+    os.utime(ad_hoc_tgt / "debug", (two_days_ago, two_days_ago))
+    os.utime(ad_hoc_tgt, (two_days_ago, two_days_ago))
+
+    main_repo = repos_dir / "feed-me"
+    (main_repo / ".git").mkdir(parents=True)
+    (main_repo / "target" / "debug").mkdir(parents=True)
+    os.utime(main_repo / "target" / "debug", (two_days_ago, two_days_ago))
+    os.utime(main_repo / "target", (two_days_ago, two_days_ago))
+
+    big_sim = sim_dir / "SIM-BIG"
+    big_sim.mkdir(parents=True)
+    (big_sim / "poster.bin").write_bytes(b"z" * 16_384)
+
+    # UID 399 (CI runner) is running xcodebuild + cargo + act_runner; UID 502 (hermes) is idle.
+    other_user_ps = "\n".join(
+        [
+            "uid=399 /usr/bin/act_runner daemon",
+            "uid=399 /usr/bin/xcodebuild -scheme Ferro test",
+            "uid=399 /usr/bin/cargo test --workspace",
+            "uid=502 /bin/zsh",
+        ]
+    )
+    sim_calls: list[list[str]] = []
+
+    def fake_simctl(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        sim_calls.append(cmd)
+        if "list" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"devices": {}}', stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(disk_watch, "active_sessions_blob", lambda _srv: "session ferro-market-baseline")
+    monkeypatch.setattr(disk_watch, "_active_processes_blob", lambda: other_user_ps)
+    monkeypatch.setattr(disk_watch.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        disk_watch,
+        "disk_usage_snapshot",
+        lambda _p: DiskUsageSnapshot(used_pct=80.0, used_gib=720.0, avail_gib=180.0, total_gib=900.0),
+    )
+
+    rep = disk_watch.inspect_local_host(
+        "pp-ms1",
+        tmp_path,
+        wt_root,
+        {},
+        repos_dir=repos_dir,
+        cache_dir=cache_dir,
+        current_uid=502,
+        auto_clean_days=1.0,
+        cargo_targets_max_gib=0.0,
+        simulator_devices_dir=sim_dir,
+        simulator_max_device_gib=0.000008,
+        simctl_runner=fake_simctl,
+        now_ts=now,
+        fetch_origin=False,
+    )
+    cleaned_names = {c["worktree"] for c in rep["cleaned_targets"]}
+    assert "cargo-targets/ferro" in cleaned_names
+    assert "ferro-audit-target" in cleaned_names
+    assert "repos/feed-me/target" in cleaned_names
+    assert not ferro_ct.exists()
+    assert not ad_hoc_tgt.exists()
+    assert not (main_repo / "target").exists()
+    assert [s["udid"] for s in rep["erased_simulators"]] == ["SIM-BIG"]
+    # Host-wide load metrics still see UID 399 CI runner and build processes.
+    assert rep["ci_jobs"] == 1
+    assert rep["build_procs"] == 2
+
+
+def test_shared_cargo_targets_not_locked_by_non_cargo_rex_or_agent_sessions(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    ct_root = tmp_path / "cargo-targets"
+
+    ferro = ct_root / "ferro"
+    (ferro / "debug").mkdir(parents=True)
+    (ferro / "debug" / "bin").write_bytes(b"a" * 8192)
+    os.utime(ferro / "debug", (now - 120.0, now - 120.0))
+    os.utime(ferro, (now - 120.0, now - 120.0))
+
+    feed_me = ct_root / "feed-me"
+    (feed_me / "debug").mkdir(parents=True)
+    (feed_me / "debug" / "bin").write_bytes(b"b" * 8192)
+    os.utime(feed_me / "debug", (now - 60.0, now - 60.0))
+    os.utime(feed_me, (now - 60.0, now - 60.0))
+
+    active_task = ct_root / "feed-me-t_4b253aa7"
+    (active_task / "debug").mkdir(parents=True)
+    (active_task / "debug" / "bin").write_bytes(b"c" * 8192)
+    os.utime(active_task / "debug", (now - 3600.0, now - 3600.0))
+    os.utime(active_task, (now - 3600.0, now - 3600.0))
+
+    # Non-cargo Rex/agent sessions mentioning ferro and feed-me must not lock shared repo targets,
+    # while task-scoped feed-me-t_4b253aa7 stays protected.
+    cleaned = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="session ferro-market-baseline\nsession feedme-plan-traces",
+        active_ps_blob="python3 acp_bridge.py --cwd /Users/hermes/repos/feed-me/.worktrees/t_4b253aa7",
+        max_total_gib=0.0,
+        now_ts=now,
+    )
+    cleaned_names = {c["worktree"] for c in cleaned}
+    assert "cargo-targets/ferro" in cleaned_names
+    assert "cargo-targets/feed-me" in cleaned_names
+    assert not ferro.exists()
+    assert not feed_me.exists()
+    assert active_task.is_dir()
+
+    # Mirror check in standalone remote probe.
+    rem_ct = tmp_path / "rem-ct"
+    rem_ferro = rem_ct / "ferro"
+    (rem_ferro / "debug").mkdir(parents=True)
+    (rem_ferro / "debug" / "bin").write_bytes(b"a" * 8192)
+    rem_res = _remote_disk_probe.run_probe(
+        host_id="pp-wsl1",
+        worktree_root=str(tmp_path / "empty"),
+        auto_clean_days=1.0,
+        active_rex_blob="session ferro-market-baseline",
+        active_ps_blob="python3 worker.py",
+        disk_path=str(tmp_path),
+        extra_dirs={},
+        cargo_targets_dir=str(rem_ct),
+        cargo_targets_max_gib=0.0,
+        now_ts=now,
+    )
+    assert any(c["worktree"] == "cargo-targets/ferro" for c in rem_res["cleaned_targets"])
+    assert not rem_ferro.exists()
+
+
+def test_clean_external_cache_dirs_reclaims_nested_proof_scratch_and_work_dd(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    six_hours_ago = now - 6 * 3600.0
+    two_days_ago = now - 48 * 3600.0
+
+    tmp_dir = tmp_path / "tmp"
+
+    # 1) Done kanban-proof dir with r5-derived-data, work/target-audited, scratch build caches, xcresults.
+    proof = tmp_dir / "kanban-proof-t_ff5afdaf"
+    r5_dd = proof / "r5-derived-data"
+    (r5_dd / "ModuleCache.noindex").mkdir(parents=True)
+    work_tgt = proof / "work" / "target-audited"
+    (work_tgt / "debug").mkdir(parents=True)
+    scratch_cargo = proof / "final" / "scratch" / "cargo-baseline-3e31ada"
+    (scratch_cargo / "release").mkdir(parents=True)
+    scratch_dd = proof / "final" / "scratch" / "dd-baseline-3e31ada"
+    (scratch_dd / "Build" / "Products").mkdir(parents=True)
+    scratch_products = proof / "final" / "scratch" / "products-a"
+    (scratch_products / "Debug-iphonesimulator").mkdir(parents=True)
+    xcres = proof / "final" / "xcresults"
+    xcres.mkdir(parents=True)
+    (xcres / "run.xcresult").mkdir()
+    shots = proof / "screenshots"
+    shots.mkdir(parents=True)
+    (shots / "proof.png").write_bytes(b"png")
+    for p in (
+        r5_dd / "ModuleCache.noindex",
+        r5_dd,
+        work_tgt / "debug",
+        work_tgt,
+        scratch_cargo / "release",
+        scratch_cargo,
+        scratch_dd / "Build",
+        scratch_dd,
+        scratch_products / "Debug-iphonesimulator",
+        scratch_products,
+        xcres / "run.xcresult",
+        xcres,
+    ):
+        os.utime(p, (six_hours_ago, six_hours_ago))
+
+    # 2) Stale /tmp/t39-work/{dd,dd-base} preserves scripts/logs while pruning DerivedData dirs.
+    t39 = tmp_dir / "t39-work"
+    t39_dd = t39 / "dd"
+    (t39_dd / "Build" / "Products").mkdir(parents=True)
+    t39_dd_base = t39 / "dd-base"
+    (t39_dd_base / "ModuleCache.noindex").mkdir(parents=True)
+    (t39 / "ios-build.log").write_text("ok", encoding="utf-8")
+    for p in (t39_dd / "Build", t39_dd, t39_dd_base / "ModuleCache.noindex", t39_dd_base):
+        os.utime(p, (two_days_ago, two_days_ago))
+
+    targets, dds = disk_watch.clean_external_cache_dirs(
+        cache_root=None,
+        library_caches_dir=None,
+        temp_dirs=(tmp_dir,),
+        auto_clean_days=1.0,
+        min_prune_hours=2.0,
+        active_rex_blob="",
+        active_ps_blob="",
+        task_statuses={("ferro", "t_ff5afdaf"): "done"},
+        now_ts=now,
+    )
+    tgt_names = {t["worktree"] for t in targets}
+    dd_names = {d["name"] for d in dds}
+    assert tgt_names == {
+        "kanban-proof-t_ff5afdaf/work/target-audited",
+        "kanban-proof-t_ff5afdaf/final/scratch/cargo-baseline-3e31ada",
+    }
+    assert dd_names == {
+        "kanban-proof-t_ff5afdaf/r5-derived-data",
+        "kanban-proof-t_ff5afdaf/final/scratch/dd-baseline-3e31ada",
+        "kanban-proof-t_ff5afdaf/final/scratch/products-a",
+        "kanban-proof-t_ff5afdaf/final/xcresults",
+        "t39-work/dd",
+        "t39-work/dd-base",
+    }
+    assert (shots / "proof.png").is_file()
+    assert (t39 / "ios-build.log").is_file()
+
+
+def test_clean_idle_main_repo_targets_guards_active_cargo_and_fresh_targets(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    two_days_ago = now - 48 * 3600.0
+    one_hour_ago = now - 3600.0
+
+    repos = tmp_path / "repos"
+    old_repo = repos / "feed-me"
+    (old_repo / ".git").mkdir(parents=True)
+    (old_repo / "target" / "debug").mkdir(parents=True)
+    os.utime(old_repo / "target" / "debug", (two_days_ago, two_days_ago))
+    os.utime(old_repo / "target", (two_days_ago, two_days_ago))
+
+    fresh_repo = repos / "ferro"
+    (fresh_repo / ".git").mkdir(parents=True)
+    (fresh_repo / "target" / "debug").mkdir(parents=True)
+    os.utime(fresh_repo / "target" / "debug", (one_hour_ago, one_hour_ago))
+    os.utime(fresh_repo / "target", (one_hour_ago, one_hour_ago))
+
+    # Active cargo skips cleanup completely.
+    assert disk_watch.clean_idle_main_repo_targets(repos, 1.0, "cargo test -p feed-me", now_ts=now) == []
+    assert (old_repo / "target").is_dir()
+
+    # Idle cargo reclaims stale main-repo target while keeping fresh target.
+    cleaned = disk_watch.clean_idle_main_repo_targets(repos, 1.0, "zsh", now_ts=now)
+    assert [c["worktree"] for c in cleaned] == ["repos/feed-me/target"]
+    assert not (old_repo / "target").exists()
+    assert (fresh_repo / "target").is_dir()

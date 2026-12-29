@@ -17,6 +17,21 @@ MARKER = "__DISK_JSON__"
 _IGNORED_MTIME_DIRS = frozenset({"node_modules", ".build", "DerivedData"})
 _CI_RUNNER_RE = re.compile(r"\b(?:act_runner|gitea-runner)\b")
 _BUILD_PROC_RE = re.compile(r"\b(?:cargo|rustc|swiftc|xcodebuild|vitest|pytest)\b")
+_CARGO_PROC_RE = re.compile(r"\b(?:cargo|rustc)\b")
+_TASK_ID_RE = re.compile(r"(?:^|[^A-Za-z0-9])(t_[0-9a-f]{6,12})(?:[^A-Za-z0-9]|$)")
+_UID_LINE_RE = re.compile(r"^uid=(\d+)\s+(.*)$")
+
+
+def _filter_ps_blob_for_uid(ps_blob: str, uid: int) -> str:
+    kept: list[str] = []
+    for line in ps_blob.splitlines():
+        match = _UID_LINE_RE.match(line)
+        if match is not None:
+            if int(match.group(1)) == uid:
+                kept.append(match.group(2))
+        else:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _collect_load_metrics(active_ps_blob: str) -> dict[str, Any]:
@@ -259,11 +274,19 @@ def _prune_shared_cargo_targets(
     for entry in sorted(targets_root.iterdir()):
         if not entry.is_dir() or entry.is_symlink():
             continue
-        if (
-            entry.name in active_rex_blob
-            or str(entry) in active_rex_blob
-            or entry.name in active_ps_blob
-            or str(entry) in active_ps_blob
+        entry_str = str(entry)
+        if entry_str in active_ps_blob:
+            continue
+        tid_match = _TASK_ID_RE.search(entry.name)
+        if tid_match is not None:
+            tid = tid_match.group(1)
+            if any(tok in active_rex_blob or tok in active_ps_blob for tok in (entry.name, entry_str, tid)):
+                continue
+        elif any(
+            _CARGO_PROC_RE.search(line)
+            and not ("/gitea-runner/" in line and entry_str not in line)
+            and (entry_str in line or entry.name in line)
+            for line in active_ps_blob.splitlines()
         ):
             continue
         mtime = _worktree_latest_mtime(entry)
@@ -355,14 +378,28 @@ def run_probe(
     cleaned: list[dict[str, Any]] = []
     pruned: list[dict[str, Any]] = []
     ps_ok = active_ps_blob is not None
+    all_ps_blob = active_ps_blob or ""
     if active_ps_blob is None:
         try:
-            ps_proc = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=False)
+            ps_proc = subprocess.run(["ps", "-eo", "uid=,args="], capture_output=True, text=True, check=False)
             if ps_proc.returncode == 0:
-                active_ps_blob = ps_proc.stdout
+                lines: list[str] = []
+                for raw in ps_proc.stdout.splitlines():
+                    stripped = raw.strip()
+                    if not stripped:
+                        continue
+                    parts = stripped.split(None, 1)
+                    if len(parts) == 2 and parts[0].isdigit():
+                        lines.append(f"uid={parts[0]} {parts[1]}")
+                    else:
+                        lines.append(stripped)
+                all_ps_blob = "\n".join(lines)
+                active_ps_blob = _filter_ps_blob_for_uid(all_ps_blob, os.geteuid())
                 ps_ok = True
         except (OSError, subprocess.SubprocessError):
             ps_ok = False
+    else:
+        active_ps_blob = _filter_ps_blob_for_uid(all_ps_blob, os.geteuid())
 
     if wt_root.is_dir() and ps_ok and active_ps_blob is not None:
         cutoff = now - auto_clean_days * 86400.0
@@ -453,7 +490,7 @@ def run_probe(
         "extras_gib": extras,
         "cleaned_targets": cleaned,
         "pruned_worktrees": pruned,
-        **_collect_load_metrics(active_ps_blob or ""),
+        **_collect_load_metrics(all_ps_blob),
     }
 
 

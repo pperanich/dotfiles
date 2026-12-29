@@ -209,9 +209,9 @@ def test_wake_digest_priority_unblocks_todo_git_log_and_cooldown(tmp_path: Path)
     )
     assert woke_later is True
 
-    # Any board mutation (e.g. a card promoted to ready) invalidates the fingerprint immediately.
+    # Any board mutation (e.g. an unrelated card promoted to ready) invalidates the fingerprint immediately.
     conn = sqlite3.connect(db_path)
-    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = 't_prereq'")
+    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = 't_high'")
     conn.commit()
     conn.close()
     woke_changed, out_changed = tpc.evaluate_triage_promote_gate(project, paths, now_ts=1900.0)
@@ -264,3 +264,45 @@ def test_hold_markers_owner_prefixes_excluded_and_blocked_prs_surfaced(tmp_path:
     assert "t_holdc" not in out
     assert "Blocked cards with open PRs" in out
     assert "t_blkpr" in out
+
+
+def test_live_queued_todo_chain_counts_toward_cap_while_blocked_todo_does_not(tmp_path: Path) -> None:
+    paths = _make_paths(tmp_path, "ferro")
+    db_path = _init_board_db(paths.state_root, "ferro")
+    _write_main_health(paths.state_root, "pperanich/ferro", "green")
+
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        INSERT INTO tasks VALUES ('t_sched', 'Active PR #84', 'scheduled', 'ferro', 65, '', 1, 1, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_q1', 'Queued PR #80', 'todo', 'ferro', 72, '', 2, 2, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_q2', 'Queued PR #76', 'todo', 'ferro', 88, '', 3, 3, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_ops_q', 'Ops followup', 'todo', 'ops', 10, '', 4, 4, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_blk', 'Parked ops card', 'blocked', 'ops', 100, '', 5, 5, NULL, 1, 'needs_input');
+        INSERT INTO tasks VALUES ('t_parked_todo', 'Waiting on blocked card', 'todo', 'ferro', 90, '', 6, 6, NULL, 0, NULL);
+        INSERT INTO tasks VALUES ('t_triage', 'New feature work', 'triage', 'ferro', 80, 'Code task.', 7, 7, NULL, 0, NULL);
+        INSERT INTO task_links VALUES ('t_sched', 't_q1');
+        INSERT INTO task_links VALUES ('t_q1', 't_q2');
+        INSERT INTO task_links VALUES ('t_q2', 't_ops_q');
+        INSERT INTO task_links VALUES ('t_blk', 't_parked_todo');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    project = tpc.PROJECTS["ferro"]
+
+    # 1 active (t_sched) + 2 live-queued ferro todo cards (t_q1, t_q2) = 3 >= 2 -> stay quiet!
+    woke, out = tpc.evaluate_triage_promote_gate(project, paths, dry_run=True, now_ts=1000.0)
+    assert woke is False and json.loads(out) == {"wakeAgent": False}
+
+    # Once t_sched, t_q1, t_q2 are all done, only t_parked_todo (waiting on blocked t_blk) remains -> wakes!
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE tasks SET status = 'done' WHERE id IN ('t_sched', 't_q1', 't_q2')")
+    conn.commit()
+    conn.close()
+
+    woke2, out2 = tpc.evaluate_triage_promote_gate(project, paths, dry_run=True, now_ts=1000.0)
+    assert woke2 is True
+    assert "slots_open = 2" in out2
+    assert "t_triage" in out2

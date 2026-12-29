@@ -107,6 +107,35 @@ class BoardSnapshot:
     blocked_open_prs: tuple[BoardTaskBrief, ...]
     recent_done: tuple[BoardTaskBrief, ...]
     eligible_triage: tuple[TriageCandidate, ...]
+    live_queued_todo: tuple[BoardTaskBrief, ...] = ()
+
+
+def _find_live_queued_todo_ids(
+    status_by_id: Mapping[str, str],
+    assignee_by_id: Mapping[str, str],
+    parents_by_child: Mapping[str, Sequence[str]],
+    *,
+    expected_assignee: str,
+) -> set[str]:
+    """Return todo IDs for expected_assignee whose open parents are all active or live-queued."""
+    live_ids = {tid for tid, st in status_by_id.items() if st in ACTIVE_STATUSES}
+    todo_ids = [tid for tid, st in status_by_id.items() if st == "todo"]
+    changed = True
+    while changed:
+        changed = False
+        for tid in todo_ids:
+            if tid in live_ids:
+                continue
+            open_parents = [
+                pid
+                for pid in parents_by_child.get(tid, ())
+                if status_by_id.get(pid, "") not in {"done", "archived"}
+            ]
+            if all(pid in live_ids for pid in open_parents):
+                live_ids.add(tid)
+                changed = True
+    want = expected_assignee.strip().lower()
+    return {tid for tid in todo_ids if tid in live_ids and assignee_by_id.get(tid, "") == want}
 
 
 def _normalize_slug(raw: str) -> str:
@@ -268,12 +297,20 @@ def query_board_snapshot(
             ).fetchall()
 
             status_by_id: dict[str, str] = {str(r[0]): str(r[2] or "").strip().lower() for r in rows}
+            assignee_by_id: dict[str, str] = {str(r[0]): str(r[3] or "").strip().lower() for r in rows}
             parents_by_child: dict[str, list[str]] = {}
             children_by_parent: dict[str, list[tuple[str, str]]] = {}
             for parent_id, child_id in links:
                 parents_by_child.setdefault(child_id, []).append(parent_id)
                 child_status = status_by_id.get(child_id, "unknown")
                 children_by_parent.setdefault(parent_id, []).append((child_id, child_status))
+
+            live_todo_ids = _find_live_queued_todo_ids(
+                status_by_id,
+                assignee_by_id,
+                parents_by_child,
+                expected_assignee=project.assignee,
+            )
 
             active_cards: list[BoardTaskBrief] = []
             waiting_todo: list[BoardTaskBrief] = []
@@ -415,12 +452,15 @@ def query_board_snapshot(
     recent_done = tuple(item[2] for item in done_rows[:recent_done_limit])
     eligible_triage.sort(key=lambda c: (0 if c.unblocks_todo else 1, -c.priority, c.created_ts, c.task_id))
 
+    live_queued_todo = tuple(c for c in waiting_todo if c.task_id in live_todo_ids)
+
     return BoardSnapshot(
         active_cards=tuple(active_cards),
         waiting_todo=tuple(waiting_todo),
         blocked_open_prs=tuple(blocked_open_prs),
         recent_done=recent_done,
         eligible_triage=tuple(eligible_triage),
+        live_queued_todo=live_queued_todo,
     )
 
 
@@ -514,7 +554,9 @@ def evaluate_triage_promote_gate(
         recent_done_limit=recent_done_limit,
     )
     active_count = len(snapshot.active_cards)
-    slots_open = target_active - active_count
+    queued_count = len(snapshot.live_queued_todo)
+    in_flight_count = active_count + queued_count
+    slots_open = target_active - in_flight_count
     if slots_open <= 0 or not snapshot.eligible_triage:
         return False, WAKE_FALSE_LINE
 
@@ -549,7 +591,12 @@ def evaluate_triage_promote_gate(
         "",
         f"- **Board / Repo / Assignee:** `{project.board}` / `{project.repo}` / `@{project.assignee}`",
         f"- **Main CI status:** `{ci_state}`",
-        f"- **Active cards:** {active_count} / {target_active} (**slots_open = {slots_open}**)",
+        (
+            f"- **Active + live queued cards:** {active_count} active + {queued_count} queued = "
+            f"{in_flight_count} / {target_active} (**slots_open = {slots_open}**)"
+            if queued_count > 0
+            else f"- **Active cards:** {active_count} / {target_active} (**slots_open = {slots_open}**)"
+        ),
         f"- **Eligible triage cards:** {len(snapshot.eligible_triage)} (showing top {len(shown_candidates)})",
         "",
         "**Currently active cards (`ready`/`running`/`review`/`scheduled`):**",

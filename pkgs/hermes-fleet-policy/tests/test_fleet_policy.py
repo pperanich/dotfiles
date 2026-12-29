@@ -1497,6 +1497,27 @@ def test_kanban_promote_triage_sqlite_eligibility_checks() -> None:
     for bad_tid in ("t_owner", "t_holdb", "t_holdc"):
         info, err = check_promotion_eligibility(conn, bad_tid, expected_assignee="ferro", max_active=2)
         assert info is None and err is not None
+
+    # Live-queued todo chained behind active t_run1 counts toward the cap (1 active + 1 queued == 2),
+    # whereas a todo card blocked on a parked/blocked parent does not freeze promotion.
+    conn.executescript(
+        """
+        INSERT INTO tasks VALUES ('t_blk_p', 'Parked parent', 'blocked', 'ops', 1, 'needs_input', '');
+        INSERT INTO tasks VALUES ('t_parked', 'Parked todo', 'todo', 'ferro', 0, NULL, '');
+        INSERT INTO task_links VALUES ('t_blk_p', 't_parked');
+        """
+    )
+    info, err = check_promotion_eligibility(conn, "t_elig", expected_assignee="ferro", max_active=2)
+    assert err is None and info is not None
+
+    conn.executescript(
+        """
+        INSERT INTO tasks VALUES ('t_q1', 'Queued PR #80', 'todo', 'ferro', 0, NULL, '');
+        INSERT INTO task_links VALUES ('t_run1', 't_q1');
+        """
+    )
+    info, err = check_promotion_eligibility(conn, "t_elig", expected_assignee="ferro", max_active=2)
+    assert info is None and err is not None and "1 active + 1 live queued todo card(s)" in err
     conn.close()
 
 

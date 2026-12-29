@@ -157,6 +157,44 @@ def read_main_ci_state(state_root: Path, repo: str) -> str:
     return str(entry.get("state") or "unknown").strip().lower() or "unknown"
 
 
+def _count_live_queued_todo(
+    conn: sqlite3.Connection,
+    *,
+    expected_assignee: str,
+    cols: set[str],
+    tables: set[str],
+) -> int:
+    """Count todo cards for expected_assignee whose open parents are all active or live-queued."""
+    assignee_expr = "assignee" if "assignee" in cols else "''"
+    rows = conn.execute(f"SELECT id, status, {assignee_expr} FROM tasks").fetchall()
+    status_by_id = {str(r[0]): str(r[1] or "").strip().lower() for r in rows}
+    assignee_by_id = {str(r[0]): str(r[2] or "").strip().lower() for r in rows}
+
+    parents_by_child: dict[str, list[str]] = {}
+    if "task_links" in tables:
+        for parent_id, child_id in conn.execute("SELECT parent_id, child_id FROM task_links").fetchall():
+            parents_by_child.setdefault(str(child_id), []).append(str(parent_id))
+
+    live_ids = {tid for tid, st in status_by_id.items() if st in ACTIVE_STATUSES}
+    todo_ids = [tid for tid, st in status_by_id.items() if st == "todo"]
+    changed = True
+    while changed:
+        changed = False
+        for tid in todo_ids:
+            if tid in live_ids:
+                continue
+            open_parents = [
+                pid
+                for pid in parents_by_child.get(tid, ())
+                if status_by_id.get(pid, "") not in {"done", "archived"}
+            ]
+            if all(pid in live_ids for pid in open_parents):
+                live_ids.add(tid)
+                changed = True
+    want = expected_assignee.strip().lower()
+    return sum(1 for tid in todo_ids if tid in live_ids and assignee_by_id.get(tid, "") == want)
+
+
 def check_promotion_eligibility(
     conn: sqlite3.Connection,
     task_id: str,
@@ -168,6 +206,7 @@ def check_promotion_eligibility(
     cols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
     if "id" not in cols or "status" not in cols:
         return None, "kanban database missing required tasks columns"
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
     placeholders = ", ".join("?" for _ in ACTIVE_STATUSES)
     active_count = int(
@@ -176,7 +215,15 @@ def check_promotion_eligibility(
             ACTIVE_STATUSES,
         ).fetchone()[0]
     )
-    if active_count >= max_active:
+    queued_count = _count_live_queued_todo(
+        conn, expected_assignee=expected_assignee, cols=cols, tables=tables
+    )
+    if active_count + queued_count >= max_active:
+        if queued_count > 0:
+            return None, (
+                f"board already has {active_count} active + {queued_count} live queued todo card(s) "
+                f"(cap {max_active}); let the queued backlog drain first"
+            )
         return None, (
             f"board already has {active_count} active card(s) (cap {max_active}); "
             "wait for an active slot to free up"
@@ -213,7 +260,6 @@ def check_promotion_eligibility(
     if _HUMAN_TITLE_PREFIX_RE.search(title_str):
         return None, f"task {tid} is an Owner/Operator checklist and requires manual promotion"
 
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     comment_texts: list[str] = []
     if "task_comments" in tables:
         ccols = {r[1] for r in conn.execute("PRAGMA table_info(task_comments)")}

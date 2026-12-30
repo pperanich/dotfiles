@@ -318,6 +318,9 @@ def refresh_outdated_queued_pr(
     *,
     title: str | None = None,
     client: GiteaClient | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    mergeable_poll_attempts: int = 5,
+    mergeable_poll_delay: float = 1.5,
 ) -> dict[str, Any]:
     """Cancel stale auto-merge, merge base into an outdated PR branch, and re-queue auto-merge."""
     api = client or GiteaClient.from_env()
@@ -329,13 +332,28 @@ def refresh_outdated_queued_pr(
         return {"ok": False, "conflict": "conflict" in str(exc).lower(), "error": str(exc)}
     if not isinstance(pr, dict):
         return {"ok": False, "conflict": False, "error": f"unexpected PR payload for {repo}#{pr_number}"}
+
+    # Gitea recalculates mergeability asynchronously after POST /update; poll before treating False as a conflict.
+    attempts = max(1, int(mergeable_poll_attempts))
+    for _ in range(attempts - 1):
+        if pr.get("mergeable") is True:
+            break
+        if mergeable_poll_delay > 0:
+            sleep_fn(mergeable_poll_delay)
+        try:
+            polled = api.get_json(f"/api/v1/repos/{repo}/pulls/{pr_number}", timeout=15.0)
+        except Exception as exc:
+            return {"ok": False, "conflict": False, "error": str(exc)}
+        if isinstance(polled, dict):
+            pr = polled
+
     new_sha = str((pr.get("head") or {}).get("sha") or "").strip()
-    if pr.get("mergeable") is False:
+    if pr.get("mergeable") is not True:
         return {
             "ok": False,
-            "conflict": True,
+            "conflict": False,
             "head_sha": new_sha,
-            "error": f"merge conflict after updating {repo}#{pr_number} onto base",
+            "error": f"Gitea mergeability still pending after updating {repo}#{pr_number} onto base",
         }
     if not new_sha:
         return {"ok": False, "conflict": False, "error": "refreshed PR missing head sha"}
@@ -469,6 +487,29 @@ def _complete_merged_card(
     return f"- Failed completing `[{board}]` #{card_id} after merge: {err_c}"
 
 
+def _reopen_queued_card(
+    runner: Callable[[str, Sequence[str]], tuple[bool, str]],
+    *,
+    board: str,
+    card_id: str,
+    status: str,
+    assignee: str,
+    implementer: str,
+    reason: str,
+) -> tuple[bool, str]:
+    """Return a queued-merge card to its implementer in ready (never resuming review)."""
+    if implementer and implementer != assignee:
+        runner(board, ["assign", card_id, implementer])
+    if status == "blocked":
+        # promote moves blocked -> ready directly; unblock resumes 'review' and crashes implementers on sdlc-review.
+        ok, err = runner(board, ["promote", card_id, reason])
+        if ok:
+            return True, err
+        if "unsatisfied parent" not in err.lower():
+            return False, err
+    return runner(board, ["unblock", card_id, "--reason", reason])
+
+
 def reconcile_queued_merges(
     state_root: Path,
     *,
@@ -476,6 +517,7 @@ def reconcile_queued_merges(
     kanban_runner: Callable[[str, Sequence[str]], tuple[bool, str]] | None = None,
     repo_profiles: Mapping[str, str] = DEFAULT_REPO_PROFILES,
     contract_blocked_state: dict[str, Any] | None = None,
+    noticed_state: dict[str, Any] | None = None,
     main_shas_by_repo: Mapping[str, str] | None = None,
     branch_refresher: Callable[..., dict[str, Any]] | None = None,
     refresh_counts_state: dict[str, Any] | None = None,
@@ -488,6 +530,7 @@ def reconcile_queued_merges(
     runner = kanban_runner or (lambda b, a: default_kanban_runner(b, a, state_root=state_root))
     refresher = branch_refresher or refresh_outdated_queued_pr
     refreshes = refresh_counts_state if refresh_counts_state is not None else {}
+    noticed = noticed_state if noticed_state is not None else {}
     actions: list[str] = []
     marked = query_marked_kanban_tasks(
         state_root,
@@ -549,9 +592,15 @@ def reconcile_queued_merges(
                 ctxs = ", ".join(info.get("failed_contexts") or []) or ci_state
                 detail_parts.append(f"CI {ctxs}")
             reason = f"Reopened from queued_for_ci on {repo}#{pr_num} ({sha7}): {'; '.join(detail_parts)}"
-            if implementer and implementer != task.assignee:
-                runner(task.board, ["assign", task.card_id, implementer])
-            ok_u, err_u = runner(task.board, ["unblock", task.card_id, "--reason", reason])
+            ok_u, err_u = _reopen_queued_card(
+                runner,
+                board=task.board,
+                card_id=task.card_id,
+                status=task.status,
+                assignee=task.assignee,
+                implementer=implementer,
+                reason=reason,
+            )
             if ok_u:
                 actions.append(
                     f"- Reopened `[{task.board}]` #{task.card_id} -> `{implementer}`: `{repo}` PR #{pr_num} ({'; '.join(detail_parts)})"
@@ -580,9 +629,15 @@ def reconcile_queued_merges(
                     f"Reopened from queued_for_ci on {repo}#{pr_num} ({sha7}): branch stayed outdated "
                     f"behind main after {prior_refreshes} automatic refresh(es)"
                 )
-                if implementer and implementer != task.assignee:
-                    runner(task.board, ["assign", task.card_id, implementer])
-                ok_u, err_u = runner(task.board, ["unblock", task.card_id, "--reason", reason])
+                ok_u, err_u = _reopen_queued_card(
+                    runner,
+                    board=task.board,
+                    card_id=task.card_id,
+                    status=task.status,
+                    assignee=task.assignee,
+                    implementer=implementer,
+                    reason=reason,
+                )
                 if ok_u:
                     actions.append(
                         f"- Reopened `[{task.board}]` #{task.card_id} -> `{implementer}`: "
@@ -629,9 +684,15 @@ def reconcile_queued_merges(
             err_detail = str(res.get("error") or "branch update failed")
             if res.get("conflict"):
                 reason = f"Reopened from queued_for_ci on {repo}#{pr_num} ({sha7}): {err_detail}"
-                if implementer and implementer != task.assignee:
-                    runner(task.board, ["assign", task.card_id, implementer])
-                ok_u, err_u = runner(task.board, ["unblock", task.card_id, "--reason", reason])
+                ok_u, err_u = _reopen_queued_card(
+                    runner,
+                    board=task.board,
+                    card_id=task.card_id,
+                    status=task.status,
+                    assignee=task.assignee,
+                    implementer=implementer,
+                    reason=reason,
+                )
                 if ok_u:
                     actions.append(
                         f"- Reopened `[{task.board}]` #{task.card_id} -> `{implementer}`: "
@@ -665,6 +726,45 @@ def reconcile_queued_merges(
                 actions.append(
                     f"- Parked `[{task.board}]` #{task.card_id} in `scheduled` awaiting CI on `{repo}` PR #{pr_num}"
                 )
+
+    # Alert once when a triage-demoted card's queued PR has merged so children are not stranded in todo.
+    for task in query_marked_kanban_tasks(
+        state_root,
+        statuses=("triage",),
+        marker_prefix=QUEUED_MERGE_PREFIX,
+    ):
+        parsed = parse_queued_merge_marker(task.marker_text)
+        if not parsed:
+            continue
+        repo = parsed["repo"]
+        pr_num = parsed["pr_number"]
+        nkey = f"triage-merged:{task.board}:{task.card_id}:{repo}#{pr_num}"
+        if nkey in noticed:
+            continue
+        try:
+            info = pr_fetcher(repo, pr_num)
+        except Exception:
+            continue
+        if not info or not info.get("merged"):
+            continue
+        noticed[nkey] = int(now)
+        sha7 = str(info.get("merge_commit_sha") or info.get("head_sha") or parsed["sha"])[:7] or "merged"
+        pr_url = canonical_pr_url(repo, pr_num, gitea_base_url)
+        runner(
+            task.board,
+            [
+                "comment",
+                task.card_id,
+                (
+                    f"Queued PR #{pr_num} on {repo} merged ({sha7}, {pr_url}), but this card was demoted "
+                    "to triage and cannot auto-complete. Move out of triage and close to unblock dependent cards."
+                ),
+            ],
+        )
+        actions.append(
+            f"- Alert `[{task.board}]` #{task.card_id} (`triage`): queued `{repo}` PR #{pr_num} merged (`{sha7}`); "
+            "close manually to unblock children"
+        )
 
     return actions
 
@@ -1118,6 +1218,7 @@ def run_watch(
                 pr_fetcher=pr_status_fetcher,
                 kanban_runner=kanban_runner,
                 contract_blocked_state=contract_blocked,
+                noticed_state=reconciled_notices,
                 main_shas_by_repo=main_shas,
                 refresh_counts_state=queued_merge_refreshes,
                 gitea_base_url=gitea_base_url,

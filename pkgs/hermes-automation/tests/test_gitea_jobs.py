@@ -1691,7 +1691,7 @@ def test_reconcile_queued_merges_reopens_failed_in_flight_ci_to_golfcoach(tmp_pa
     )
     assert any("Reopened `[golf-swing-coach]` #t_golf1 -> `golfcoach`" in a for a in actions)
     assert ("golf-swing-coach", ["assign", "t_golf1", "golfcoach"]) in kanban_calls
-    assert any(cmd[0] == "unblock" and "CI / Presubmit" in cmd[-1] for _b, cmd in kanban_calls)
+    assert any(cmd[0] == "promote" and "CI / Presubmit" in cmd[-1] for _b, cmd in kanban_calls)
 
 
 def test_green_main_ignores_stale_red_main_markers_and_preserves_queued_merge_waits(
@@ -1878,3 +1878,109 @@ def test_green_main_ignores_stale_red_main_markers_and_preserves_queued_merge_wa
     )
     assert "unblocked 1 paused card(s) on `[ferro]` (#t_pr_wait)" in out3
     assert [argv[1] for _b, argv in calls if argv[0] == "unblock"] == ["t_pr_wait"]
+
+
+def test_refresh_outdated_queued_pr_polls_transient_mergeable_false() -> None:
+    class FakeClient:
+        def __init__(self, states: list[bool | None]) -> None:
+            self.states = list(states)
+            self.posts: list[str] = []
+
+        def delete(self, _path: str, **_kw: Any) -> None:
+            return None
+
+        def post_empty(self, path: str, **_kw: Any) -> None:
+            self.posts.append(path)
+
+        def get_json(self, _path: str, **_kw: Any) -> dict[str, Any]:
+            mergeable = self.states.pop(0) if self.states else True
+            return {
+                "mergeable": mergeable,
+                "head": {"sha": "69e65e844216f981"},
+                "title": "feat(practice): recover capture",
+            }
+
+        def post_json(self, path: str, payload: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+            self.posts.append(f"{path}:{payload.get('head_commit_id')}")
+            return {"queued": True}
+
+    sleeps: list[float] = []
+    client_ok = FakeClient([False, False, True])
+    res_ok = ci.refresh_outdated_queued_pr(
+        "pperanich/golf-swing-coach",
+        5,
+        client=client_ok,  # type: ignore[arg-type]
+        sleep_fn=sleeps.append,
+        mergeable_poll_attempts=4,
+        mergeable_poll_delay=0.5,
+    )
+    assert res_ok == {"ok": True, "head_sha": "69e65e844216f981"}
+    assert sleeps == [0.5, 0.5]
+    assert any("/pulls/5/merge:69e65e844216f981" in p for p in client_ok.posts)
+
+    # Still pending after all polls must NOT declare conflict=True after a 200 OK update.
+    client_pending = FakeClient([False, False, False])
+    res_pending = ci.refresh_outdated_queued_pr(
+        "pperanich/golf-swing-coach",
+        5,
+        client=client_pending,  # type: ignore[arg-type]
+        sleep_fn=lambda _s: None,
+        mergeable_poll_attempts=3,
+        mergeable_poll_delay=0.1,
+    )
+    assert res_pending["ok"] is False
+    assert res_pending["conflict"] is False
+    assert "still pending" in str(res_pending["error"])
+
+
+def test_reconcile_queued_merges_alerts_once_for_merged_triage_card(tmp_path: Path) -> None:
+    db_path = tmp_path / "kanban" / "boards" / "ferro" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, assignee TEXT, completion_contract TEXT);
+        CREATE TABLE task_comments (task_id TEXT, author TEXT, body TEXT);
+        INSERT INTO tasks VALUES ('t_tri1', 'Fix coach readiness', 'triage', 'critic', 'local-only');
+        INSERT INTO task_comments VALUES (
+            't_tri1',
+            'critic',
+            'Queued <!-- hermes-queued-merge: repo=pperanich/ferro pr=79 sha=aaaa1111bbbb -->'
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    calls: list[tuple[str, list[str]]] = []
+    noticed: dict[str, Any] = {}
+    pr_merged = lambda _r, _n: {  # noqa: E731
+        "state": "closed",
+        "merged": True,
+        "head_sha": "aaaa1111bbbb",
+        "merge_commit_sha": "cccc2222dddd",
+    }
+
+    actions1 = ci.reconcile_queued_merges(
+        tmp_path,
+        pr_fetcher=pr_merged,
+        kanban_runner=lambda b, a: calls.append((b, list(a))) or (True, "ok"),
+        noticed_state=noticed,
+        now_ts=1000.0,
+    )
+    assert any(
+        "Alert `[ferro]` #t_tri1 (`triage`): queued `pperanich/ferro` PR #79 merged" in a for a in actions1
+    )
+    assert len(calls) == 1 and calls[0][1][0] == "comment"
+
+    # Second run stays quiet (deduped via noticed_state).
+    calls.clear()
+    actions2 = ci.reconcile_queued_merges(
+        tmp_path,
+        pr_fetcher=pr_merged,
+        kanban_runner=lambda b, a: calls.append((b, list(a))) or (True, "ok"),
+        noticed_state=noticed,
+        now_ts=1300.0,
+    )
+    assert actions2 == []
+    assert calls == []

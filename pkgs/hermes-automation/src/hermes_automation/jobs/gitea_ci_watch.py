@@ -946,15 +946,18 @@ def reconcile_main_circuit_breaker(
                 )
 
         elif cur_state == "green":
-            # Always release any cards previously paused by the red-main circuit breaker for this repo.
+            # Release only cards whose active scheduled wait is a live red-main circuit-breaker pause.
             paused_cards = query_marked_kanban_tasks(
                 state_root,
                 statuses=("scheduled",),
                 marker_prefix=RED_MAIN_PAUSE_PREFIX,
+                current_wait_only=True,
             )
             released_ids: list[str] = []
             for card in paused_cards:
                 if card.board != board:
+                    continue
+                if card.scheduled_until or QUEUED_MERGE_PREFIX in card.marker_text:
                     continue
                 parsed = parse_red_main_pause_marker(card.marker_text)
                 if not parsed or parsed["repo"] != repo:

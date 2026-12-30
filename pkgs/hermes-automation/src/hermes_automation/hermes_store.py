@@ -49,6 +49,7 @@ class MarkedKanbanTask:
     marker_text: str
     implementer: str | None
     completion_contract: str = ""
+    scheduled_until: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,13 +494,70 @@ def _resolve_implementer_from_events(
     return None
 
 
+def _current_scheduled_wait_text(
+    conn: sqlite3.Connection,
+    tid: Any,
+    *,
+    tables: set[str],
+    comment_col: str,
+    event_kind_col: str,
+    event_payload_col: str,
+    result_text: str,
+    body_text: str,
+) -> str | None:
+    """Return only the active scheduling reason for *tid*, ignoring historical markers."""
+    if event_kind_col and event_payload_col:
+        row = conn.execute(
+            f"SELECT {event_payload_col} FROM task_events "
+            f"WHERE task_id = ? AND lower({event_kind_col}) = 'scheduled' "
+            "ORDER BY rowid DESC LIMIT 1",
+            (tid,),
+        ).fetchone()
+        if row is not None:
+            raw = str(row[0] or "")
+            payload = _parse_event_payload_dict(raw)
+            reason = payload.get("reason")
+            return str(reason) if isinstance(reason, str) else raw
+
+    if "task_runs" in tables:
+        rcols = {row[1] for row in conn.execute("PRAGMA table_info(task_runs)")}
+        if "outcome" in rcols and "summary" in rcols:
+            row = conn.execute(
+                "SELECT summary FROM task_runs "
+                "WHERE task_id = ? AND lower(outcome) = 'scheduled' "
+                "ORDER BY rowid DESC LIMIT 1",
+                (tid,),
+            ).fetchone()
+            if row is not None:
+                return str(row[0] or "")
+
+    if comment_col:
+        sched_row = conn.execute(
+            f"SELECT {comment_col} FROM task_comments "
+            f"WHERE task_id = ? AND upper(substr(ltrim({comment_col}), 1, 10)) = 'SCHEDULED:' "
+            "ORDER BY rowid DESC LIMIT 1",
+            (tid,),
+        ).fetchone()
+        if sched_row is not None:
+            return str(sched_row[0] or "")
+        latest_row = conn.execute(
+            f"SELECT {comment_col} FROM task_comments WHERE task_id = ? ORDER BY rowid DESC LIMIT 1",
+            (tid,),
+        ).fetchone()
+        if latest_row is not None:
+            return str(latest_row[0] or "")
+
+    return result_text or body_text or None
+
+
 def query_marked_kanban_tasks(
     state_root: Path,
     *,
     statuses: Sequence[str],
     marker_prefix: str,
+    current_wait_only: bool = False,
 ) -> list[MarkedKanbanTask]:
-    """Find tasks in *statuses* carrying *marker_prefix* in comments, events, body, or result."""
+    """Find tasks in *statuses* carrying *marker_prefix* (or only in the active wait when *current_wait_only*)."""
     if not statuses or not marker_prefix:
         return []
     placeholders = ", ".join("?" for _ in statuses)
@@ -517,8 +575,10 @@ def query_marked_kanban_tasks(
                 body_expr = "body" if "body" in tcols else "''"
                 result_expr = "result" if "result" in tcols else "''"
                 contract_expr = "completion_contract" if "completion_contract" in tcols else "''"
+                sched_until_expr = "scheduled_until" if "scheduled_until" in tcols else "''"
                 rows = conn.execute(
-                    f"SELECT id, title, status, {assignee_expr}, {body_expr}, {result_expr}, {contract_expr} "
+                    f"SELECT id, title, status, {assignee_expr}, {body_expr}, {result_expr}, "
+                    f"{contract_expr}, {sched_until_expr} "
                     f"FROM tasks WHERE status IN ({placeholders}) ORDER BY id ASC",
                     tuple(statuses),
                 ).fetchall()
@@ -528,29 +588,45 @@ def query_marked_kanban_tasks(
                     ccols = {row[1] for row in conn.execute("PRAGMA table_info(task_comments)")}
                     comment_col = "body" if "body" in ccols else ("content" if "content" in ccols else "")
                 has_events = "task_events" in tables
+                event_kind_col = ""
                 event_col = ""
                 if has_events:
                     ecols = {row[1] for row in conn.execute("PRAGMA table_info(task_events)")}
+                    event_kind_col = (
+                        "kind" if "kind" in ecols else ("event_type" if "event_type" in ecols else "")
+                    )
                     event_col = "payload" if "payload" in ecols else ("data" if "data" in ecols else "")
 
-                for tid, title, status, assignee, body, result, contract in rows:
-                    texts: list[str] = []
-                    if has_comments and comment_col:
-                        crows = conn.execute(
-                            f"SELECT {comment_col} FROM task_comments WHERE task_id = ? ORDER BY rowid DESC LIMIT 20",
-                            (tid,),
-                        ).fetchall()
-                        texts.extend(str(r[0] or "") for r in crows)
-                    if has_events and event_col:
-                        erows = conn.execute(
-                            f"SELECT {event_col} FROM task_events WHERE task_id = ? ORDER BY rowid DESC LIMIT 20",
-                            (tid,),
-                        ).fetchall()
-                        texts.extend(str(r[0] or "") for r in erows)
-                    texts.append(str(result or ""))
-                    texts.append(str(body or ""))
-
-                    matched = next((t for t in texts if marker_prefix in t), None)
+                for tid, title, status, assignee, body, result, contract, sched_until in rows:
+                    if current_wait_only:
+                        active_text = _current_scheduled_wait_text(
+                            conn,
+                            tid,
+                            tables=tables,
+                            comment_col=comment_col,
+                            event_kind_col=event_kind_col,
+                            event_payload_col=event_col,
+                            result_text=str(result or ""),
+                            body_text=str(body or ""),
+                        )
+                        matched = active_text if active_text and marker_prefix in active_text else None
+                    else:
+                        texts: list[str] = []
+                        if has_comments and comment_col:
+                            crows = conn.execute(
+                                f"SELECT {comment_col} FROM task_comments WHERE task_id = ? ORDER BY rowid DESC LIMIT 20",
+                                (tid,),
+                            ).fetchall()
+                            texts.extend(str(r[0] or "") for r in crows)
+                        if has_events and event_col:
+                            erows = conn.execute(
+                                f"SELECT {event_col} FROM task_events WHERE task_id = ? ORDER BY rowid DESC LIMIT 20",
+                                (tid,),
+                            ).fetchall()
+                            texts.extend(str(r[0] or "") for r in erows)
+                        texts.append(str(result or ""))
+                        texts.append(str(body or ""))
+                        matched = next((t for t in texts if marker_prefix in t), None)
                     if matched is None:
                         continue
                     assignee_str = str(assignee or "unassigned")
@@ -565,6 +641,7 @@ def query_marked_kanban_tasks(
                             marker_text=matched,
                             implementer=implementer,
                             completion_contract=str(contract or ""),
+                            scheduled_until=str(sched_until or "").strip(),
                         )
                     )
         except sqlite3.Error:

@@ -1692,3 +1692,189 @@ def test_reconcile_queued_merges_reopens_failed_in_flight_ci_to_golfcoach(tmp_pa
     assert any("Reopened `[golf-swing-coach]` #t_golf1 -> `golfcoach`" in a for a in actions)
     assert ("golf-swing-coach", ["assign", "t_golf1", "golfcoach"]) in kanban_calls
     assert any(cmd[0] == "unblock" and "CI / Presubmit" in cmd[-1] for _b, cmd in kanban_calls)
+
+
+def test_green_main_ignores_stale_red_main_markers_and_preserves_queued_merge_waits(
+    tmp_path: Path,
+) -> None:
+    state_root = tmp_path / "hermes"
+    state_path = tmp_path / "state" / "gitea-ci-watch.json"
+    health_path = state_root / "state" / "gitea-main-health.json"
+    db_path = state_root / "kanban" / "boards" / "ferro" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY,
+            title TEXT,
+            status TEXT,
+            assignee TEXT,
+            body TEXT,
+            result TEXT,
+            completion_contract TEXT,
+            scheduled_until TEXT
+        );
+        CREATE TABLE task_comments (task_id TEXT, author TEXT, body TEXT);
+        CREATE TABLE task_events (task_id TEXT, kind TEXT, payload TEXT);
+
+        -- 1. Live circuit-breaker pause (same SHA passed on retry): MUST unblock.
+        INSERT INTO tasks VALUES ('t_live', 'Live red pause', 'scheduled', 'ferro', '', '', 'local-only', NULL);
+        INSERT INTO task_events VALUES (
+            't_live', 'scheduled',
+            '{"reason": "Paused by red-main circuit breaker on pperanich/ferro (8160d3d) <!-- hermes-red-main-pause: repo=pperanich/ferro sha=8160d3d -->"}'
+        );
+
+        -- 2. Historical red-main pause superseded by an unmarked PR CI wait with deadline: MUST NOT unblock.
+        INSERT INTO tasks VALUES ('t_pr_wait', 'Unrelated PR wait', 'scheduled', 'ferro', '', '', 'local-only', '1798504810');
+        INSERT INTO task_comments VALUES (
+            't_pr_wait', 'default',
+            'SCHEDULED: Paused by red-main circuit breaker <!-- hermes-red-main-pause: repo=pperanich/ferro sha=7502f16 -->'
+        );
+        INSERT INTO task_events VALUES (
+            't_pr_wait', 'scheduled',
+            '{"reason": "Paused by red-main circuit breaker <!-- hermes-red-main-pause: repo=pperanich/ferro sha=7502f16 -->"}'
+        );
+        INSERT INTO task_events VALUES ('t_pr_wait', 'unblocked', '{"status": "ready"}');
+        INSERT INTO task_events VALUES ('t_pr_wait', 'changes_requested', '{"reason": "F1"}');
+        INSERT INTO task_events VALUES (
+            't_pr_wait', 'scheduled',
+            '{"reason": "Await PR #199 CI #4805 until 1798504810", "scheduled_until": 1798504810}'
+        );
+
+        -- 3. Historical red-main pause on a card now blocked on queued_for_ci: single pass parks it
+        --    into scheduled and green-main recovery MUST NOT immediately unblock it!
+        INSERT INTO tasks VALUES ('t_queued', 'Queued PR #80', 'blocked', 'critic', '', '', 'local-only', NULL);
+        INSERT INTO task_comments VALUES (
+            't_queued', 'default',
+            'SCHEDULED: Paused by red-main circuit breaker <!-- hermes-red-main-pause: repo=pperanich/ferro sha=8160d3d -->'
+        );
+        INSERT INTO task_events VALUES (
+            't_queued', 'scheduled',
+            '{"reason": "Paused by red-main circuit breaker <!-- hermes-red-main-pause: repo=pperanich/ferro sha=8160d3d -->"}'
+        );
+        INSERT INTO task_events VALUES ('t_queued', 'unblocked', '{"status": "ready"}');
+        INSERT INTO task_comments VALUES (
+            't_queued', 'critic',
+            'Approved <!-- hermes-queued-merge: repo=pperanich/ferro pr=80 sha=1a19db8d6641 -->'
+        );
+
+        -- 4. Live red-main pause for a mismatched repo: MUST NOT unblock.
+        INSERT INTO tasks VALUES ('t_other_repo', 'Other repo pause', 'scheduled', 'ferro', '', '', 'local-only', NULL);
+        INSERT INTO task_events VALUES (
+            't_other_repo', 'scheduled',
+            '{"reason": "Paused <!-- hermes-red-main-pause: repo=pperanich/feed-me sha=1111111 -->"}'
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    calls: list[tuple[str, list[str]]] = []
+
+    def mutating_runner(board: str, args: list[str] | tuple[str, ...]) -> tuple[bool, str]:
+        argv = list(args)
+        calls.append((board, argv))
+        # Mirror live Hermes DB mutations so green-main runs immediately after queued-merge parking.
+        c = sqlite3.connect(db_path)
+        try:
+            if argv[0] == "schedule":
+                tid, reason = argv[1], argv[2]
+                c.execute(
+                    "UPDATE tasks SET status = 'scheduled', scheduled_until = NULL WHERE id = ?", (tid,)
+                )
+                c.execute("INSERT INTO task_comments VALUES (?, 'default', ?)", (tid, f"SCHEDULED: {reason}"))
+                c.execute(
+                    "INSERT INTO task_events VALUES (?, 'scheduled', ?)",
+                    (tid, json.dumps({"reason": reason})),
+                )
+            elif argv[0] == "unblock":
+                tid = argv[1]
+                c.execute("UPDATE tasks SET status = 'ready', scheduled_until = NULL WHERE id = ?", (tid,))
+                c.execute("INSERT INTO task_events VALUES (?, 'unblocked', '{}')", (tid,))
+            c.commit()
+        finally:
+            c.close()
+        return True, "ok"
+
+    green_fetch = lambda _r: {  # noqa: E731
+        "runs": [],
+        "pulls": [],
+        "main_health": {"state": "green", "sha": "8160d3d00000", "run_id": 5125, "run_url": ""},
+        "main_commits": [],
+    }
+    pr_pending = lambda _r, _n: {  # noqa: E731
+        "state": "open",
+        "merged": False,
+        "mergeable": True,
+        "head_sha": "1a19db8d6641",
+        "base_sha": "8160d3d00000",
+        "merge_base": "8160d3d00000",
+        "ci_state": "pending",
+        "failed_contexts": [],
+    }
+
+    out1 = ci.run_watch(
+        ["pperanich/ferro"],
+        state_path,
+        fetcher=green_fetch,
+        state_root=state_root,
+        health_path=health_path,
+        pr_status_fetcher=pr_pending,
+        kanban_runner=mutating_runner,
+        board_repos={"pperanich/ferro": "ferro"},
+        now_ts=1000.0,
+    )
+    assert "Parked `[ferro]` #t_queued in `scheduled`" in out1
+    assert "unblocked 1 paused card(s) on `[ferro]` (#t_live)" in out1
+    unblocked_ids = [argv[1] for _b, argv in calls if argv[0] == "unblock"]
+    assert unblocked_ids == ["t_live"]
+
+    # Repeated green poll does not touch t_pr_wait, t_queued, or t_other_repo.
+    calls.clear()
+    out2 = ci.run_watch(
+        ["pperanich/ferro"],
+        state_path,
+        fetcher=green_fetch,
+        state_root=state_root,
+        health_path=health_path,
+        pr_status_fetcher=pr_pending,
+        kanban_runner=mutating_runner,
+        board_repos={"pperanich/ferro": "ferro"},
+        now_ts=1300.0,
+    )
+    assert out2 == ""
+    assert calls == []
+
+    # A later genuine red-main pause on t_pr_wait IS released when main turns green again.
+    c = sqlite3.connect(db_path)
+    try:
+        c.execute("UPDATE tasks SET status = 'scheduled', scheduled_until = NULL WHERE id = 't_pr_wait'")
+        c.execute(
+            "INSERT INTO task_events VALUES (?, 'scheduled', ?)",
+            (
+                "t_pr_wait",
+                json.dumps(
+                    {
+                        "reason": "Paused by red-main circuit breaker <!-- hermes-red-main-pause: repo=pperanich/ferro sha=9999999 -->"
+                    }
+                ),
+            ),
+        )
+        c.commit()
+    finally:
+        c.close()
+
+    out3 = ci.run_watch(
+        ["pperanich/ferro"],
+        state_path,
+        fetcher=green_fetch,
+        state_root=state_root,
+        health_path=health_path,
+        pr_status_fetcher=pr_pending,
+        kanban_runner=mutating_runner,
+        board_repos={"pperanich/ferro": "ferro"},
+        now_ts=1600.0,
+    )
+    assert "unblocked 1 paused card(s) on `[ferro]` (#t_pr_wait)" in out3
+    assert [argv[1] for _b, argv in calls if argv[0] == "unblock"] == ["t_pr_wait"]

@@ -184,6 +184,8 @@ in
       webhook.enable = true;
       profileScripts = {
         ops = {
+          "fleet-recovery-watch.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/fleet-recovery-watch.py";
           "gitea-ci-watch.py" = "${pkgs.hermes-automation}/share/hermes-scripts/gitea-ci-watch.py";
           "worker-disk-watch.py" = "${pkgs.hermes-automation}/share/hermes-scripts/worker-disk-watch.py";
           "hermes-hygiene-watch.py" =

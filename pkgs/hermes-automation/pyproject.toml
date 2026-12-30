@@ -10,6 +10,7 @@ hermes-automation = "hermes_automation.sync.cli:main"
 hermes-webhook-relay = "hermes_automation.relay.cli:main"
 approvals-digest = "hermes_automation.approvals_digest:main"
 dot-context = "hermes_automation.jobs.dot_context:main"
+fleet-recovery-watch = "hermes_automation.jobs.fleet_recovery_watch:main"
 gitea-ci-watch = "hermes_automation.jobs.gitea_ci_watch:main"
 gitea-pr-critic = "hermes_automation.jobs.gitea_pr_critic:main"
 gitea-weekly-digest = "hermes_automation.jobs.gitea_weekly_digest:main"
@@ -27,6 +28,7 @@ worker-disk-watch = "hermes_automation.jobs.worker_disk_watch:main"
 cron-scripts = [
   "approvals-digest",
   "dot-context",
+  "fleet-recovery-watch",
   "gitea-ci-watch",
   "gitea-pr-critic",
   "gitea-weekly-digest",

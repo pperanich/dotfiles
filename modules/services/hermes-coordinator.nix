@@ -507,7 +507,8 @@ in
           RunAtLoad = true;
           KeepAlive = true;
           ThrottleInterval = 5;
-          ProcessType = "Interactive";
+          ProcessType = "Standard";
+          Nice = 5;
           StandardOutPath = "${logDir}/rex.stdout.log";
           StandardErrorPath = "${logDir}/rex.stderr.log";
           EnvironmentVariables = stableAgentEnv;
@@ -1469,7 +1470,8 @@ in
                   KeepAlive = true;
                   ThrottleInterval = 10;
                   ExitTimeOut = 60;
-                  ProcessType = "Background";
+                  ProcessType = "Interactive";
+                  Nice = -10;
                   StandardOutPath = "${logDir}/gateway.stdout.log";
                   StandardErrorPath = "${logDir}/gateway.stderr.log";
                   EnvironmentVariables =
@@ -1492,7 +1494,7 @@ in
                   RunAtLoad = true;
                   StartInterval = 300;
                   KeepAlive = false;
-                  ProcessType = "Background";
+                  ProcessType = "Standard";
                   StandardOutPath = "${logDir}/drain-reload.stdout.log";
                   StandardErrorPath = "${logDir}/drain-reload.stderr.log";
                 };

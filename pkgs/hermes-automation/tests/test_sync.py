@@ -16,13 +16,16 @@ from hermes_automation.sync import reconciler
 
 def test_packaged_catalog_loads_and_validates() -> None:
     catalog = cat_mod.load_catalog()
-    assert len(catalog.jobs) == 28
+    assert len(catalog.jobs) == 29
     assert len(catalog.webhooks) == 6
     by_key = {j.key: j for j in catalog.jobs}
     assert by_key[("critic", "gitea-pr-critic")].enabled is False
     assert by_key[("critic", "gitea-pr-critic")].paused_reason is not None
     assert by_key[("ops", "gitea-ci-watch")].no_agent is True
     assert by_key[("ops", "gitea-ci-watch")].schedule == "*/5 * * * *"
+    assert by_key[("ops", "fleet-recovery-watch")].no_agent is True
+    assert by_key[("ops", "fleet-recovery-watch")].schedule == "*/10 * * * *"
+    assert by_key[("ops", "fleet-recovery-watch")].script == "fleet-recovery-watch.py"
     assert by_key[("ops", "approvals-weekly-digest")].no_agent is True
     assert by_key[("ops", "approvals-weekly-digest")].script == "approvals-digest.py"
     assert by_key[("ops", "redteam-audit-watch")].no_agent is True
@@ -311,7 +314,7 @@ def test_new_webhook_requires_secret_and_redacts_display_command(tmp_path: Path)
 
 def test_sync_cli_validate_and_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert sync_cli.main(["validate"]) == 0
-    assert "28 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
+    assert "29 managed cron jobs, 6 webhook routes" in capsys.readouterr().out
 
     assert sync_cli.main(["list", "--profile", "critic"]) == 0
     out = capsys.readouterr().out

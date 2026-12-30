@@ -20,6 +20,10 @@ if str(_PKG_ROOT) not in sys.path:
 from fleet_policy.kanban_attach_tool import (  # noqa: E402
     handle_kanban_attach_file,
 )
+from fleet_policy.kanban_contract_guard import (  # noqa: E402
+    guard_kanban_create_contract,
+    is_gitea_completion_contract,
+)
 from fleet_policy.kanban_promote_tool import (  # noqa: E402
     check_promotion_eligibility,
     handle_kanban_promote_triage,
@@ -1705,3 +1709,77 @@ def test_run_merge_queues_in_flight_pending_ci_without_premature_refresh() -> No
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_kanban_contract_guard_rewrites_first_party_gitea_contracts(tmp_path: Path) -> None:
+    pdir = _write_policies(tmp_path)
+    (pdir / "roles.yaml").write_text(
+        "common_file: all-bots.md\nauto_merge_repos:\n  - pperanich/custom-gitea-app\nroles: {}\n",
+        encoding="utf-8",
+    )
+
+    for raw in (
+        "pperanich/ferro",
+        "pperanich/golf-swing-coach",
+        "pperanich/custom-gitea-app",
+        "gitea:pperanich/ferro",
+        "https://gitea.prestonperanich.com:8444/pperanich/ferro/pulls/85",
+    ):
+        assert is_gitea_completion_contract(raw, policies_dir=pdir) is True
+        res = guard_kanban_create_contract(
+            tool_name="kanban_create",
+            args={"title": "Fix CI", "completion_contract": raw},
+            policies_dir=pdir,
+        )
+        assert res == {"action": "modify", "args": {"completion_contract": "local-only"}}
+
+    for allowed in (
+        "",
+        "local-only",
+        "NousResearch/hermes-agent",
+        "https://github.com/pperanich/ferro/pull/12",
+    ):
+        assert is_gitea_completion_contract(allowed, policies_dir=pdir) is False
+        assert (
+            guard_kanban_create_contract(
+                tool_name="kanban_create",
+                args={"title": "External PR", "completion_contract": allowed},
+                policies_dir=pdir,
+            )
+            is None
+        )
+
+    assert (
+        guard_kanban_create_contract(
+            tool_name="kanban_complete",
+            args={"completion_contract": "pperanich/ferro"},
+            policies_dir=pdir,
+        )
+        is None
+    )
+
+
+def test_plugin_register_wires_pre_tool_call_contract_guard(tmp_path: Path) -> None:
+    pdir = _write_policies(tmp_path)
+    mod = _load_plugin_module()
+    hooks: dict[str, Any] = {}
+
+    class FakeCtx:
+        config = {"policies_dir": str(pdir)}
+
+        def register_system_prompt_section(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        def register_hook(self, name: str, callback: Any, **_kwargs: Any) -> None:
+            hooks[name] = callback
+
+        def register_tool(self, **_kwargs: Any) -> None:
+            return None
+
+    mod.register(FakeCtx())
+    assert "pre_tool_call" in hooks
+    res = hooks["pre_tool_call"](
+        tool_name="kanban_create",
+        args={"title": "Repair CI", "completion_contract": "pperanich/ferro"},
+    )
+    assert res == {"action": "modify", "args": {"completion_contract": "local-only"}}

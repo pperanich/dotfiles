@@ -20,6 +20,8 @@ config_schema:
     type: bool
     default: false
     description: "Enable gitea_queue_integration_merge (fleet_merge) and read-only Gitea tools for this profile (set true only on critic)."
+provides_hooks:
+  - pre_tool_call
 provides_tools:
   - gitea_inspect_pr
   - gitea_get_pr_file_diff

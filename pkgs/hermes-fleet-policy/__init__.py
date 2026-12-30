@@ -12,6 +12,7 @@ if __package__:
         handle_kanban_attach_file,
         is_kanban_attach_allowed,
     )
+    from .fleet_policy.kanban_contract_guard import guard_kanban_create_contract
     from .fleet_policy.kanban_promote_tool import (
         KANBAN_PROMOTE_TRIAGE_TOOL_SCHEMA,
         handle_kanban_promote_triage,
@@ -48,6 +49,7 @@ else:
         handle_kanban_attach_file,
         is_kanban_attach_allowed,
     )
+    from fleet_policy.kanban_contract_guard import guard_kanban_create_contract
     from fleet_policy.kanban_promote_tool import (
         KANBAN_PROMOTE_TRIAGE_TOOL_SCHEMA,
         handle_kanban_promote_triage,
@@ -109,6 +111,14 @@ def register(ctx: Any) -> None:
 
     _register_section_idempotent(ctx, "fleet-policy.common", _common)
     _register_section_idempotent(ctx, "fleet-policy.role", _role)
+
+    def _on_pre_tool_call(tool_name: str = "", args: Any = None, **_: Any) -> dict[str, Any] | None:
+        pdir = resolve_policies_dir(configured_dir or None)
+        return guard_kanban_create_contract(tool_name=tool_name, args=args, policies_dir=pdir)
+
+    register_hook = getattr(ctx, "register_hook", None)
+    if callable(register_hook):
+        register_hook("pre_tool_call", _on_pre_tool_call)
 
     ctx.register_tool(
         name="gitea_inspect_pr",

@@ -17,6 +17,7 @@ KNOWN_CRON_SCRIPTS = frozenset(
         "approvals-digest.py",
         "dot-context.py",
         "fleet-recovery-watch.py",
+        "fleet-throughput-digest.py",
         "gitea-ci-watch.py",
         "gitea-pr-critic.py",
         "gitea-weekly-digest.py",

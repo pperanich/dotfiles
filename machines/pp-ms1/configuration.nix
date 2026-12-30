@@ -186,6 +186,8 @@ in
         ops = {
           "fleet-recovery-watch.py" =
             "${pkgs.hermes-automation}/share/hermes-scripts/fleet-recovery-watch.py";
+          "fleet-throughput-digest.py" =
+            "${pkgs.hermes-automation}/share/hermes-scripts/fleet-throughput-digest.py";
           "gitea-ci-watch.py" = "${pkgs.hermes-automation}/share/hermes-scripts/gitea-ci-watch.py";
           "worker-disk-watch.py" = "${pkgs.hermes-automation}/share/hermes-scripts/worker-disk-watch.py";
           "hermes-hygiene-watch.py" =

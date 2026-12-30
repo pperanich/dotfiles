@@ -154,6 +154,15 @@ prompt = ""
 
 [[jobs]]
 profile = "ops"
+name = "fleet-throughput-digest"
+schedule = "0 20 * * *"
+deliver = "bot-chat:ops"
+script = "fleet-throughput-digest.py"
+no_agent = true
+prompt = ""
+
+[[jobs]]
+profile = "ops"
 name = "gitea-webhook-triage"
 schedule = "0 0 1 1 *"
 deliver = "inbox"

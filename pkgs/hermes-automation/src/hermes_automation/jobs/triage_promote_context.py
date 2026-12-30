@@ -23,6 +23,7 @@ from hermes_automation.timeutil import parse_timestamp
 
 ACTIVE_STATUSES: tuple[str, ...] = ("ready", "running", "in_progress", "review", "scheduled")
 DEFAULT_TARGET_ACTIVE = 2
+DEFAULT_MAX_OPEN_PRS = 2
 DEFAULT_CANDIDATE_LIMIT = 25
 DEFAULT_RECENT_DONE_LIMIT = 8
 DEFAULT_GIT_LOG_LIMIT = 8
@@ -219,19 +220,44 @@ def resolve_project(
     )
 
 
-def read_main_ci_state(state_root: Path, repo: str) -> str:
-    """Return normalized main CI state from state/gitea-main-health.json."""
+def read_repo_health(state_root: Path, repo: str) -> tuple[str, tuple[dict[str, Any], ...]]:
+    """Return ``(main_ci_state, open_non_draft_prs)`` from state/gitea-main-health.json."""
     health_path = state_root / "state" / "gitea-main-health.json"
     data, ok = load_json_state(health_path)
     if not ok or data is None:
-        return "unknown"
+        return "unknown", ()
     repos = data.get("repos")
     if not isinstance(repos, Mapping):
-        return "unknown"
+        return "unknown", ()
     entry = repos.get(repo)
     if not isinstance(entry, Mapping):
-        return "unknown"
-    return str(entry.get("state") or "unknown").strip().lower() or "unknown"
+        return "unknown", ()
+    state = str(entry.get("state") or "unknown").strip().lower() or "unknown"
+    raw_prs = entry.get("open_non_draft_prs")
+    open_prs: list[dict[str, Any]] = []
+    if isinstance(raw_prs, list):
+        for item in raw_prs:
+            if not isinstance(item, Mapping):
+                continue
+            try:
+                num = int(item.get("number") or 0)
+            except (TypeError, ValueError):
+                num = 0
+            if num > 0:
+                open_prs.append(
+                    {
+                        "number": num,
+                        "title": str(item.get("title") or "").strip(),
+                        "branch": str(item.get("branch") or "").strip(),
+                    }
+                )
+    return state, tuple(open_prs)
+
+
+def read_main_ci_state(state_root: Path, repo: str) -> str:
+    """Return normalized main CI state from state/gitea-main-health.json."""
+    state, _open_prs = read_repo_health(state_root, repo)
+    return state
 
 
 def _clean_single_line(text: Any, max_chars: int) -> str:
@@ -473,9 +499,9 @@ def query_board_snapshot(
     )
 
 
-def compute_board_fingerprint(snapshot: BoardSnapshot) -> str:
-    """Stable hash of active, waiting, recent-done, and eligible-triage board state."""
-    payload = {
+def compute_board_fingerprint(snapshot: BoardSnapshot, *, open_pr_numbers: Sequence[int] = ()) -> str:
+    """Stable hash of active, waiting, recent-done, open-PR, and eligible-triage board state."""
+    payload: dict[str, Any] = {
         "active": [(c.task_id, c.status) for c in snapshot.active_cards],
         "todo": [(c.task_id, list(c.open_parents)) for c in snapshot.waiting_todo],
         "recent_done": [c.task_id for c in snapshot.recent_done],
@@ -484,6 +510,8 @@ def compute_board_fingerprint(snapshot: BoardSnapshot) -> str:
             for c in snapshot.eligible_triage
         ],
     }
+    if open_pr_numbers:
+        payload["open_prs"] = sorted({int(n) for n in open_pr_numbers})
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -539,6 +567,7 @@ def evaluate_triage_promote_gate(
     paths: HermesPaths,
     *,
     target_active: int = DEFAULT_TARGET_ACTIVE,
+    max_open_prs: int = DEFAULT_MAX_OPEN_PRS,
     candidate_limit: int = DEFAULT_CANDIDATE_LIMIT,
     recent_done_limit: int = DEFAULT_RECENT_DONE_LIMIT,
     git_log_limit: int = DEFAULT_GIT_LOG_LIMIT,
@@ -553,8 +582,11 @@ def evaluate_triage_promote_gate(
     # Stay quiet while the gateway is draining for a pending reload (max_spawn=0).
     if (paths.state_root / ".gateway-reload-pending").is_file():
         return False, WAKE_FALSE_LINE
-    ci_state = read_main_ci_state(paths.state_root, project.repo)
+    ci_state, open_non_draft_prs = read_repo_health(paths.state_root, project.repo)
     if ci_state == "red":
+        return False, WAKE_FALSE_LINE
+    open_pr_count = len(open_non_draft_prs)
+    if max_open_prs > 0 and open_pr_count >= max_open_prs:
         return False, WAKE_FALSE_LINE
 
     snapshot = query_board_snapshot(
@@ -564,12 +596,16 @@ def evaluate_triage_promote_gate(
     )
     active_count = len(snapshot.active_cards)
     queued_count = len(snapshot.live_queued_todo)
-    in_flight_count = active_count + queued_count
+    in_flight_count = max(active_count + queued_count, open_pr_count)
     slots_open = target_active - in_flight_count
+    if max_open_prs > 0:
+        slots_open = min(slots_open, max_open_prs - open_pr_count)
     if slots_open <= 0 or not snapshot.eligible_triage:
         return False, WAKE_FALSE_LINE
 
-    fingerprint = compute_board_fingerprint(snapshot)
+    fingerprint = compute_board_fingerprint(
+        snapshot, open_pr_numbers=[int(pr["number"]) for pr in open_non_draft_prs]
+    )
     gate_state_path = paths.state_file("triage-promote-gate.json")
     prev_state, prev_ok = load_json_state(gate_state_path)
     if not force and prev_ok and prev_state is not None and prev_state.get("fingerprint") == fingerprint:
@@ -615,6 +651,13 @@ def evaluate_triage_promote_gate(
             lines.append(f"- {card.task_id} [{card.status}, @{card.assignee}] {card.title}")
     else:
         lines.append("- None")
+
+    if open_non_draft_prs:
+        lines.append("")
+        lines.append(f"**Open non-draft PRs ({open_pr_count} / {max_open_prs}):**")
+        for pr in open_non_draft_prs:
+            br_tag = f" (`{pr['branch']}`)" if pr.get("branch") else ""
+            lines.append(f"- PR #{pr['number']}{br_tag}: {pr['title']}")
 
     if snapshot.waiting_todo:
         lines.append("")
@@ -673,6 +716,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"Target active cards per board (default: {DEFAULT_TARGET_ACTIVE}).",
     )
     parser.add_argument(
+        "--max-open-prs",
+        type=int,
+        default=DEFAULT_MAX_OPEN_PRS,
+        help=f"Pause triage promotions when open non-draft PRs reach this cap (default: {DEFAULT_MAX_OPEN_PRS}).",
+    )
+    parser.add_argument(
         "--candidate-limit",
         type=int,
         default=DEFAULT_CANDIDATE_LIMIT,
@@ -725,6 +774,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         project,
         paths,
         target_active=max(1, min(args.target_active, DEFAULT_TARGET_ACTIVE)),
+        max_open_prs=max(0, args.max_open_prs),
         candidate_limit=max(1, args.candidate_limit),
         cooldown_seconds=max(0, args.cooldown_seconds),
         max_chars=max(500, args.max_chars),

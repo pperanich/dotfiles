@@ -311,3 +311,62 @@ def test_live_queued_todo_chain_counts_toward_cap_while_blocked_todo_does_not(tm
     assert woke2 is True
     assert "slots_open = 2" in out2
     assert "t_triage" in out2
+
+
+def test_open_non_draft_pr_wip_cap_blocks_promotion_and_caps_slots(tmp_path: Path) -> None:
+    paths = _make_paths(tmp_path, "ferro")
+    db_path = _init_board_db(paths.state_root, "ferro")
+    health_path = paths.state_root / "state" / "gitea-main-health.json"
+
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO tasks VALUES ('t_new1', 'Fresh triage item', 'triage', 'ferro', 90, 'Build X', 1, 1, NULL, 0, NULL)"
+    )
+    conn.commit()
+    conn.close()
+
+    project = tpc.PROJECTS["ferro"]
+
+    # 2 open non-draft PRs with 0 active Kanban cards -> still suppresses promotion (WIP cap).
+    health_path.write_text(
+        json.dumps(
+            {
+                "repos": {
+                    "pperanich/ferro": {
+                        "state": "green",
+                        "open_non_draft_pr_count": 2,
+                        "open_non_draft_prs": [
+                            {"number": 78, "title": "fix(coach): bugs", "branch": "fix/coach"},
+                            {"number": 89, "title": "feat(web): calendar", "branch": "feat/web"},
+                        ],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    woke_full, out_full = tpc.evaluate_triage_promote_gate(project, paths, dry_run=True, now_ts=1000.0)
+    assert woke_full is False and json.loads(out_full) == {"wakeAgent": False}
+
+    # 1 open non-draft PR with 0 active Kanban cards -> wakes with slots_open = 1 and lists the open PR.
+    health_path.write_text(
+        json.dumps(
+            {
+                "repos": {
+                    "pperanich/ferro": {
+                        "state": "green",
+                        "open_non_draft_pr_count": 1,
+                        "open_non_draft_prs": [
+                            {"number": 78, "title": "fix(coach): bugs", "branch": "fix/coach"},
+                        ],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    woke_one, out_one = tpc.evaluate_triage_promote_gate(project, paths, dry_run=True, now_ts=1000.0)
+    assert woke_one is True
+    assert "slots_open = 1" in out_one
+    assert "Open non-draft PRs (1 / 2)" in out_one
+    assert "PR #78" in out_one

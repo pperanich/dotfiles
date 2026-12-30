@@ -1984,3 +1984,81 @@ def test_reconcile_queued_merges_alerts_once_for_merged_triage_card(tmp_path: Pa
     )
     assert actions2 == []
     assert calls == []
+
+
+def test_reconcile_open_pr_priorities_and_persisted_open_prs(tmp_path: Path) -> None:
+    db_path = tmp_path / "kanban" / "boards" / "ferro" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY,
+            title TEXT,
+            status TEXT,
+            assignee TEXT,
+            priority INTEGER,
+            branch_name TEXT,
+            body TEXT,
+            result TEXT,
+            metadata TEXT
+        );
+        CREATE TABLE task_comments (task_id TEXT, author TEXT, body TEXT);
+        CREATE TABLE task_events (task_id TEXT, kind TEXT, payload TEXT);
+
+        -- Matched by branch_name (PR #78, pri 76 -> boost to 150)
+        INSERT INTO tasks VALUES ('t_br', 'Coach bugs', 'ready', 'ferro', 76, 'fix/coach', '', '', NULL);
+        -- Matched by review_requested event metadata (PR #91, pri 0 -> boost to 150)
+        INSERT INTO tasks VALUES ('t_ev', 'Sim retry CI', 'ready', 'ferro', 0, 'wt/t_ev', '', '', NULL);
+        INSERT INTO task_events VALUES ('t_ev', 'review_requested', '{"metadata": {"repo": "pperanich/ferro", "pr_number": 91}}');
+        -- Matched by critic comment canonical URL (PR #89, pri 54 -> boost to 150)
+        INSERT INTO tasks VALUES ('t_cmt', 'Web workbench', 'ready', 'ferro', 54, NULL, '', '', NULL);
+        INSERT INTO task_comments VALUES ('t_cmt', 'critic', 'Changes requested on https://gitea.prestonperanich.com/pperanich/ferro/pulls/89');
+        -- Already >= 150 -> skip
+        INSERT INTO tasks VALUES ('t_high', 'Already boosted', 'ready', 'ferro', 150, 'fix/coach', '', '', NULL);
+        -- Draft PR #99 -> skip
+        INSERT INTO tasks VALUES ('t_draft', 'Draft work', 'ready', 'ferro', 40, 'feat/draft-work', '', '', NULL);
+        -- Unrelated new card mentioning PR #78 in body only -> MUST NOT boost
+        INSERT INTO tasks VALUES ('t_new', 'New card mentioning #78', 'ready', 'ferro', 35, NULL, 'See https://gitea.prestonperanich.com/pperanich/ferro/pulls/78', '', NULL);
+        -- Non-ready card (running) -> skip
+        INSERT INTO tasks VALUES ('t_run', 'Running PR', 'running', 'ferro', 60, 'fix/coach', '', '', NULL);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    pulls = {
+        "pperanich/ferro": [
+            {"number": 78, "title": "fix(coach): parity", "draft": False, "head": {"ref": "fix/coach"}},
+            {"number": 89, "title": "feat(web): workbench", "draft": False, "head": {"ref": "feat/web"}},
+            {"number": 91, "title": "ci: sim retry", "draft": False, "head": {"ref": "ci/sim-retry"}},
+            {"number": 99, "title": "WIP: draft work", "draft": True, "head": {"ref": "feat/draft-work"}},
+        ]
+    }
+    calls: list[tuple[str, list[str]]] = []
+    actions = ci.reconcile_open_pr_priorities(
+        tmp_path,
+        pulls,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=lambda b, a: calls.append((b, list(a))) or (True, "ok"),
+    )
+    boosted_ids = [args[1] for _b, args in calls if args[0] == "edit" and args[2:] == ["--priority", "150"]]
+    assert sorted(boosted_ids) == ["t_br", "t_cmt", "t_ev"]
+    assert len(actions) == 3
+
+    # Circuit breaker persists open non-draft PRs (excluding drafts) to gitea-main-health.json.
+    health_path = tmp_path / "state" / "gitea-main-health.json"
+    ci.reconcile_main_circuit_breaker(
+        tmp_path,
+        health_path,
+        {"pperanich/ferro": {"state": "green", "sha": "abc1234"}},
+        {"pperanich/ferro": "green"},
+        pulls,
+        board_repos={"pperanich/ferro": "ferro"},
+        kanban_runner=lambda _b, _a: (True, "ok"),
+        now_ts=2000.0,
+    )
+    saved = json.loads(health_path.read_text(encoding="utf-8"))
+    ferro_health = saved["repos"]["pperanich/ferro"]
+    assert ferro_health["open_non_draft_pr_count"] == 3
+    assert [p["number"] for p in ferro_health["open_non_draft_prs"]] == [78, 89, 91]

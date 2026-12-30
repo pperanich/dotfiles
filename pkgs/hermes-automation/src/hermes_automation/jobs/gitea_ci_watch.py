@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -17,6 +18,7 @@ from hermes_automation.config import HermesPaths, env_csv, env_flag
 from hermes_automation.gitea import GiteaClient
 from hermes_automation.hermes_store import (
     load_board_repos,
+    open_sqlite_ro,
     query_active_kanban_tasks,
     query_board_tasks,
     query_marked_kanban_tasks,
@@ -31,6 +33,8 @@ RED_MAIN_PAUSE_PREFIX = "<!-- hermes-red-main-pause:"
 DEFAULT_GITEA_BASE_URL = "https://gitea.prestonperanich.com"
 MAX_STATE_ENTRIES = 500
 MAX_OUTDATED_REFRESHES = 3
+OPEN_PR_PRIORITY_FLOOR = 150
+_DRAFT_TITLE_PREFIXES = ("wip:", "[wip]", "draft:")
 
 _QUEUED_MERGE_RE = re.compile(
     r"<!--\s*hermes-queued-merge:\s*repo=([^\s]+)\s+pr=(\d+)\s+sha=([0-9a-fA-F]{7,40})(?:\s+implementer=([^\s]+))?\s*-->"
@@ -981,6 +985,207 @@ def reconcile_tracked_cards(
     return actions
 
 
+def _is_non_draft_open_pr(pr: Mapping[str, Any]) -> bool:
+    if pr.get("draft"):
+        return False
+    title = str(pr.get("title") or "").strip().lower()
+    if title.startswith(_DRAFT_TITLE_PREFIXES):
+        return False
+    try:
+        return int(pr.get("number") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _summarize_non_draft_open_prs(pulls: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for pr in pulls:
+        if not isinstance(pr, Mapping) or not _is_non_draft_open_pr(pr):
+            continue
+        items.append(
+            {
+                "number": int(pr["number"]),
+                "title": str(pr.get("title") or "").strip(),
+                "branch": str((pr.get("head") or {}).get("ref") or "").strip(),
+            }
+        )
+    items.sort(key=lambda item: item["number"])
+    return items
+
+
+def _extract_pr_num_from_payload(raw: Any, repo: str) -> int | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    sources = [data]
+    if isinstance(data.get("metadata"), dict):
+        sources.insert(0, data["metadata"])
+    for src in sources:
+        src_repo = str(src.get("repo") or "").strip()
+        if src_repo and src_repo.lower() != repo.lower():
+            continue
+        raw_num = src.get("pr_number") or src.get("pr")
+        try:
+            num = int(raw_num) if raw_num is not None else 0
+        except (TypeError, ValueError):
+            num = 0
+        if num > 0:
+            return num
+    return None
+
+
+def reconcile_open_pr_priorities(
+    state_root: Path,
+    open_pulls_by_repo: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    board_repos: Mapping[str, str] | None = None,
+    kanban_runner: Callable[[str, Sequence[str]], tuple[bool, str]] | None = None,
+    gitea_base_url: str | None = None,
+    priority_floor: int = OPEN_PR_PRIORITY_FLOOR,
+) -> list[str]:
+    """Ensure ready cards with open non-draft PRs outrank fresh work in the dispatcher queue."""
+    runner = kanban_runner or (lambda b, a: default_kanban_runner(b, a, state_root=state_root))
+    mapping = dict(board_repos) if board_repos is not None else load_board_repos(state_root)
+    actions: list[str] = []
+
+    for repo, pulls in sorted(open_pulls_by_repo.items()):
+        board = mapping.get(repo)
+        if not board:
+            continue
+        non_draft = _summarize_non_draft_open_prs(pulls)
+        if not non_draft:
+            continue
+        open_pr_nums = {int(item["number"]) for item in non_draft}
+        branch_to_pr = {
+            str(item["branch"]): int(item["number"])
+            for item in non_draft
+            if item["branch"] and item["branch"] not in {"main", "master"}
+        }
+        db_path = state_root / "kanban" / "boards" / board / "kanban.db"
+        if not db_path.is_file():
+            continue
+
+        to_boost: list[tuple[str, int, int]] = []
+        try:
+            with open_sqlite_ro(db_path) as conn:
+                tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "tasks" not in tables:
+                    continue
+                tcols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+                if not {"id", "status", "priority"}.issubset(tcols):
+                    continue
+                br_expr = "branch_name" if "branch_name" in tcols else "''"
+                res_expr = "result" if "result" in tcols else "''"
+                meta_expr = "metadata" if "metadata" in tcols else "NULL"
+                rows = conn.execute(
+                    f"SELECT id, priority, {br_expr}, {res_expr}, {meta_expr} "
+                    "FROM tasks WHERE status = 'ready' ORDER BY id ASC"
+                ).fetchall()
+
+                has_comments = "task_comments" in tables
+                comment_body_col = ""
+                comment_author_col = ""
+                if has_comments:
+                    ccols = {row[1] for row in conn.execute("PRAGMA table_info(task_comments)")}
+                    comment_body_col = (
+                        "body" if "body" in ccols else ("content" if "content" in ccols else "")
+                    )
+                    comment_author_col = "author" if "author" in ccols else ""
+
+                has_events = "task_events" in tables
+                ev_kind_col = ""
+                ev_payload_col = ""
+                if has_events:
+                    ecols = {row[1] for row in conn.execute("PRAGMA table_info(task_events)")}
+                    ev_kind_col = (
+                        "kind" if "kind" in ecols else ("event_type" if "event_type" in ecols else "")
+                    )
+                    ev_payload_col = "payload" if "payload" in ecols else ("data" if "data" in ecols else "")
+
+                for tid_raw, pri_raw, br_raw, res_raw, meta_raw in rows:
+                    tid = str(tid_raw)
+                    try:
+                        cur_pri = int(pri_raw) if pri_raw is not None else 0
+                    except (TypeError, ValueError):
+                        cur_pri = 0
+                    if cur_pri >= priority_floor:
+                        continue
+
+                    matched_pr: int | None = None
+                    br = str(br_raw or "").strip()
+                    if br and not br.startswith("wt/") and br in branch_to_pr:
+                        matched_pr = branch_to_pr[br]
+
+                    if matched_pr is None:
+                        meta_pr = _extract_pr_num_from_payload(meta_raw, repo)
+                        if meta_pr in open_pr_nums:
+                            matched_pr = meta_pr
+
+                    if matched_pr is None and has_events and ev_kind_col and ev_payload_col:
+                        ev_rows = conn.execute(
+                            f"SELECT {ev_payload_col} FROM task_events "
+                            f"WHERE task_id = ? AND lower({ev_kind_col}) IN ('review_requested', 'changes_requested') "
+                            "ORDER BY rowid DESC LIMIT 6",
+                            (tid,),
+                        ).fetchall()
+                        for (payload_raw,) in ev_rows:
+                            ev_pr = _extract_pr_num_from_payload(payload_raw, repo)
+                            if ev_pr in open_pr_nums:
+                                matched_pr = ev_pr
+                                break
+
+                    if matched_pr is None:
+                        signal_texts: list[str] = [str(res_raw or "")]
+                        if has_comments and comment_body_col:
+                            author_expr = comment_author_col if comment_author_col else "''"
+                            crows = conn.execute(
+                                f"SELECT {author_expr}, {comment_body_col} FROM task_comments "
+                                "WHERE task_id = ? ORDER BY rowid DESC LIMIT 12",
+                                (tid,),
+                            ).fetchall()
+                            for author_raw, body_raw in crows:
+                                author = str(author_raw or "").strip().lower()
+                                body = str(body_raw or "")
+                                if (
+                                    author in {"critic", "ops"}
+                                    or QUEUED_MERGE_PREFIX in body
+                                    or TRACKS_MARKER_PREFIX in body
+                                ):
+                                    signal_texts.append(body)
+                        combined = "\n".join(signal_texts)
+                        for marker in parse_tracks_markers(combined):
+                            if marker["repo"] == repo and marker["pr_number"] in open_pr_nums:
+                                matched_pr = int(marker["pr_number"])
+                                break
+                        if matched_pr is None:
+                            for url_repo, pr_num in extract_canonical_pr_urls(combined, gitea_base_url):
+                                if url_repo == repo and pr_num in open_pr_nums:
+                                    matched_pr = pr_num
+                                    break
+
+                    if matched_pr is not None:
+                        to_boost.append((tid, cur_pri, matched_pr))
+        except sqlite3.Error:
+            continue
+
+        for tid, cur_pri, matched_pr in to_boost:
+            ok_e, err_e = runner(board, ["edit", tid, "--priority", str(priority_floor)])
+            if ok_e:
+                actions.append(
+                    f"- Boosted `[{board}]` #{tid} (`{repo}` PR #{matched_pr}) priority "
+                    f"`{cur_pri} -> {priority_floor}` so open-PR rework runs before new cards"
+                )
+            else:
+                actions.append(f"- Failed boosting priority on `[{board}]` #{tid}: {err_e}")
+
+    return actions
+
+
 def reconcile_main_circuit_breaker(
     state_root: Path,
     health_path: Path,
@@ -1001,11 +1206,14 @@ def reconcile_main_circuit_breaker(
     profile_repos = {prof: repo for repo, prof in repo_profiles.items()}
     persisted_repos: dict[str, dict[str, Any]] = {}
     for repo, info in sorted(repos_health.items()):
+        non_draft_prs = _summarize_non_draft_open_prs(open_pulls_by_repo.get(repo, ()))
         persisted_repos[repo] = {
             "state": str(info.get("state") or "unknown"),
             "sha": str(info.get("sha") or ""),
             "run_id": info.get("run_id"),
             "run_url": str(info.get("run_url") or ""),
+            "open_non_draft_pr_count": len(non_draft_prs),
+            "open_non_draft_prs": non_draft_prs,
             "updated_at": int(now),
         }
     save_json_state(
@@ -1237,6 +1445,16 @@ def run_watch(
                 now_ts=now_ts,
             )
         )
+        if open_pulls_by_repo:
+            reconcile_actions.extend(
+                reconcile_open_pr_priorities(
+                    state_root,
+                    open_pulls_by_repo,
+                    board_repos=board_repos,
+                    kanban_runner=kanban_runner,
+                    gitea_base_url=gitea_base_url,
+                )
+            )
         effective_health = health_path or (state_root / "state" / "gitea-main-health.json")
         if repos_health:
             reconcile_actions.extend(

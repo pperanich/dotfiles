@@ -1648,3 +1648,47 @@ def test_reconcile_queued_merges_auto_refreshes_outdated_green_pr(tmp_path: Path
     assert any("exceeded 2 outdated-branch refreshes" in a for a in actions2)
     assert ("feed-me", ["assign", "t_200", "feedme"]) in kanban_calls
     assert any(cmd[0] == "unblock" for _b, cmd in kanban_calls)
+
+
+def test_reconcile_queued_merges_reopens_failed_in_flight_ci_to_golfcoach(tmp_path: Path) -> None:
+    db_path = tmp_path / "kanban" / "boards" / "golf-swing-coach" / "kanban.db"
+    db_path.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, assignee TEXT, completion_contract TEXT);
+        CREATE TABLE task_comments (task_id TEXT, author TEXT, body TEXT, created_at INTEGER);
+        INSERT INTO tasks VALUES ('t_golf1', 'Add permission pre-primer', 'blocked', 'critic', 'local-only');
+        INSERT INTO task_comments VALUES (
+            't_golf1',
+            'critic',
+            'Approved while CI pending <!-- hermes-queued-merge: repo=pperanich/golf-swing-coach pr=7 sha=333333333333 -->',
+            100
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    kanban_calls: list[tuple[str, list[str]]] = []
+
+    def fake_pr(repo: str, pr_num: int) -> dict[str, object]:
+        return {
+            "state": "open",
+            "merged": False,
+            "mergeable": True,
+            "head_sha": "333333333333",
+            "ci_state": "failure",
+            "failed_contexts": ["CI / Presubmit (pull_request)"],
+            "title": "feat(onboarding): explain capture permissions",
+        }
+
+    actions = ci.reconcile_queued_merges(
+        tmp_path,
+        pr_fetcher=fake_pr,
+        kanban_runner=lambda b, a: kanban_calls.append((b, list(a))) or (True, "ok"),
+        now_ts=1200.0,
+    )
+    assert any("Reopened `[golf-swing-coach]` #t_golf1 -> `golfcoach`" in a for a in actions)
+    assert ("golf-swing-coach", ["assign", "t_golf1", "golfcoach"]) in kanban_calls
+    assert any(cmd[0] == "unblock" and "CI / Presubmit" in cmd[-1] for _b, cmd in kanban_calls)

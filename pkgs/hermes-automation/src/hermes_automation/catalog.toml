@@ -137,7 +137,7 @@ prompt = "Inspect the injected wiki validation output, /Users/hermes/wiki/review
 [[jobs]]
 profile = "ops"
 name = "gitea-ci-watch"
-schedule = "*/15 * * * *"
+schedule = "*/5 * * * *"
 deliver = "bot-chat:ops"
 script = "gitea-ci-watch.py"
 no_agent = true

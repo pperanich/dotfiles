@@ -1628,3 +1628,80 @@ def test_run_merge_auto_refreshes_outdated_green_branch() -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_run_merge_queues_in_flight_pending_ci_without_premature_refresh() -> None:
+    head_sha = "3333333333333333333333333333333333333333"
+    old_base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    main_tip = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ops: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, payload: Any) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.path == "/api/v1/repos/pperanich/golf-swing-coach/pulls/7":
+                self._send(
+                    200,
+                    {
+                        "state": "open",
+                        "draft": False,
+                        "mergeable": True,
+                        "base": {"ref": "main"},
+                        "head": {"sha": head_sha},
+                        "merge_base": old_base,
+                    },
+                )
+            elif self.path == f"/api/v1/repos/pperanich/golf-swing-coach/commits/{head_sha}/status":
+                self._send(
+                    200,
+                    {
+                        "state": "pending",
+                        "statuses": [{"context": "CI / Presubmit (pull_request)", "status": "pending"}],
+                    },
+                )
+            elif self.path == "/api/v1/repos/pperanich/golf-swing-coach/branches/main":
+                self._send(200, {"name": "main", "commit": {"id": main_tip}})
+            else:
+                self._send(404, {"message": "not found"})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or "0")
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            if self.path == "/api/v1/repos/pperanich/golf-swing-coach/pulls/7/merge":
+                ops.append(f"POST /merge {body.get('head_commit_id', '')[:7]}")
+                self._send(201, {"queued": True})
+            else:
+                ops.append(f"UNEXPECTED POST {self.path}")
+                self._send(404, {})
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        res = run_merge(
+            "pperanich/golf-swing-coach",
+            7,
+            head_sha,
+            required_status_contexts=("CI / Presubmit (pull_request)",),
+            env={"HERMES_GITEA_URL": f"http://127.0.0.1:{port}", "HERMES_GITEA_TOKEN": "tok-1"},
+        )
+        assert res["ok"] is True
+        assert res["status"] == "queued_for_ci"
+        assert res["ci_state"] == "pending"
+        assert "branch_updated" not in res
+        assert f"repo=pperanich/golf-swing-coach pr=7 sha={head_sha}" in res["kanban_marker"]
+        assert ops == [f"POST /merge {head_sha[:7]}"]
+    finally:
+        srv.shutdown()
+        srv.server_close()

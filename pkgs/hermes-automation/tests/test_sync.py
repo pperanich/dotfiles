@@ -21,6 +21,8 @@ def test_packaged_catalog_loads_and_validates() -> None:
     by_key = {j.key: j for j in catalog.jobs}
     assert by_key[("critic", "gitea-pr-critic")].enabled is False
     assert by_key[("critic", "gitea-pr-critic")].paused_reason is not None
+    assert by_key[("ops", "gitea-ci-watch")].no_agent is True
+    assert by_key[("ops", "gitea-ci-watch")].schedule == "*/5 * * * *"
     assert by_key[("ops", "approvals-weekly-digest")].no_agent is True
     assert by_key[("ops", "approvals-weekly-digest")].script == "approvals-digest.py"
     assert by_key[("ops", "redteam-audit-watch")].no_agent is True

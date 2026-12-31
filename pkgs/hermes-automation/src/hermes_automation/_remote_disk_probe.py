@@ -17,7 +17,7 @@ MARKER = "__DISK_JSON__"
 _IGNORED_MTIME_DIRS = frozenset({"node_modules", ".build", "DerivedData"})
 _CI_RUNNER_RE = re.compile(r"\b(?:act_runner|gitea-runner)\b")
 _BUILD_PROC_RE = re.compile(r"\b(?:cargo|rustc|swiftc|xcodebuild|vitest|pytest)\b")
-_CARGO_PROC_RE = re.compile(r"\b(?:cargo|rustc)\b")
+_CARGO_PROC_RE = re.compile(r"(?:^|[\s/])(?:cargo|rustc)(?=$|\s)")
 _TASK_ID_RE = re.compile(r"(?:^|[^A-Za-z0-9])(t_[0-9a-f]{6,12})(?:[^A-Za-z0-9]|$)")
 _UID_LINE_RE = re.compile(r"^uid=(\d+)\s+(.*)$")
 
@@ -247,7 +247,7 @@ def _try_prune_merged(wt: Path, fetched_parents: set[Path], *, fetch_origin: boo
 def _has_unscoped_cargo_build(active_ps_blob: str, targets_root: Path) -> bool:
     root_prefix = f"{targets_root}/"
     for line in active_ps_blob.splitlines():
-        if not re.search(r"\b(?:cargo|rustc)\b", line):
+        if not _CARGO_PROC_RE.search(line):
             continue
         if "/gitea-runner/" in line and str(targets_root) not in line:
             continue
@@ -270,13 +270,12 @@ def _prune_shared_cargo_targets(
         return []
     cargo_busy = _has_unscoped_cargo_build(active_ps_blob, targets_root)
     cleaned: list[dict[str, Any]] = []
-    entries: list[tuple[int, float, int, Path]] = []
+    entries: list[tuple[int, float, int, Path, bool]] = []
     for entry in sorted(targets_root.iterdir()):
         if not entry.is_dir() or entry.is_symlink():
             continue
         entry_str = str(entry)
-        if entry_str in active_ps_blob:
-            continue
+        exec_busy = entry_str in active_ps_blob
         tid_match = _TASK_ID_RE.search(entry.name)
         if tid_match is not None:
             tid = tid_match.group(1)
@@ -290,7 +289,13 @@ def _prune_shared_cargo_targets(
         ):
             continue
         mtime = _worktree_latest_mtime(entry)
-        if not cargo_busy and stale_days > 0 and mtime > 0 and mtime <= (now - stale_days * 86400.0):
+        if (
+            not cargo_busy
+            and not exec_busy
+            and stale_days > 0
+            and mtime > 0
+            and mtime <= (now - stale_days * 86400.0)
+        ):
             size_b = _du_bytes(entry)
             shutil.rmtree(entry, ignore_errors=True)
             cleaned.append(
@@ -316,14 +321,14 @@ def _prune_shared_cargo_targets(
                         )
         size_b = _du_bytes(entry)
         prio = 1 if re.search(r"(?:-t_[0-9a-f]{8}|-[0-9a-f]{7,})$", entry.name) else 2
-        entries.append((prio, mtime, size_b, entry))
+        entries.append((prio, mtime, size_b, entry, exec_busy))
 
     if not cargo_busy and max_total_gib >= 0:
         cap_b = int(max_total_gib * GIB)
-        total_b = sum(sz for _, _, sz, _ in entries)
+        total_b = sum(sz for _, _, sz, _, _ in entries)
         if total_b > cap_b:
-            updated: list[tuple[int, float, int, Path]] = []
-            for prio, mtime, sz, entry in sorted(entries, key=lambda item: (item[0], item[1])):
+            updated: list[tuple[int, float, int, Path, bool]] = []
+            for prio, mtime, sz, entry, exec_busy in sorted(entries, key=lambda item: (item[0], item[1])):
                 cur_sz = sz
                 for bdir in (entry / "debug" / "build", entry / "release" / "build"):
                     if total_b <= cap_b:
@@ -341,11 +346,13 @@ def _prune_shared_cargo_targets(
                                     "reclaimed_gib": round(bsz / GIB, 2),
                                 }
                             )
-                updated.append((prio, mtime, cur_sz, entry))
+                updated.append((prio, mtime, cur_sz, entry, exec_busy))
             entries = updated
-        for _prio, _mtime, sz, entry in sorted(entries, key=lambda item: (item[0], item[1])):
+        for _prio, _mtime, sz, entry, exec_busy in sorted(entries, key=lambda item: (item[0], item[1])):
             if total_b <= cap_b:
                 break
+            if exec_busy:
+                continue
             shutil.rmtree(entry, ignore_errors=True)
             total_b = max(0, total_b - sz)
             cleaned.append(

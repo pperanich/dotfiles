@@ -1821,3 +1821,185 @@ def test_clean_idle_main_repo_targets_guards_active_cargo_and_fresh_targets(tmp_
     assert [c["worktree"] for c in cleaned] == ["repos/feed-me/target"]
     assert not (old_repo / "target").exists()
     assert (fresh_repo / "target").is_dir()
+
+
+def test_clean_external_cache_dirs_reclaims_done_temp_build_and_compact_task_dirs(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    six_hours_ago = now - 6 * 3600.0
+    two_days_ago = now - 48 * 3600.0
+
+    tmp_dir = tmp_path / "tmp"
+    user_tmp = tmp_path / "user-tmp"
+
+    # Done scratch dirs with kanban-build-*, compact hex (gsc-t00a7 -> t_00a7e3f1), and bare TMPDIR/t_*.
+    kb_build = tmp_dir / "kanban-build-t_138eb968"
+    (kb_build / "cargo-target" / "debug").mkdir(parents=True)
+    gsc_compact = tmp_dir / "gsc-t00a7"
+    (gsc_compact / "target" / "debug").mkdir(parents=True)
+    bare_done = user_tmp / "t_3a3baae2"
+    (bare_done / "scratch").mkdir(parents=True)
+    gsc_derived = user_tmp / "gsc-derived-t_2d850b5a"
+    (gsc_derived / "Build" / "Products").mkdir(parents=True)
+    # Triage direct target dir in $TMPDIR older than auto_clean_days -> cleaned when cargo is idle.
+    triage_tgt = user_tmp / "gsc-target-t_041518e2"
+    (triage_tgt / "debug").mkdir(parents=True)
+    # Running task temp dir -> protected and untouched.
+    running_dir = tmp_dir / "gsc-t8fd18f5b"
+    (running_dir / "target" / "debug").mkdir(parents=True)
+    # Proof dir for a done card still preserves screenshots while stripping build subdirs.
+    done_proof = tmp_dir / "kanban-proof-t_138eb968"
+    (done_proof / "dd" / "ModuleCache.noindex").mkdir(parents=True)
+    (done_proof / "screenshots").mkdir(parents=True)
+    (done_proof / "screenshots" / "ok.png").write_bytes(b"png")
+
+    for p in (
+        kb_build / "cargo-target",
+        kb_build,
+        gsc_compact / "target",
+        gsc_compact,
+        bare_done / "scratch",
+        bare_done,
+        gsc_derived / "Build",
+        gsc_derived,
+        done_proof / "dd" / "ModuleCache.noindex",
+        done_proof / "dd",
+        running_dir / "target",
+        running_dir,
+    ):
+        os.utime(p, (six_hours_ago, six_hours_ago))
+    for p in (triage_tgt / "debug", triage_tgt):
+        os.utime(p, (two_days_ago, two_days_ago))
+
+    statuses = {
+        ("feed-me", "t_138eb968"): "done",
+        ("golf-swing-coach", "t_00a7e3f1"): "done",
+        ("golf-swing-coach", "t_3a3baae2"): "done",
+        ("golf-swing-coach", "t_2d850b5a"): "done",
+        ("golf-swing-coach", "t_041518e2"): "triage",
+        ("golf-swing-coach", "t_8fd18f5b"): "running",
+    }
+    targets, dds = disk_watch.clean_external_cache_dirs(
+        cache_root=None,
+        library_caches_dir=None,
+        temp_dirs=(user_tmp, tmp_dir),
+        auto_clean_days=1.0,
+        min_prune_hours=2.0,
+        active_rex_blob="",
+        active_ps_blob="",
+        task_statuses=statuses,
+        now_ts=now,
+    )
+    assert {t["worktree"] for t in targets} == {
+        "kanban-build-t_138eb968",
+        "gsc-t00a7",
+        "t_3a3baae2",
+        "gsc-target-t_041518e2",
+    }
+    assert {d["name"] for d in dds} == {
+        "gsc-derived-t_2d850b5a",
+        "kanban-proof-t_138eb968/dd",
+    }
+    assert not kb_build.exists()
+    assert not gsc_compact.exists()
+    assert not bare_done.exists()
+    assert not triage_tgt.exists()
+    assert not gsc_derived.exists()
+    assert (done_proof / "screenshots" / "ok.png").is_file()
+    assert (running_dir / "target").is_dir()
+
+
+def test_shared_cargo_targets_sheds_build_caches_when_live_binary_runs_from_target(tmp_path: Path) -> None:
+    now = 2_000_000_000.0
+    ct_root = tmp_path / "cargo-targets"
+    ferro = ct_root / "ferro"
+    (ferro / "debug" / "incremental" / "crate").mkdir(parents=True)
+    (ferro / "debug" / "incremental" / "crate" / "dep.bin").write_bytes(b"i" * 8192)
+    (ferro / "debug" / "build" / "crate").mkdir(parents=True)
+    (ferro / "debug" / "build" / "crate" / "out.rlib").write_bytes(b"b" * 32_768)
+    (ferro / "debug" / "ferro").write_bytes(b"bin")
+    os.utime(ferro / "debug", (now - 120.0, now - 120.0))
+    os.utime(ferro, (now - 120.0, now - 120.0))
+
+    # An orphaned `ferro serve` binary runs from debug/ferro while no cargo/rustc is active.
+    ps_blob = f"{ferro}/debug/ferro serve --addr 127.0.0.1:52897"
+    cleaned = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="",
+        active_ps_blob=ps_blob,
+        max_total_gib=0.0,
+        now_ts=now,
+    )
+    assert [c["worktree"] for c in cleaned] == [
+        "cargo-targets/ferro/debug/incremental",
+        "cargo-targets/ferro/debug/build",
+    ]
+    assert not (ferro / "debug" / "incremental").exists()
+    assert not (ferro / "debug" / "build").exists()
+    assert (ferro / "debug" / "ferro").is_file()
+
+    # Mirror check in standalone remote probe.
+    rem_ct = tmp_path / "rem-ct"
+    rem_ferro = rem_ct / "ferro"
+    (rem_ferro / "debug" / "build" / "crate").mkdir(parents=True)
+    (rem_ferro / "debug" / "build" / "crate" / "out.rlib").write_bytes(b"b" * 32_768)
+    (rem_ferro / "debug" / "ferro").write_bytes(b"bin")
+    rem_res = _remote_disk_probe.run_probe(
+        host_id="pp-wsl1",
+        worktree_root=str(tmp_path / "empty"),
+        auto_clean_days=1.0,
+        active_rex_blob="",
+        active_ps_blob=f"{rem_ferro}/debug/ferro serve",
+        disk_path=str(tmp_path),
+        extra_dirs={},
+        cargo_targets_dir=str(rem_ct),
+        cargo_targets_max_gib=0.0,
+        now_ts=now,
+    )
+    assert [c["worktree"] for c in rem_res["cleaned_targets"]] == ["cargo-targets/ferro/debug/build"]
+    assert not (rem_ferro / "debug" / "build").exists()
+    assert (rem_ferro / "debug" / "ferro").is_file()
+
+
+def test_erase_bloated_simulators_cleans_shutdown_devices_during_targeted_xcodebuild(
+    tmp_path: Path,
+) -> None:
+    sim_root = tmp_path / "Devices"
+    booted_udid = "DBB975C2-F299-4A31-87FD-43D6D9F025E6"
+    shutdown_udid = "5A063459-8793-47E0-86C4-A4864B81AAF8"
+    other_booted = "A36885CA-04E5-4B4E-B3FF-24E539E8B710"
+    for udid in (booted_udid, shutdown_udid, other_booted):
+        d = sim_root / udid
+        d.mkdir(parents=True)
+        (d / "poster.bin").write_bytes(b"z" * 16_384)
+
+    calls: list[list[str]] = []
+
+    def fake_simctl(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if "list" in cmd:
+            payload = {
+                "devices": {
+                    "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+                        {"udid": booted_udid, "name": "iPhone Pro", "state": "Booted"},
+                        {"udid": shutdown_udid, "name": "iPhone Idle", "state": "Shutdown"},
+                        {"udid": other_booted, "name": "iPhone Unit", "state": "Booted"},
+                    ]
+                }
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    targeted_ps = f"xcodebuild test-without-building -destination platform=iOS Simulator,id={booted_udid}"
+    erased = disk_watch.erase_bloated_idle_simulators(
+        sim_root,
+        targeted_ps,
+        max_device_gib=0.000008,
+        platform="darwin",
+        runner=fake_simctl,
+    )
+    assert [e["udid"] for e in erased] == [shutdown_udid]
+    assert calls == [
+        ["xcrun", "simctl", "list", "devices", "-j"],
+        ["xcrun", "simctl", "erase", shutdown_udid],
+        ["xcrun", "simctl", "delete", "unavailable"],
+    ]

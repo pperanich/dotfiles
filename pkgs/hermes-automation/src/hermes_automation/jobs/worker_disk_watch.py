@@ -49,7 +49,9 @@ from hermes_automation.state import load_json_state, save_json_state
 
 PROTECTED_CARD_STATUSES = frozenset({"running", "ready", "review", "scheduled"})
 _SIM_BUSY_TOKENS = ("xcodebuild", "simctl", "xctest", "swift-test", "boltffi")
-_CARGO_PROC_RE = re.compile(r"\b(?:cargo|rustc)\b")
+_SIM_UDID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+_COMPACT_TASK_HEX_RE = re.compile(r"(?:^|-)t([0-9a-f]{4,12})(?:$|-)")
+_CARGO_PROC_RE = re.compile(r"(?:^|[\s/])(?:cargo|rustc)(?=$|\s)")
 _UID_LINE_RE = re.compile(r"^uid=(\d+)\s+(.*)$")
 
 
@@ -635,7 +637,26 @@ def clean_orphaned_cache_worktree_dirs(
 
 def _looks_like_custom_dd_name(name: str) -> bool:
     lower = name.lower()
-    return "derived-data" in lower or "deriveddata" in lower or lower.endswith("-dd") or "-dd-" in lower
+    return (
+        "derived-data" in lower
+        or "deriveddata" in lower
+        or "-derived-" in lower
+        or lower.endswith(("-dd", "-derived"))
+        or "-dd-" in lower
+    )
+
+
+def _resolve_temp_task_id(name: str, known_task_ids: AbstractSet[str]) -> str | None:
+    """Resolve a Kanban task ID from a temp dir name, including compact forms like `gsc-t00a7`."""
+    tid = extract_task_id(name)
+    if tid is not None:
+        return tid
+    match = _COMPACT_TASK_HEX_RE.search(name)
+    if match is None or not known_task_ids:
+        return None
+    prefix = f"t_{match.group(1)}"
+    matches = [cand for cand in known_task_ids if cand.startswith(prefix)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _is_xcode_products_dir(path: Path) -> bool:
@@ -799,8 +820,10 @@ def clean_external_cache_dirs(
                     _try_remove(bucket, kind="target", label=bucket.name)
 
     # 2) Custom DerivedData and build dirs owned by this user in $TMPDIR, /tmp, ~/Library/Caches, ~/.cache.
+    known_task_ids = set(statuses_by_id.keys())
     dd_candidates: list[tuple[Path, str | None, str | None, bool]] = []
     target_candidates: list[tuple[Path, str | None, str | None]] = []
+    temp_terminal_candidates: list[tuple[Path, str]] = []
     seen_roots: set[Path] = set()
     temp_resolved = {r.resolve() for r in temp_dirs if r is not None and r.is_dir()}
     for root in (*temp_dirs, library_caches_dir, cache_root):
@@ -818,36 +841,70 @@ def clean_external_cache_dirs(
             if not child.is_dir() or child.is_symlink():
                 continue
             if _looks_like_custom_dd_name(child.name):
-                dd_candidates.append((child, None, None, False))
+                dd_candidates.append((child, _resolve_temp_task_id(child.name, known_task_ids), None, False))
             elif root == cache_root and not child.name.endswith("-worktrees"):
                 nested = child / "derived-data"
                 if nested.is_dir() and not nested.is_symlink():
                     dd_candidates.append((nested, None, f"{child.name}/{nested.name}", False))
-            elif resolved_root in temp_resolved and (
-                child.name.startswith("kanban-proof-") or child.name.startswith("kanban-work-")
-            ):
-                _collect_temp_proof_build_dirs(
-                    child,
-                    extract_task_id(child.name),
-                    dd_candidates=dd_candidates,
-                    target_candidates=target_candidates,
-                )
-            elif resolved_root in temp_resolved and child.name.endswith("-work"):
-                try:
-                    if child.stat().st_uid != uid:
+            elif resolved_root in temp_resolved:
+                resolved_tid = _resolve_temp_task_id(child.name, known_task_ids)
+                if child.name.startswith("kanban-proof-"):
+                    _collect_temp_proof_build_dirs(
+                        child,
+                        resolved_tid,
+                        dd_candidates=dd_candidates,
+                        target_candidates=target_candidates,
+                    )
+                elif (is_target_dir_name(child.name) or "-target-" in child.name) and is_cargo_target_dir(
+                    child
+                ):
+                    target_candidates.append((child, resolved_tid, child.name))
+                elif resolved_tid is not None:
+                    card_states = statuses_by_id.get(resolved_tid)
+                    if card_states and card_states <= {"done", "archived"}:
+                        temp_terminal_candidates.append((child, resolved_tid))
+                    else:
+                        _collect_temp_proof_build_dirs(
+                            child,
+                            resolved_tid,
+                            dd_candidates=dd_candidates,
+                            target_candidates=target_candidates,
+                        )
+                elif child.name.startswith(("kanban-build-", "kanban-work-")):
+                    _collect_temp_proof_build_dirs(
+                        child,
+                        None,
+                        dd_candidates=dd_candidates,
+                        target_candidates=target_candidates,
+                    )
+                elif child.name.endswith("-work"):
+                    try:
+                        if child.stat().st_uid != uid:
+                            continue
+                        grandchildren = sorted(child.iterdir())
+                    except OSError:
                         continue
-                    grandchildren = sorted(child.iterdir())
-                except OSError:
-                    continue
-                parent_tid = extract_task_id(child.name)
-                for grand in grandchildren:
-                    if not grand.is_dir() or grand.is_symlink() or grand.name.startswith("."):
-                        continue
-                    rel_label = f"{child.name}/{grand.name}"
-                    if is_xcode_derived_data_dir(grand):
-                        dd_candidates.append((grand, parent_tid, rel_label, False))
-                    elif is_target_dir_name(grand.name) and is_cargo_target_dir(grand):
-                        target_candidates.append((grand, parent_tid, rel_label))
+                    for grand in grandchildren:
+                        if not grand.is_dir() or grand.is_symlink() or grand.name.startswith("."):
+                            continue
+                        rel_label = f"{child.name}/{grand.name}"
+                        if is_xcode_derived_data_dir(grand):
+                            dd_candidates.append((grand, None, rel_label, False))
+                        elif is_target_dir_name(grand.name) and is_cargo_target_dir(grand):
+                            target_candidates.append((grand, None, rel_label))
+
+    for entry, task_id in temp_terminal_candidates:
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        if st.st_uid != uid:
+            continue
+        stem = target_dir_owner_stem(entry.name)
+        if _is_busy_or_protected(entry, stem, task_id):
+            continue
+        if _is_due(_derived_data_latest_mtime(entry), task_id):
+            _try_remove(entry, kind="target", label=entry.name)
 
     for entry, inherited_tid, custom_label, preverified in dd_candidates:
         try:
@@ -857,7 +914,7 @@ def clean_external_cache_dirs(
         if st.st_uid != uid or (not preverified and not is_xcode_derived_data_dir(entry)):
             continue
         stem = target_dir_owner_stem(entry.name)
-        task_id = extract_task_id(entry.name) or inherited_tid
+        task_id = _resolve_temp_task_id(entry.name, known_task_ids) or inherited_tid
         if _is_busy_or_protected(entry, stem, task_id):
             continue
         if task_id is None and xcode_busy:
@@ -876,7 +933,7 @@ def clean_external_cache_dirs(
         if st.st_uid != uid or not is_cargo_target_dir(entry):
             continue
         stem = target_dir_owner_stem(entry.name)
-        task_id = extract_task_id(entry.name) or inherited_tid
+        task_id = _resolve_temp_task_id(entry.name, known_task_ids) or inherited_tid
         if _is_busy_or_protected(entry, stem, task_id):
             continue
         if task_id is None and cargo_busy:
@@ -932,7 +989,7 @@ def _has_unscoped_cargo_build(active_ps_blob: str, targets_root: Path) -> bool:
     """Return True when a non-CI cargo/rustc process may be using targets_root without naming a subdir."""
     root_prefix = f"{targets_root}/"
     for line in active_ps_blob.splitlines():
-        if not re.search(r"\b(?:cargo|rustc)\b", line):
+        if not _CARGO_PROC_RE.search(line):
             continue
         if "/gitea-runner/" in line and str(targets_root) not in line:
             continue
@@ -985,16 +1042,14 @@ def clean_shared_cargo_targets(
     cleaned: list[dict[str, Any]] = []
     remaining: list[tuple[int, float, int, Path, str | None]] = []
 
-    def _is_entry_busy(entry: Path, task_id: str | None) -> bool:
+    def _is_entry_cargo_busy(entry: Path, task_id: str | None) -> bool:
         entry_str = str(entry)
-        if entry_str in active_ps_blob:
-            return True
         if task_id is not None:
             tokens = (entry.name, entry_str, task_id)
             return any(tok in active_rex_blob or tok in active_ps_blob for tok in tokens)
         if cargo_busy:
             return True
-        # Shared repo targets are only busy when an active cargo/rustc process references them.
+        # Shared repo targets are only cargo-busy when an active cargo/rustc process references them.
         for line in active_ps_blob.splitlines():
             if not _CARGO_PROC_RE.search(line):
                 continue
@@ -1004,11 +1059,16 @@ def clean_shared_cargo_targets(
                 return True
         return False
 
+    def _is_entry_remove_busy(entry: Path, task_id: str | None) -> bool:
+        # Keep the target root intact when a live binary runs from it, while still shedding build caches.
+        return str(entry) in active_ps_blob or _is_entry_cargo_busy(entry, task_id)
+
     for entry in sorted(targets_root.iterdir()):
         if not entry.is_dir() or entry.is_symlink():
             continue
         task_id = extract_task_id(entry.name)
-        busy = _is_entry_busy(entry, task_id) or (task_id is None and cargo_busy)
+        entry_cargo_busy = _is_entry_cargo_busy(entry, task_id) or (task_id is None and cargo_busy)
+        entry_remove_busy = _is_entry_remove_busy(entry, task_id) or entry_cargo_busy
         # Snapshot mtime BEFORE pruning incremental/, which otherwise touches debug/release mtime to now.
         mtime = _derived_data_latest_mtime(entry)
         card_states = statuses_by_id.get(task_id) if task_id else None
@@ -1016,7 +1076,7 @@ def clean_shared_cargo_targets(
         is_protected = bool(not emergency and card_states and (card_states & PROTECTED_CARD_STATUSES))
         prio = _cargo_target_eviction_priority(entry.name, task_id, is_terminal)
 
-        if not busy and not is_protected:
+        if not entry_remove_busy and not is_protected:
             stale = False
             if is_terminal and effective_terminal_hours >= 0:
                 stale = effective_terminal_hours == 0 or (
@@ -1043,7 +1103,7 @@ def clean_shared_cargo_targets(
                 )
                 continue
 
-        if not busy:
+        if not entry_cargo_busy:
             for profile in ("debug", "release"):
                 inc = entry / profile / "incremental"
                 if inc.is_dir() and not inc.is_symlink():
@@ -1072,7 +1132,7 @@ def clean_shared_cargo_targets(
             for prio, mtime, sz, entry, task_id in sorted(remaining, key=lambda item: (item[0], item[1])):
                 cur_sz = sz
                 if total_b > cap_b and not (
-                    _is_entry_busy(entry, task_id) or (task_id is None and cargo_busy)
+                    _is_entry_cargo_busy(entry, task_id) or (task_id is None and cargo_busy)
                 ):
                     card_states = statuses_by_id.get(task_id) if task_id else None
                     if emergency or not (card_states and (card_states & PROTECTED_CARD_STATUSES)):
@@ -1101,7 +1161,7 @@ def clean_shared_cargo_targets(
         for _prio, _mtime, sz, entry, task_id in sorted(remaining, key=lambda item: (item[0], item[1])):
             if total_b <= cap_b:
                 break
-            if _is_entry_busy(entry, task_id) or (task_id is None and cargo_busy):
+            if _is_entry_remove_busy(entry, task_id) or (task_id is None and cargo_busy):
                 continue
             card_states = statuses_by_id.get(task_id) if task_id else None
             if not emergency and card_states and (card_states & PROTECTED_CARD_STATUSES):
@@ -1181,6 +1241,40 @@ def shutdown_idle_simulators(
     return shut_down
 
 
+def _list_shutdown_simulator_udids(
+    run: Callable[..., subprocess.CompletedProcess[str]],
+) -> set[str] | None:
+    try:
+        listed = run(
+            ["xcrun", "simctl", "list", "devices", "-j"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if listed.returncode != 0 or not listed.stdout.strip():
+        return None
+    try:
+        payload = json.loads(listed.stdout)
+    except json.JSONDecodeError:
+        return None
+    devices_map = payload.get("devices") if isinstance(payload, dict) else None
+    if not isinstance(devices_map, dict):
+        return None
+    shutdown: set[str] = set()
+    for devs in devices_map.values():
+        if not isinstance(devs, list):
+            continue
+        for dev in devs:
+            if isinstance(dev, dict) and str(dev.get("state") or "") == "Shutdown":
+                udid = str(dev.get("udid") or "").strip()
+                if udid:
+                    shutdown.add(udid)
+    return shutdown
+
+
 def erase_bloated_idle_simulators(
     devices_dir: Path,
     active_ps_blob: str,
@@ -1192,19 +1286,32 @@ def erase_bloated_idle_simulators(
     """Erase idle CoreSimulator devices larger than max_device_gib on macOS."""
     if (platform or sys.platform) != "darwin" or max_device_gib <= 0 or not devices_dir.is_dir():
         return []
-    low_ps = active_ps_blob.lower()
-    if any(tok in low_ps for tok in _SIM_BUSY_TOKENS):
-        return []
     run = runner or subprocess.run
+    busy_lines = [
+        line for line in active_ps_blob.splitlines() if any(tok in line.lower() for tok in _SIM_BUSY_TOKENS)
+    ]
+    shutdown_only_udids: set[str] | None = None
+    if busy_lines:
+        # Allow erasing confirmed Shutdown simulators when every active Apple build targets explicit UDIDs.
+        if not all(_SIM_UDID_RE.search(line) for line in busy_lines):
+            return []
+        shutdown_only_udids = _list_shutdown_simulator_udids(run)
+        if not shutdown_only_udids:
+            return []
+    low_ps = active_ps_blob.lower()
     threshold_b = int(max_device_gib * GIB)
     erased: list[dict[str, Any]] = []
     for dev_dir in sorted(devices_dir.iterdir()):
         if not dev_dir.is_dir() or dev_dir.is_symlink():
             continue
+        udid = dev_dir.name
+        if udid.lower() in low_ps:
+            continue
+        if shutdown_only_udids is not None and udid not in shutdown_only_udids:
+            continue
         size_b = dir_size_bytes(dev_dir)
         if size_b < threshold_b:
             continue
-        udid = dev_dir.name
         try:
             res = run(
                 ["xcrun", "simctl", "erase", udid],

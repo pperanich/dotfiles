@@ -2872,7 +2872,7 @@ Remove runner Xcode DerivedData directories untouched for this many days.
 
 #### `my.giteaRunner.cachePrune.enable`
 
-Daily prune of actcache, stale Xcode DerivedData, and unavailable simulators.
+Periodic prune of actcache, stale Xcode DerivedData, and idle or orphaned simulators.
 
 - **Type**: `boolean`
 - **Default**: `true`
@@ -3235,6 +3235,42 @@ Colima profile name for Hermes's isolated VM (kept separate from the stowed defa
 
 - **Type**: `string matching the pattern [A-Za-z0-9._-]+`
 - **Default**: `"hermes"`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.diskSweep.colimaPrune.enable`
+
+Run a daily Docker/Colima prune of unused containers, images, and build cache when Colima is enabled.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.diskSweep.colimaPrune.maxAgeHours`
+
+Minimum age in hours before unused Docker/Colima resources are pruned.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `24`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.diskSweep.enable`
+
+Run a periodic local `worker-disk-watch --sweep-only` background daemon without invoking an LLM.
+
+- **Type**: `boolean`
+- **Default**: `true`
+- **Platform**: Darwin
+- **Declared in**: `modules/services/hermes-coordinator.nix`
+
+#### `my.hermesCoordinator.diskSweep.intervalSeconds`
+
+Interval in seconds between background local disk sweep runs.
+
+- **Type**: `positive integer, meaning >0`
+- **Default**: `1800`
 - **Platform**: Darwin
 - **Declared in**: `modules/services/hermes-coordinator.nix`
 

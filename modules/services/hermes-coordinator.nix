@@ -491,6 +491,15 @@ in
           exec ${lib.escapeShellArg colimaBin} start --profile ${lib.escapeShellArg cfg.colima.profile} --foreground --save-config=false --ssh-config=false
         '';
 
+        hermesColimaPrune = pkgs.writeShellScript "hermes-colima-prune" ''
+          set -euo pipefail
+          [ -S ${lib.escapeShellArg colimaSocket} ] || exit 0
+          export DOCKER_HOST=${lib.escapeShellArg "unix://${colimaSocket}"}
+          ${pkgs.docker-client}/bin/docker info >/dev/null 2>&1 || exit 0
+          ${pkgs.docker-client}/bin/docker system prune -af --filter "until=${toString cfg.diskSweep.colimaPrune.maxAgeHours}h"
+          ${pkgs.docker-client}/bin/docker builder prune -af --filter "until=${toString cfg.diskSweep.colimaPrune.maxAgeHours}h"
+        '';
+
         mkPlist = name: attrs: pkgs.writeText name (lib.generators.toPlist { escape = true; } attrs);
 
         wait4pathArgs = bin: [
@@ -1164,6 +1173,30 @@ in
             default = 50;
             description = "Maximum size in MiB for Hermes daemon logs before daily in-place trimming.";
           };
+          diskSweep = {
+            enable = lib.mkOption {
+              type = types.bool;
+              default = true;
+              description = "Run a periodic local `worker-disk-watch --sweep-only` background daemon without invoking an LLM.";
+            };
+            intervalSeconds = mkOption {
+              type = types.ints.positive;
+              default = 1800;
+              description = "Interval in seconds between background local disk sweep runs.";
+            };
+            colimaPrune = {
+              enable = lib.mkOption {
+                type = types.bool;
+                default = true;
+                description = "Run a daily Docker/Colima prune of unused containers, images, and build cache when Colima is enabled.";
+              };
+              maxAgeHours = mkOption {
+                type = types.ints.positive;
+                default = 24;
+                description = "Minimum age in hours before unused Docker/Colima resources are pruned.";
+              };
+            };
+          };
           rex = {
             enable = lib.mkOption {
               type = types.bool;
@@ -1772,6 +1805,47 @@ in
             })
             (lib.optionalAttrs (options ? my.backup.sqliteDatabases) {
               my.backup.sqliteDatabases.hermes = "${hermesHome}/state.db";
+            })
+            (lib.mkIf cfg.diskSweep.enable {
+              launchd.daemons.hermes-disk-sweep = {
+                command = "${pkgs.hermes-automation}/bin/worker-disk-watch --sweep-only";
+                serviceConfig = {
+                  Label = "org.nixos.hermes-disk-sweep";
+                  UserName = cfg.user;
+                  GroupName = cfg.group;
+                  WorkingDirectory = workspaceDir;
+                  RunAtLoad = false;
+                  StartInterval = cfg.diskSweep.intervalSeconds;
+                  LowPriorityIO = true;
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/disk-sweep.log";
+                  StandardErrorPath = "${logDir}/disk-sweep.log";
+                  EnvironmentVariables = sharedEnv;
+                };
+              };
+            })
+            (lib.mkIf (cfg.colima.enable && cfg.diskSweep.colimaPrune.enable) {
+              launchd.daemons.hermes-colima-prune = {
+                command = "${hermesColimaPrune}";
+                serviceConfig = {
+                  Label = "org.nixos.hermes-colima-prune";
+                  UserName = cfg.user;
+                  GroupName = cfg.group;
+                  WorkingDirectory = cfg.stateDir;
+                  RunAtLoad = false;
+                  StartCalendarInterval = [
+                    {
+                      Hour = 4;
+                      Minute = 0;
+                    }
+                  ];
+                  LowPriorityIO = true;
+                  ProcessType = "Background";
+                  StandardOutPath = "${logDir}/colima-prune.log";
+                  StandardErrorPath = "${logDir}/colima-prune.log";
+                  EnvironmentVariables = sharedEnv;
+                };
+              };
             })
             {
               launchd.daemons.hermes-log-trim = {

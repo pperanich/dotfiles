@@ -639,7 +639,7 @@ _: {
           enable = lib.mkOption {
             type = lib.types.bool;
             default = true;
-            description = "Daily prune of actcache, stale Xcode DerivedData, and unavailable simulators.";
+            description = "Periodic prune of actcache, stale Xcode DerivedData, and idle or orphaned simulators.";
           };
 
           actcacheMaxSizeGiB = lib.mkOption {
@@ -825,12 +825,20 @@ _: {
                 UserName = cfg.user;
                 GroupName = cfg.group;
                 RunAtLoad = false;
-                StartCalendarInterval = [
-                  {
-                    Hour = 4;
-                    Minute = 30;
-                  }
-                ];
+                StartCalendarInterval =
+                  map
+                    (hour: {
+                      Hour = hour;
+                      Minute = 30;
+                    })
+                    [
+                      0
+                      4
+                      8
+                      12
+                      16
+                      20
+                    ];
                 LowPriorityIO = true;
                 ProcessType = "Background";
                 StandardOutPath = "${logDir}/cache-prune.log";

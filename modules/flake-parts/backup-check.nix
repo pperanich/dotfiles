@@ -292,6 +292,11 @@ let
             builtins.toJSON ms1Eval.config.launchd.daemons.hermes-drain-reload.serviceConfig.ProgramArguments
           ))
           && ms1Eval.config.launchd.daemons.hermes-drain-reload.serviceConfig.StartInterval == 300
+          && ms1Eval.config.launchd.daemons.hermes-disk-sweep.serviceConfig.StartInterval == 1800
+          && ms1Eval.config.launchd.daemons ? hermes-colima-prune
+          &&
+            builtins.length ms1Eval.config.launchd.daemons.gitea-runner-cache-prune.serviceConfig.StartCalendarInterval
+            == 6
           && builtins.any (
             p: (p.pname or p.name or "") == "rustup"
           ) wslEval.config.my.hermesWorker.extraPackages

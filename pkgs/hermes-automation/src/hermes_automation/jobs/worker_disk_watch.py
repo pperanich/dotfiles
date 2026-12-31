@@ -1007,6 +1007,33 @@ def _cargo_target_eviction_priority(name: str, task_id: str | None, is_terminal:
     return 2
 
 
+def _default_temp_dirs() -> tuple[Path, ...]:
+    dirs: list[Path] = [Path(tempfile.gettempdir()), Path("/tmp")]
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["getconf", "DARWIN_USER_TEMP_DIR"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            raw = proc.stdout.strip() if proc.returncode == 0 else ""
+            if raw:
+                dirs.insert(0, Path(raw))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for d in dirs:
+        if d.is_dir():
+            resolved = d.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                unique.append(d)
+    return tuple(unique)
+
+
 def clean_shared_cargo_targets(
     targets_root: Path,
     active_rex_blob: str,
@@ -1016,10 +1043,11 @@ def clean_shared_cargo_targets(
     shared_stale_days: float = 2.0,
     min_prune_hours: float = 2.0,
     terminal_prune_hours: float | None = None,
-    max_total_gib: float = 50.0,
+    max_total_gib: float = 35.0,
     task_statuses: Mapping[tuple[str, str], str] | None = None,
     now_ts: float | None = None,
     emergency: bool = False,
+    shed_scheduled_build: bool = False,
 ) -> list[dict[str, Any]]:
     """Bound ~/.cache/cargo-targets/ by pruning incremental caches, stale dirs, and overflow."""
     if not targets_root.is_dir():
@@ -1135,7 +1163,12 @@ def clean_shared_cargo_targets(
                     _is_entry_cargo_busy(entry, task_id) or (task_id is None and cargo_busy)
                 ):
                     card_states = statuses_by_id.get(task_id) if task_id else None
-                    if emergency or not (card_states and (card_states & PROTECTED_CARD_STATUSES)):
+                    build_protected = (
+                        PROTECTED_CARD_STATUSES - {"scheduled"}
+                        if shed_scheduled_build
+                        else PROTECTED_CARD_STATUSES
+                    )
+                    if emergency or not (card_states and (card_states & build_protected)):
                         for profile in ("debug", "release"):
                             if total_b <= cap_b:
                                 break
@@ -1239,6 +1272,85 @@ def shutdown_idle_simulators(
             if res.returncode == 0:
                 shut_down.append({"udid": udid, "name": name, "runtime": str(runtime)})
     return shut_down
+
+
+def delete_terminal_task_simulators(
+    devices_dir: Path,
+    active_ps_blob: str,
+    task_statuses: Mapping[tuple[str, str], str] | None = None,
+    *,
+    platform: str | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Delete Shutdown per-task simulators whose Kanban card is done or archived."""
+    if (platform or sys.platform) != "darwin" or not task_statuses:
+        return []
+    statuses_by_id: dict[str, set[str]] = {}
+    for (_board, tid), status in task_statuses.items():
+        statuses_by_id.setdefault(tid, set()).add(status)
+    known_task_ids = set(statuses_by_id.keys())
+    run = runner or subprocess.run
+    try:
+        listed = run(
+            ["xcrun", "simctl", "list", "devices", "-j"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if listed.returncode != 0 or not listed.stdout.strip():
+        return []
+    try:
+        payload = json.loads(listed.stdout)
+    except json.JSONDecodeError:
+        return []
+    devices_map = payload.get("devices") if isinstance(payload, dict) else None
+    if not isinstance(devices_map, dict):
+        return []
+
+    low_ps = active_ps_blob.lower()
+    deleted: list[dict[str, Any]] = []
+    for devs in devices_map.values():
+        if not isinstance(devs, list):
+            continue
+        for dev in devs:
+            if not isinstance(dev, dict) or str(dev.get("state") or "") != "Shutdown":
+                continue
+            udid = str(dev.get("udid") or "").strip()
+            name = str(dev.get("name") or "").strip()
+            if not udid or not name:
+                continue
+            tid = _resolve_temp_task_id(name, known_task_ids)
+            if tid is None:
+                continue
+            card_states = statuses_by_id.get(tid)
+            if not (card_states and card_states <= {"done", "archived"}):
+                continue
+            if udid.lower() in low_ps or tid.lower() in low_ps or name.lower() in low_ps:
+                continue
+            size_b = dir_size_bytes(devices_dir / udid) if devices_dir.is_dir() else 0
+            try:
+                res = run(
+                    ["xcrun", "simctl", "delete", udid],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if res.returncode == 0:
+                deleted.append(
+                    {
+                        "udid": udid,
+                        "name": name,
+                        "task_id": tid,
+                        "reclaimed_gib": round(size_b / GIB, 2),
+                    }
+                )
+    return deleted
 
 
 def _list_shutdown_simulator_udids(
@@ -1486,12 +1598,12 @@ def inspect_local_host(
     current_uid: int | None = None,
     auto_clean_days: float = 1.0,
     prune_merged_hours: float = 2.0,
-    pressure_clean_pct: float = 75.0,
-    pressure_clean_hours: float = 4.0,
-    emergency_clean_pct: float = 90.0,
+    pressure_clean_pct: float = 70.0,
+    pressure_clean_hours: float = 2.0,
+    emergency_clean_pct: float = 82.0,
     derived_data_dir: Path | None = None,
     derived_data_max_days: float = 2.0,
-    cargo_targets_max_gib: float = 50.0,
+    cargo_targets_max_gib: float = 35.0,
     simulator_devices_dir: Path | None = None,
     simulator_max_device_gib: float = 2.0,
     shutdown_simulators: bool = True,
@@ -1647,11 +1759,22 @@ def inspect_local_host(
                 task_statuses=task_statuses,
                 now_ts=now,
                 emergency=emergency,
+                shed_scheduled_build=pre_usage.used_pct >= pressure_clean_pct,
             )
         )
 
     stopped_simulators = (
         shutdown_idle_simulators(active_ps, runner=simctl_runner) if shutdown_simulators else []
+    )
+    deleted_simulators = (
+        delete_terminal_task_simulators(
+            simulator_devices_dir,
+            active_ps,
+            task_statuses,
+            runner=simctl_runner,
+        )
+        if shutdown_simulators and simulator_devices_dir is not None
+        else []
     )
     erased_simulators = (
         erase_bloated_idle_simulators(
@@ -1705,6 +1828,7 @@ def inspect_local_host(
         "cleaned_cache_worktrees": cleaned_cache_worktrees,
         "cleaned_derived_data": cleaned_derived_data,
         "shutdown_simulators": stopped_simulators,
+        "deleted_simulators": deleted_simulators,
         "erased_simulators": erased_simulators,
         "pruned_worktrees": pruned,
         "pruned_kanban_workspaces": pruned_kanban,
@@ -1795,6 +1919,8 @@ def evaluate_and_format(
         cleaned_dd = rep.get("cleaned_derived_data") or []
         cleaned_dd_gib = sum(float(d.get("reclaimed_gib", 0.0)) for d in cleaned_dd)
         stopped_sims = rep.get("shutdown_simulators") or []
+        deleted_sims = rep.get("deleted_simulators") or []
+        deleted_sims_gib = sum(float(s.get("reclaimed_gib", 0.0)) for s in deleted_sims)
         erased_sims = rep.get("erased_simulators") or []
         erased_sims_gib = sum(float(s.get("reclaimed_gib", 0.0)) for s in erased_sims)
         pruned_host = rep.get("pruned_worktrees") or []
@@ -1851,6 +1977,13 @@ def evaluate_and_format(
             if severity == "OK":
                 severity = "CLEANED"
             host_flags.append(f"shut down {len(stopped_sims)} idle CoreSimulator(s)")
+
+        if deleted_sims:
+            if severity == "OK":
+                severity = "CLEANED"
+            host_flags.append(
+                f"deleted {len(deleted_sims)} terminal task CoreSimulator(s) ({round(deleted_sims_gib, 1)} GiB)"
+            )
 
         if erased_sims:
             if severity == "OK":
@@ -1930,6 +2063,9 @@ def evaluate_and_format(
         if rep.get("shutdown_simulators"):
             items = ", ".join(f"`{s['name']}`" for s in rep["shutdown_simulators"])
             lines.append(f"- Shut down idle CoreSimulators: {items}")
+        if rep.get("deleted_simulators"):
+            items = ", ".join(f"`{s['name']}` ({s['reclaimed_gib']} GiB)" for s in rep["deleted_simulators"])
+            lines.append(f"- Deleted terminal task CoreSimulators: {items}")
         if rep.get("erased_simulators"):
             items = ", ".join(f"`{s['udid']}` ({s['reclaimed_gib']} GiB)" for s in rep["erased_simulators"])
             lines.append(f"- Erased bloated idle CoreSimulators: {items}")
@@ -1953,24 +2089,56 @@ def evaluate_and_format(
     return "\n".join(lines).strip()
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    return argparse.ArgumentParser(
-        prog="worker-disk-watch",
-        description="Monitor coordinator and remote Rex worker disk space and clean idle Cargo target/ dirs.",
+def _format_sweep_summary(rep: dict[str, Any], *, now_ts: float | None = None) -> str:
+    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now_ts is None else now_ts))
+    reclaimed = sum(
+        float(item.get("reclaimed_gib", 0.0))
+        for key in (
+            "cleaned_targets",
+            "cleaned_cache_worktrees",
+            "cleaned_derived_data",
+            "erased_simulators",
+            "deleted_simulators",
+            "pruned_worktrees",
+            "pruned_kanban_workspaces",
+        )
+        for item in (rep.get(key) or [])
+    )
+    return (
+        f"{ts} sweep host={rep.get('host', 'local')} used={rep.get('used_pct', 0.0)}% "
+        f"avail={rep.get('avail_gib', 0.0)}GiB reclaimed={round(reclaimed, 2)}GiB "
+        f"targets={len(rep.get('cleaned_targets') or [])} dd={len(rep.get('cleaned_derived_data') or [])} "
+        f"sims_erased={len(rep.get('erased_simulators') or [])} "
+        f"sims_deleted={len(rep.get('deleted_simulators') or [])} "
+        f"worktrees={len(rep.get('pruned_worktrees') or [])} "
+        f"kanban={len(rep.get('pruned_kanban_workspaces') or [])}"
     )
 
 
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="worker-disk-watch",
+        description="Monitor coordinator and remote Rex worker disk space and clean idle Cargo target/ dirs.",
+    )
+    parser.add_argument(
+        "--sweep-only",
+        action="store_true",
+        help="Run local cleanup only without probing remote hosts or updating alert state.",
+    )
+    return parser
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    _build_parser().parse_args(argv)
+    args = _build_parser().parse_args(argv)
     paths = HermesPaths.from_env()
     auto_clean_days = env_float("HERMES_AUTO_CLEAN_TARGET_DAYS", 1.0)
     remote_auto_clean_days = env_float("HERMES_REMOTE_AUTO_CLEAN_TARGET_DAYS", 3.0)
     prune_merged_hours = env_float("HERMES_PRUNE_MERGED_WORKTREE_HOURS", 2.0)
-    pressure_clean_pct = env_float("HERMES_DISK_PRESSURE_CLEAN_PCT", 75.0)
-    pressure_clean_hours = env_float("HERMES_PRESSURE_CLEAN_TARGET_HOURS", 4.0)
-    emergency_clean_pct = env_float("HERMES_DISK_EMERGENCY_CLEAN_PCT", 90.0)
+    pressure_clean_pct = env_float("HERMES_DISK_PRESSURE_CLEAN_PCT", 70.0)
+    pressure_clean_hours = env_float("HERMES_PRESSURE_CLEAN_TARGET_HOURS", 2.0)
+    emergency_clean_pct = env_float("HERMES_DISK_EMERGENCY_CLEAN_PCT", 82.0)
     derived_data_max_days = env_float("HERMES_DERIVED_DATA_MAX_DAYS", 2.0)
-    cargo_targets_max_gib = env_float("HERMES_CARGO_TARGETS_MAX_GIB", 50.0)
+    cargo_targets_max_gib = env_float("HERMES_CARGO_TARGETS_MAX_GIB", 35.0)
     simulator_max_device_gib = env_float("HERMES_SIMULATOR_MAX_DEVICE_GIB", 2.0)
     cache_dir = paths.user_home / ".cache"
     derived_data_dir = paths.user_home / "Library" / "Developer" / "Xcode" / "DerivedData"
@@ -1978,38 +2146,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     local_wt_dirs = discover_local_worktree_dirs(paths.user_home / "repos", paths.worktrees_dir)
     extra_wt_dirs = [d for d in local_wt_dirs if d.resolve() != paths.worktrees_dir.resolve()]
 
-    reports = [
-        inspect_local_host(
-            host_label="pp-ms1",
-            disk_path=Path("/"),
-            worktrees_dir=paths.worktrees_dir,
-            extra_dirs={
-                "colima": paths.user_home / ".colima",
-                "cargo": paths.user_home / ".cargo",
-                "cache": cache_dir,
-                "cargo_targets": cache_dir / "cargo-targets",
-                "sccache": cache_dir / "sccache",
-                "derived_data": derived_data_dir,
-                "simulators": simulator_devices_dir,
-            },
-            extra_worktree_dirs=extra_wt_dirs,
-            repos_dir=paths.user_home / "repos",
-            state_root=paths.state_root,
-            cache_dir=cache_dir,
-            library_caches_dir=paths.user_home / "Library" / "Caches",
-            temp_dirs=(Path(tempfile.gettempdir()), Path("/tmp")),
-            auto_clean_days=auto_clean_days,
-            prune_merged_hours=prune_merged_hours,
-            pressure_clean_pct=pressure_clean_pct,
-            pressure_clean_hours=pressure_clean_hours,
-            emergency_clean_pct=emergency_clean_pct,
-            derived_data_dir=derived_data_dir,
-            derived_data_max_days=derived_data_max_days,
-            cargo_targets_max_gib=cargo_targets_max_gib,
-            simulator_devices_dir=simulator_devices_dir,
-            simulator_max_device_gib=simulator_max_device_gib,
-        )
-    ]
+    local_report = inspect_local_host(
+        host_label="pp-ms1",
+        disk_path=Path("/"),
+        worktrees_dir=paths.worktrees_dir,
+        extra_dirs={
+            "colima": paths.user_home / ".colima",
+            "cargo": paths.user_home / ".cargo",
+            "cache": cache_dir,
+            "cargo_targets": cache_dir / "cargo-targets",
+            "sccache": cache_dir / "sccache",
+            "derived_data": derived_data_dir,
+            "simulators": simulator_devices_dir,
+        },
+        extra_worktree_dirs=extra_wt_dirs,
+        repos_dir=paths.user_home / "repos",
+        state_root=paths.state_root,
+        cache_dir=cache_dir,
+        library_caches_dir=paths.user_home / "Library" / "Caches",
+        temp_dirs=_default_temp_dirs(),
+        auto_clean_days=auto_clean_days,
+        prune_merged_hours=prune_merged_hours,
+        pressure_clean_pct=pressure_clean_pct,
+        pressure_clean_hours=pressure_clean_hours,
+        emergency_clean_pct=emergency_clean_pct,
+        derived_data_dir=derived_data_dir,
+        derived_data_max_days=derived_data_max_days,
+        cargo_targets_max_gib=cargo_targets_max_gib,
+        simulator_devices_dir=simulator_devices_dir,
+        simulator_max_device_gib=simulator_max_device_gib,
+    )
+    if args.sweep_only:
+        print(_format_sweep_summary(local_report))
+        return 0
+
+    reports = [local_report]
     for host in discover_remote_hosts():
         reports.append(
             inspect_remote_rex_host(

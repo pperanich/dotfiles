@@ -2003,3 +2003,105 @@ def test_erase_bloated_simulators_cleans_shutdown_devices_during_targeted_xcodeb
         ["xcrun", "simctl", "erase", shutdown_udid],
         ["xcrun", "simctl", "delete", "unavailable"],
     ]
+
+
+def test_delete_terminal_task_simulators_and_sweep_only_and_scheduled_build_shed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = 2_000_000_000.0
+    sim_root = tmp_path / "Devices"
+    done_udid = "073B7DE0-4274-4282-8172-77C9A6A33ECE"
+    compact_done = "3C236595-F5B2-4C74-8974-34C4FE9E3200"
+    sched_udid = "EAA2F0B7-D25A-4C6C-B2D7-A3E9487C2A78"
+    booted_done = "D8A1814A-5FEB-4373-B979-AD57D9C62540"
+    std_udid = "F7D388C4-026C-43D7-9F0A-C3F9CE414B19"
+    for udid in (done_udid, compact_done, sched_udid, booted_done, std_udid):
+        (sim_root / udid).mkdir(parents=True)
+        (sim_root / udid / "data.bin").write_bytes(b"x" * 4096)
+
+    calls: list[list[str]] = []
+
+    def fake_simctl(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if "list" in cmd:
+            payload = {
+                "devices": {
+                    "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+                        {"udid": done_udid, "name": "gsc-t_fc8b579f", "state": "Shutdown"},
+                        {"udid": compact_done, "name": "ferro-t0093d6c4-iphone", "state": "Shutdown"},
+                        {"udid": sched_udid, "name": "ferro-t41d03244-iphone", "state": "Shutdown"},
+                        {"udid": booted_done, "name": "gsc-t_fc8b579f-se", "state": "Booted"},
+                        {"udid": std_udid, "name": "iPhone 18 Pro", "state": "Shutdown"},
+                    ]
+                }
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    statuses = {
+        ("golf-swing-coach", "t_fc8b579f"): "done",
+        ("ferro", "t_0093d6c4"): "archived",
+        ("ferro", "t_41d03244"): "scheduled",
+    }
+    deleted = disk_watch.delete_terminal_task_simulators(
+        sim_root, "zsh", statuses, platform="darwin", runner=fake_simctl
+    )
+    assert [(d["udid"], d["task_id"]) for d in deleted] == [
+        (done_udid, "t_fc8b579f"),
+        (compact_done, "t_0093d6c4"),
+    ]
+    assert calls == [
+        ["xcrun", "simctl", "list", "devices", "-j"],
+        ["xcrun", "simctl", "delete", done_udid],
+        ["xcrun", "simctl", "delete", compact_done],
+    ]
+
+    # Scheduled card sheds debug/build under pressure (shed_scheduled_build=True) while keeping root.
+    ct_root = tmp_path / "cargo-targets"
+    sched_ct = ct_root / "ferro-t_41d03244"
+    (sched_ct / "debug" / "build" / "crate").mkdir(parents=True)
+    (sched_ct / "debug" / "build" / "crate" / "out.rlib").write_bytes(b"b" * 32_768)
+    (sched_ct / "debug" / "app").write_bytes(b"a" * 100)
+    os.utime(sched_ct / "debug", (now - 120.0, now - 120.0))
+    os.utime(sched_ct, (now - 120.0, now - 120.0))
+
+    shed = disk_watch.clean_shared_cargo_targets(
+        ct_root,
+        active_rex_blob="",
+        active_ps_blob="",
+        max_total_gib=0.0,
+        task_statuses=statuses,
+        now_ts=now,
+        shed_scheduled_build=True,
+    )
+    assert [c["worktree"] for c in shed] == ["cargo-targets/ferro-t_41d03244/debug/build"]
+    assert not (sched_ct / "debug" / "build").exists()
+    assert (sched_ct / "debug" / "app").is_file()
+
+    # --sweep-only runs local cleanup without probing remotes or writing worker-disk-watch.json.
+    home = tmp_path / "home"
+    state_root = home / ".hermes"
+    (state_root / "state").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HERMES_HOME", str(state_root))
+    monkeypatch.setattr(
+        disk_watch,
+        "inspect_local_host",
+        lambda *_a, **_kw: {
+            "host": "pp-ms1",
+            "used_pct": 68.0,
+            "avail_gib": 290.0,
+            "cleaned_targets": [{"reclaimed_gib": 5.5}],
+            "deleted_simulators": [{"reclaimed_gib": 2.0}],
+        },
+    )
+    monkeypatch.setattr(
+        disk_watch,
+        "discover_remote_hosts",
+        lambda: (_ for _ in ()).throw(AssertionError("must not probe remotes in --sweep-only")),
+    )
+    assert disk_watch.main(["--sweep-only"]) == 0
+    out = capsys.readouterr().out.strip()
+    assert "sweep host=pp-ms1 used=68.0% avail=290.0GiB reclaimed=7.5GiB" in out
+    assert "sims_deleted=1" in out
+    assert not (state_root / "state" / "worker-disk-watch.json").exists()

@@ -341,6 +341,8 @@ _: {
       effectiveEnvs =
         lib.optionalAttrs cfg.sccacheWebdav.enable {
           SCCACHE_WEBDAV_ENDPOINT = "http://127.0.0.1:${toString cfg.sccacheWebdav.port}/";
+          # Isolate the runner's sccache daemon in its private 0700 dir so it never collides with other users' :4226.
+          SCCACHE_SERVER_UDS = "${cacheDir}/sccache.sock";
         }
         // cfg.envs;
 

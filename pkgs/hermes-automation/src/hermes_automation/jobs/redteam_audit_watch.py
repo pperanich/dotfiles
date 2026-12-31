@@ -149,7 +149,7 @@ def build_review_card_body(
             (
                 "1. **Worker & Model:** Launch a `rex-cockpit` ACP worker in a fresh worktree using "
                 "`agy` highest-tier (`gemini-pro-orchestrator-neon` / `Gemini Neon (XHigh)`). "
-                "Fall back to `claude` (`opus`, `effort=high`) if `agy` weekly quota is exhausted."
+                "Fall back to `claude` (`opus`, `effort=xhigh`) if `agy` weekly quota is exhausted."
             ),
             (
                 "2. **Deep Audit Scope:** Inspect both the combined diff of the recent PRs above and "

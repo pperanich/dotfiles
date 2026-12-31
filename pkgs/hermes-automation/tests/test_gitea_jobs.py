@@ -1108,7 +1108,7 @@ def test_redteam_audit_watch_bootstrap_5pr_and_loc_triggers(tmp_path: Path) -> N
     assert "Gemini Neon (XHigh)" in body
     assert "claude" in body
     assert "opus" in body
-    assert "effort=high" in body
+    assert "effort=xhigh" in body
     assert "chore(arch-review):" in body
     assert "mise run verify:agent" in body
     assert "Critic + CI" in body

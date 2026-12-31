@@ -500,6 +500,10 @@ _: {
         if [ -x /usr/bin/xcrun ] && ! /usr/bin/pgrep -u ${lib.escapeShellArg cfg.user} -iE 'xcodebuild|simctl|xctest' >/dev/null 2>&1; then
           /usr/bin/xcrun simctl shutdown all >/dev/null 2>&1 || true
           /usr/bin/xcrun simctl delete unavailable >/dev/null 2>&1 || true
+          # Reap orphaned ephemeral CI simulators left behind by hard-killed jobs.
+          while IFS= read -r udid; do
+            [ -n "$udid" ] && /usr/bin/xcrun simctl delete "$udid" >/dev/null 2>&1 || true
+          done < <(/usr/bin/xcrun simctl list devices -j 2>/dev/null | ${pkgs.jq}/bin/jq -r '.devices[][]? | select((.name // "") | test("-ci-")) | .udid' 2>/dev/null || true)
           sim_devices=${lib.escapeShellArg "${cfg.stateDir}/Library/Developer/CoreSimulator/Devices"}
           if [ -d "$sim_devices" ]; then
             max_sim_kib=$((${toString cfg.cachePrune.simulatorMaxDeviceGiB} * 1024 * 1024))

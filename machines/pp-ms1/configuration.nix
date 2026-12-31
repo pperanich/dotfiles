@@ -377,8 +377,8 @@ in
       enable = true;
       url = "https://${mkSub "gitea"}";
       tokenSecret = "gitea-runner-token";
-      # Keep capacity at 1 because Xcode/Simulator workflows share DerivedData and named simulators.
-      capacity = 1;
+      # Workflows isolate DerivedData and ephemeral simulators per job; cap cargo jobs for 36 GB RAM.
+      capacity = 2;
       androidSdkDir = "/Library/Android/sdk";
       extraPathDirs = [
         "/opt/homebrew/bin"
@@ -392,7 +392,7 @@ in
         rustup
       ];
       envs = {
-        CARGO_BUILD_JOBS = "3";
+        CARGO_BUILD_JOBS = "2";
         CARGO_INCREMENTAL = "0";
         CI_MACOS_SESSION_TYPE = "Background";
         RUST_MIN_STACK = "16777216";

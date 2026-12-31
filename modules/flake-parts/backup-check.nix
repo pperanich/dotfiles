@@ -245,7 +245,7 @@ let
         (
           darwinEnabledEval.config.users.users._gitea-runner.uid == 503
           && darwinEnabledEval.config.users.users._gitea-runner.isHidden == true
-          && ms1Eval.config.my.giteaRunner.capacity == 1
+          && ms1Eval.config.my.giteaRunner.capacity == 2
           && ms1Eval.config.my.giteaRunner.sccacheWebdav.enable == true
           &&
             ms1Eval.config.my.giteaRunner.labels == [
@@ -254,7 +254,7 @@ let
               "darwin:host"
             ]
         )
-        "Darwin giteaRunner must isolate hidden UID 503 and pp-ms1 must keep capacity=1, macOS host labels, and sccacheWebdav"
+        "Darwin giteaRunner must isolate hidden UID 503 and pp-ms1 must keep capacity=2, macOS host labels, and sccacheWebdav"
     &&
       lib.assertMsg
         (

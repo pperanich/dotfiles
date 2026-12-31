@@ -1270,8 +1270,9 @@ def run_merge(
             marker = f"<!-- hermes-queued-merge: repo={repo} pr={pr_number} sha={effective_sha} -->"
             out["kanban_marker"] = marker
             out["next_action"] = (
-                "Do NOT call kanban_complete yet. Call kanban_block with kind='transient' and include "
-                f"kanban_marker ({marker}) so gitea-ci-watch completes on merge or reopens on CI failure."
+                "Do NOT call kanban_complete or kanban_block yet. Call kanban_schedule with reason "
+                f"including kanban_marker ({marker}) so gitea-ci-watch completes on merge or reopens "
+                "on CI failure without tripping block_loop_detected."
             )
         return out
     except urllib.error.HTTPError as exc:

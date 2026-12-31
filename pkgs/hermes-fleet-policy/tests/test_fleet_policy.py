@@ -558,7 +558,7 @@ def test_merge_runner_guards_and_http_statuses(tmp_path: Path, monkeypatch: pyte
         assert r201["ok"] is True and r201["status"] == "queued_for_ci"
         assert r201["base_branch"] == "main"
         assert f"repo=pperanich/ferro pr=2 sha={full_sha}" in r201["kanban_marker"]
-        assert "kanban_block" in r201["next_action"]
+        assert "kanban_schedule" in r201["next_action"]
         assert posts[-1][0] == "/api/v1/repos/pperanich/ferro/pulls/2/merge"
         assert posts[-1][1] == "token pat_direct_test"
         assert posts[-1][2]["Do"] == "squash"

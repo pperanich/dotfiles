@@ -127,7 +127,8 @@ _: {
         }
         {
           alert = "InternalSiteAuthFailureBurst";
-          expr = ''sum by (host, site, client_ip, network) (count_over_time({job="caddy", exposure="internal", probe="false"} | json client_ip="request.client_ip", status="status" | status=~"401|403" [5m])) >= 20'';
+          # Exclude unauthenticated Git Smart HTTP 401 Basic-auth negotiation probes.
+          expr = ''sum by (host, site, client_ip, network) (count_over_time({job="caddy", exposure="internal", probe="false"} | json client_ip="request.client_ip", status="status", method="request.method", uri="request.uri", auth="request.headers.Authorization[0]" | status=~"401|403" | status!="401" or auth!="" or method!="GET" or uri!~`^/[^?]+\.git/info/refs\?service=git-(upload|receive)-pack$` [5m])) >= 20'';
           for = "1m";
           labels.severity = "warning";
           annotations.description = "{{ $labels.client_ip }} ({{ $labels.network }}) triggered {{ $value }} HTTP 401/403 responses on internal site {{ $labels.site }} in 5m.";
@@ -260,7 +261,7 @@ _: {
           };
           http_2xx = {
             prober = "http";
-            timeout = "5s";
+            timeout = "10s";
             http = {
               preferred_ip_protocol = "ip4";
               method = "GET";

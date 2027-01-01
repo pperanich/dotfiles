@@ -628,12 +628,6 @@ in
 
     irqbalance.enable = true;
 
-    # The 10G trunk drops bursts as rx_missed_errors at the 512-descriptor default. udev also
-    # re-applies this after trunk-link-watchdog rebinds the PCI function.
-    udev.extraRules = ''
-      ACTION=="add", SUBSYSTEM=="net", DRIVERS=="i40e", RUN+="${pkgs.ethtool}/bin/ethtool -G $name rx 4096"
-    '';
-
     # The pinned build already on the router (flake.nix, nixpkgs-mongodb): nixpkgs' MongoDB is
     # unfree, never cached, and takes hours to compile on this N150.
     unifi.mongodbPackage =
@@ -667,8 +661,40 @@ in
     };
   };
   systemd = {
+    # The 10G trunk drops bursts as rx_missed_errors at the 512-descriptor default; .link applies
+    # on boot and PCI rebind, while i40e-rx-ring enforces it on live deploys without a reboot.
+    network.links."10-i40e" = {
+      matchConfig.Driver = "i40e";
+      linkConfig.RxBufferSize = 4096;
+    };
+
     services = {
       "serial-getty@ttyS0".enable = true;
+
+      i40e-rx-ring = {
+        description = "Ensure Intel i40e interfaces use 4096 RX descriptors";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "systemd-networkd.service" ];
+        path = [
+          pkgs.ethtool
+          pkgs.gawk
+        ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          for path in /sys/class/net/*; do
+            driver=$(readlink -f "$path/device/driver" 2>/dev/null) || continue
+            [ "$(basename "$driver")" = "i40e" ] || continue
+            iface=$(basename "$path")
+            cur=$(ethtool -g "$iface" | awk '/^Current hardware settings:/{f=1; next} f && /^RX:/{print $2; exit}')
+            if [ "$cur" != "4096" ]; then
+              ethtool -G "$iface" rx 4096
+            fi
+          done
+        '';
+      };
 
       # Only the timer starts this: multi-user.target would pull it in mid-deploy, before DNS is back,
       # and one failed unit rolls the deploy back. Requisite skips a tick while DNS is down.

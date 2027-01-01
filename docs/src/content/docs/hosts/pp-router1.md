@@ -18,7 +18,7 @@ Defined in `machines/pp-router1/{configuration.nix,disko.nix,facter.json}`:
 
 Intel `i40e` defaults to 512 RX descriptors and drops bursts on the 10G trunk (`enp1s0f1np1`, PCI `0000:01:00.1`):
 
-- **udev rule**: Sets `ethtool -G $name rx 4096` whenever `DRIVERS=="i40e"` attaches or rebinds.
+- **`10-i40e.link` + `i40e-rx-ring.service`**: Sets `RxBufferSize = 4096` whenever `i40e` attaches or rebinds, and enforces `rx 4096` idempotently on live deploys.
 - **`trunk-link-watchdog.service`**: Polls `/sys/class/net/enp1s0f1np1/carrier` every 5 seconds. At `30s` link-down it bounces `ip link set down/up`; at `>=90s` link-down it unbinds and rebinds PCI `0000:01:00.1` on `/sys/bus/pci/drivers/i40e/`.
 
 ## Routing, DNS, IDS, and UniFi

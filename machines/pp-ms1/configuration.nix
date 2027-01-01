@@ -316,7 +316,8 @@ in
             default_cwd = "${config.my.hermesCoordinator.stateDir}/repos";
             worktree_root = "${config.my.hermesCoordinator.stateDir}/repos/.worktrees";
             enabled = true;
-            max_workers = 6;
+            # Share 36 GB RAM with Colima VMs, Gitea runner, and Xcode/iOS Simulators.
+            max_workers = 3;
             cargo_build_jobs = 2;
             cargo_target_root = "${config.my.hermesCoordinator.stateDir}/.cache/cargo-targets";
           }

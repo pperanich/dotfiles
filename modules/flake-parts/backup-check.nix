@@ -352,6 +352,16 @@ in
               touch "$out"
             '';
 
+        gitea-runner-cache-prune-test =
+          pkgs.runCommand "gitea-runner-cache-prune-test"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              PYTHONPATH=${../../pkgs/gitea-runner-cache-prune} python3 -m unittest discover -s ${../../pkgs/gitea-runner-cache-prune} -p 'test_*.py' -v
+              touch "$out"
+            '';
+
         git-pages-config-check =
           let
             toml =

@@ -475,49 +475,13 @@ _: {
 
       cachePruneScript = pkgs.writeShellScript "gitea-runner-cache-prune" ''
         set -euo pipefail
-        actcache=${lib.escapeShellArg "${cacheDir}/actcache"}
-        if [ -d "$actcache" ]; then
-          max_bytes=$((${toString cfg.cachePrune.actcacheMaxSizeGiB} * 1024 * 1024 * 1024))
-          target_bytes=$((max_bytes * 80 / 100))
-          total=$(${pkgs.coreutils}/bin/du -sb "$actcache" | ${pkgs.coreutils}/bin/cut -f1)
-          if [ "$total" -gt "$max_bytes" ]; then
-            while IFS=$'\t' read -r _atime size path; do
-              [ -n "$path" ] || continue
-              /bin/rm -f -- "$path"
-              total=$((total - size))
-              [ "$total" -le "$target_bytes" ] && break
-            done < <(${pkgs.findutils}/bin/find "$actcache" -type f -printf '%A@\t%s\t%p\n' | ${pkgs.coreutils}/bin/sort -n)
-            ${pkgs.findutils}/bin/find "$actcache" -mindepth 1 -type d -empty -delete
-          fi
-        fi
-
-        dd=${lib.escapeShellArg "${cfg.stateDir}/Library/Developer/Xcode/DerivedData"}
-        if [ -d "$dd" ] && ! /usr/bin/pgrep -u ${lib.escapeShellArg cfg.user} -x xcodebuild >/dev/null 2>&1; then
-          ${pkgs.findutils}/bin/find "$dd" -mindepth 1 -maxdepth 1 -type d \
-            ! -name '*.noindex' ! -name 'SDKExplicitPrecompiledModules' \
-            -mmin +$((${toString cfg.cachePrune.derivedDataMaxAgeDays} * 1440)) \
-            -exec /bin/rm -rf -- {} +
-        fi
-
-        if [ -x /usr/bin/xcrun ] && ! /usr/bin/pgrep -u ${lib.escapeShellArg cfg.user} -iE 'xcodebuild|simctl|xctest' >/dev/null 2>&1; then
-          /usr/bin/xcrun simctl shutdown all >/dev/null 2>&1 || true
-          /usr/bin/xcrun simctl delete unavailable >/dev/null 2>&1 || true
-          # Reap orphaned ephemeral CI simulators left behind by hard-killed jobs.
-          while IFS= read -r udid; do
-            [ -n "$udid" ] && /usr/bin/xcrun simctl delete "$udid" >/dev/null 2>&1 || true
-          done < <(/usr/bin/xcrun simctl list devices -j 2>/dev/null | ${pkgs.jq}/bin/jq -r '.devices[][]? | select((.name // "") | test("-ci-")) | .udid' 2>/dev/null || true)
-          sim_devices=${lib.escapeShellArg "${cfg.stateDir}/Library/Developer/CoreSimulator/Devices"}
-          if [ -d "$sim_devices" ]; then
-            max_sim_kib=$((${toString cfg.cachePrune.simulatorMaxDeviceGiB} * 1024 * 1024))
-            for dev_dir in "$sim_devices"/*; do
-              [ -d "$dev_dir" ] || continue
-              dev_kib=$(${pkgs.coreutils}/bin/du -sk "$dev_dir" | ${pkgs.coreutils}/bin/cut -f1)
-              if [ "$dev_kib" -ge "$max_sim_kib" ]; then
-                /usr/bin/xcrun simctl erase "$(/usr/bin/basename "$dev_dir")" >/dev/null 2>&1 || true
-              fi
-            done
-          fi
-        fi
+        exec ${lib.getExe pkgs.gitea-runner-cache-prune} \
+          --user ${lib.escapeShellArg cfg.user} \
+          --state-dir ${lib.escapeShellArg cfg.stateDir} \
+          --actcache-dir ${lib.escapeShellArg "${cacheDir}/actcache"} \
+          --actcache-max-gib ${toString cfg.cachePrune.actcacheMaxSizeGiB} \
+          --derived-data-max-age-days ${toString cfg.cachePrune.derivedDataMaxAgeDays} \
+          --simulator-max-device-gib ${toString cfg.cachePrune.simulatorMaxDeviceGiB}
       '';
     in
     {

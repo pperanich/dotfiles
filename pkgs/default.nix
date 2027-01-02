@@ -15,6 +15,7 @@
   sqlite-snapshot = pkgs.callPackage ./sqlite-snapshot { };
   dotfiles-installer = pkgs.callPackage ./dotfiles-installer { };
   dotfiles-sync = pkgs.callPackage ./dotfiles-sync { };
+  gitea-runner-cache-prune = pkgs.callPackage ./gitea-runner-cache-prune { };
   webos-devmode-renew = pkgs.callPackage ./webos-devmode-renew { };
   webos-tv = pkgs.callPackage ./webos-tv { };
   macos-lock-screen = pkgs.callPackage ./macos-lock-screen { };
